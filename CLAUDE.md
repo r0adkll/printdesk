@@ -4,8 +4,9 @@ Self-hosted print project manager: a Kotlin server that stores print projects,
 settings and files; a React web app to manage them; a Compose Multiplatform
 desktop app that slices and dispatches to Bambu Lab printers.
 
-**Status: milestone 1 in progress.** `shared:threemf` and `shared:presets`
-exist with tests; there is no server, web or desktop code yet. Read in this order:
+**Status: milestone 1 in progress.** The shared modules and a first server
+slice (file store, import drafts) exist with tests. The server has **no
+sign-in yet and must not be deployed**. No web or desktop code. Read in this order:
 `docs/GLOSSARY.md`, `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`.
 
 ## Rules
@@ -28,7 +29,11 @@ exist with tests; there is no server, web or desktop code yet. Read in this orde
 
 Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
 
-- `./gradlew jvmTest`: all shared-module tests. Warnings are errors.
+- `./gradlew jvmTest :server:test`: all tests. Warnings are errors.
+- `./gradlew :server:installDist`, then
+  `PRINTDESK_DATA_DIR=<dir> PRINTDESK_PORT=18080 server/build/install/printdesk/bin/printdesk`:
+  run the server locally. Upload with
+  `curl -X POST --data-binary @file.3mf "localhost:18080/api/v1/imports?name=file.3mf"`.
 - `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
   module has no JVM-only code in `commonMain`.
 - `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:

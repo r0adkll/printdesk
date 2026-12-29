@@ -28,9 +28,20 @@ Progress (2026-12-29):
   Bambu Studio's folders and matches the Python spike exactly on eight real
   presets; the carrier experiment is finished (D46) and the job builder
   writes purge and layout settings. 33 tests.
-- Still open in this milestone: a canonical carrier per printer model with
-  slot-count resizing; project-level process overrides found at import
-  (for example `enable_prime_tower`) need a home in the model; the server.
+- Server, first slice: content-addressed file store, SQLDelight database,
+  `POST /api/v1/imports` turning an uploaded slicer file into a stored
+  original, a settings-free template, kept layout settings and a draft;
+  `shared:model` holds the API shapes. 43 tests. The first exit criterion is
+  met: the real Chromatic Volt file uploaded through the running server came
+  back as a template with no settings and an unchanged original.
+- Still open in this milestone: sign-in and API tokens (the server is open
+  to anyone who can reach it and must not be deployed until then); Metro
+  wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
+  nightly database snapshot (D17); the project, version, job, slot, material,
+  recipe and preset tables; a canonical carrier per printer model with
+  slot-count resizing (D46); a home in the model for project-level process
+  overrides found at import (for example `enable_prime_tower`); bare-mesh
+  import (D3); Dockerfile and CI.
 
 ## Milestone 2: Import and library (web)
 

@@ -20,6 +20,8 @@ enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 rootProject.name = "printdesk"
 
 include(
+  ":shared:model",
   ":shared:threemf",
   ":shared:presets",
+  ":server",
 )
