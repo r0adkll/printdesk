@@ -120,7 +120,12 @@ class Projects(
   fun get(id: String): Project? =
     db.projectQueries.projectById(id).executeAsOneOrNull()?.let { load(it.id, it.name, it.created_at) }
 
+  /** Set by the graph once Options exists; projects then carry their options and colorways. */
+  var options: Options? = null
+
   private fun load(id: String, name: String, createdAt: Long) = Project(
+    options = options?.optionsOf(id).orEmpty(),
+    colorways = options?.colorwaysOf(id).orEmpty(),
     id = id,
     name = name,
     createdAtEpochMillis = createdAt,

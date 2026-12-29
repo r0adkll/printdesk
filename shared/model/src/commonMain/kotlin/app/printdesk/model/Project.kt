@@ -10,6 +10,8 @@ data class Project(
   val createdAtEpochMillis: Long,
   /** Oldest first. */
   val versions: List<ProjectVersion>,
+  val options: List<ProjectOption> = emptyList(),
+  val colorways: List<Colorway> = emptyList(),
 )
 
 @Serializable

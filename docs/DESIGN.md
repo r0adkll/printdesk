@@ -245,3 +245,25 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     `printdesk create-token <name>` on the server.
   - Without a provider configured, browser sign-in is off and tokens still
     work.
+- **D48. How options and colorways are modelled** (2026-12-29).
+  - Options and colorways belong to the project, not to a version (D30), so
+    they name slots and jobs instead of holding ids. A new version that keeps
+    its slot and job names keeps its options.
+  - A color option fills one slot from an allowed list and has a default. At
+    most one color option per slot.
+  - A shape option is a set of named choices, each listing the jobs it
+    includes; picking one leaves the other choices' jobs out. A job listed by
+    no shape option always prints. A job may be governed by one option only.
+    Version 1 selects whole jobs, not objects within a plate.
+  - A colorway answers every option. Changing options is refused if it would
+    leave a saved colorway meaningless.
+  - Resolving choices (a colorway, overrides, then defaults) gives the jobs
+    that print and the color of each slot those jobs use, with a list of
+    problems such as a used slot that has no color option.
+  - A project's options are stored as one validated JSON document; they are
+    always read and replaced together.
+  - Slots are roles. Two plates that differ only in which filament each part
+    uses (the Chromatic "1st Edition" and "2nd Edition" plates) are one job
+    and two colorways, not two jobs.
+  - Colors are a global list of name and hex for now; a color gains its
+    material when materials exist.

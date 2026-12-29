@@ -1,0 +1,53 @@
+CREATE TABLE color (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  hex TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+-- A project's options as one validated document: they are always read and replaced together.
+CREATE TABLE project_options (
+  project_id TEXT NOT NULL PRIMARY KEY REFERENCES project(id),
+  document_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE colorway (
+  id TEXT NOT NULL PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES project(id),
+  name TEXT NOT NULL COLLATE NOCASE,
+  choices_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (project_id, name)
+);
+
+insertColor:
+INSERT INTO color (id, name, hex, created_at) VALUES (?, ?, ?, ?);
+
+colors:
+SELECT * FROM color ORDER BY name, id;
+
+colorByName:
+SELECT * FROM color WHERE name = ?;
+
+saveOptions:
+INSERT INTO project_options (project_id, document_json, updated_at) VALUES (?, ?, ?)
+ON CONFLICT (project_id) DO UPDATE SET document_json = excluded.document_json, updated_at = excluded.updated_at;
+
+optionsOf:
+SELECT document_json FROM project_options WHERE project_id = ?;
+
+insertColorway:
+INSERT INTO colorway (id, project_id, name, choices_json, created_at) VALUES (?, ?, ?, ?, ?);
+
+updateColorway:
+UPDATE colorway SET name = ?, choices_json = ? WHERE id = ? AND project_id = ?;
+
+deleteColorway:
+DELETE FROM colorway WHERE id = ? AND project_id = ?;
+
+colorwaysOf:
+SELECT * FROM colorway WHERE project_id = ? ORDER BY name, id;
+
+colorwayById:
+SELECT * FROM colorway WHERE id = ? AND project_id = ?;

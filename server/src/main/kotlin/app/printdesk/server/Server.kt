@@ -5,6 +5,11 @@ import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.CreateToken
 import app.printdesk.model.Me
+import app.printdesk.model.Project
+import app.printdesk.model.ResolveRequest
+import app.printdesk.model.SaveColor
+import app.printdesk.model.SaveColorway
+import app.printdesk.model.SaveOptions
 import app.printdesk.server.db.PrintdeskDb
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -30,6 +35,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.sessions.SessionTransportTransformerEncrypt
@@ -93,6 +99,7 @@ class ServerGraph(
   val files = FileStore(File(config.dataDir, "files"), db, clock)
   val imports = Imports(db, files, clock)
   val projects = Projects(db, clock)
+  val options = Options(db, clock).also { projects.options = it }
   val tokens = Tokens(db, clock)
   val oidc: Oidc? = config.oidc?.let { Oidc(it, config.publicUrl, http ?: ownedHttp!!) }
 
@@ -178,6 +185,9 @@ fun Application.printdesk(graph: ServerGraph) {
     }
     exception<InvalidConfirmationException> { call, cause ->
       call.respond(HttpStatusCode.UnprocessableEntity, ApiError(cause.message ?: "the answers do not fit the import"))
+    }
+    exception<InvalidException> { call, cause ->
+      call.respond(HttpStatusCode.UnprocessableEntity, ApiError(cause.message ?: "that does not fit this project"))
     }
     exception<AlreadyConfirmedException> { call, cause ->
       call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "already confirmed"))
@@ -285,6 +295,42 @@ fun Application.printdesk(graph: ServerGraph) {
           call.respond(project)
         }
 
+        get("/colors") { call.respond(graph.options.colors()) }
+
+        post("/colors") { call.respond(HttpStatusCode.Created, graph.options.createColor(call.receive<SaveColor>())) }
+
+        put("/projects/{id}/options") {
+          val project = call.project(graph) ?: return@put
+          graph.options.saveOptions(project, call.receive<SaveOptions>())
+          call.respond(graph.projects.get(project.id)!!)
+        }
+
+        post("/projects/{id}/colorways") {
+          val project = call.project(graph) ?: return@post
+          call.respond(HttpStatusCode.Created, graph.options.createColorway(project, call.receive<SaveColorway>()))
+        }
+
+        put("/projects/{id}/colorways/{colorway}") {
+          val project = call.project(graph) ?: return@put
+          val updated = graph.options.updateColorway(project, call.parameters["colorway"].orEmpty(), call.receive<SaveColorway>())
+            ?: return@put call.respond(HttpStatusCode.NotFound, ApiError("no such colorway"))
+          call.respond(updated)
+        }
+
+        delete("/projects/{id}/colorways/{colorway}") {
+          val project = call.project(graph) ?: return@delete
+          if (graph.options.deleteColorway(project, call.parameters["colorway"].orEmpty())) {
+            call.respond(HttpStatusCode.NoContent)
+          } else {
+            call.respond(HttpStatusCode.NotFound, ApiError("no such colorway"))
+          }
+        }
+
+        post("/projects/{id}/resolve") {
+          val project = call.project(graph) ?: return@post
+          call.respond(graph.options.resolve(project, call.receive<ResolveRequest>()))
+        }
+
         get("/files/{hash}") {
           val bytes = graph.files.get(call.parameters["hash"].orEmpty())
             ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such file"))
@@ -294,6 +340,13 @@ fun Application.printdesk(graph: ServerGraph) {
     }
   }
 }
+
+/** The project named in the path, or null after answering 404. */
+private suspend fun ApplicationCall.project(graph: ServerGraph): Project? =
+  graph.projects.get(parameters["id"].orEmpty()) ?: run {
+    respond(HttpStatusCode.NotFound, ApiError("no such project"))
+    null
+  }
 
 private fun ApplicationCall.caller(): Caller = principal<Caller>() ?: error("route is not behind authentication")
 
