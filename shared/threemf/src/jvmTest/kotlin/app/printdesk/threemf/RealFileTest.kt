@@ -31,10 +31,10 @@ class RealFileTest {
     val multiPart = project.objects.firstOrNull { it.parts.size > 1 } ?: return
     val target = multiPart.parts.last()
     println("parts of '${multiPart.name}': " + multiPart.parts.map { "${it.name}=${it.slot}" })
-    val (job, unmatched) = JobFile.withPartSlots(archive, mapOf(PartRef(multiPart.name, target.name) to 1))
+    val (job, unmatched) = JobFile.withPartSlots(archive, mapOf(PartRef(multiPart.id, target.id) to 1))
     assertEquals(emptySet(), unmatched)
     val reread = ThreeMfReader.read(ZipIo.read(ZipIo.write(job)))
-    assertEquals(1, reread.objects.first { it.name == multiPart.name }.parts.last().slot)
+    assertEquals(1, reread.objects.first { it.id == multiPart.id }.parts.last().slot)
     assertEquals(project.objects.map { it.overrides }, reread.objects.map { it.overrides })
   }
 }

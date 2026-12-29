@@ -61,7 +61,7 @@ class JobFileTest {
   fun `part slots are changed where set and added where the part had none`() {
     val (job, unmatched) = JobFile.withPartSlots(
       Fixtures.archive(),
-      mapOf(PartRef("Lid & Stripes", "Stripe 1") to 3, PartRef("Lid & Stripes", "Stripe 2") to 2),
+      mapOf(PartRef("11", "8") to 3, PartRef("11", "9") to 2),
     )
 
     val lid = ThreeMfReader.read(job).objects.single { it.name == "Lid & Stripes" }
@@ -72,7 +72,7 @@ class JobFileTest {
 
   @Test
   fun `references that match no part are reported back`() {
-    val missing = PartRef("Lid & Stripes", "Stripe 9")
+    val missing = PartRef("11", "99")
 
     val (_, unmatched) = JobFile.withPartSlots(Fixtures.archive(), mapOf(missing to 2))
 
@@ -83,10 +83,64 @@ class JobFileTest {
   fun `rewriting slots leaves every other entry byte-identical`() {
     val source = Fixtures.archive()
 
-    val (job, _) = JobFile.withPartSlots(source, mapOf(PartRef("Lid & Stripes", "Lid") to 2))
+    val (job, _) = JobFile.withPartSlots(source, mapOf(PartRef("11", "7") to 2))
 
     for ((path, content) in source.entries) {
       if (path != ThreeMfArchive.MODEL_SETTINGS) assertContentEquals(content, job[path], path)
+    }
+  }
+
+  @Test
+  fun `two objects with the same name are addressed separately`() {
+    val copy = """<object id="31"><metadata key="name" value="Lid &amp; Stripes"/>""" +
+      """<part id="8" subtype="normal_part"><metadata key="name" value="Stripe 1"/>""" +
+      """<metadata key="extruder" value="2"/></part></object>"""
+    val twin = Fixtures.modelSettings.replaceFirst("<plate>", "$copy<plate>")
+    val archive = Fixtures.archive().with(ThreeMfArchive.MODEL_SETTINGS, twin.encodeToByteArray())
+
+    val (job, unmatched) = JobFile.withPartSlots(archive, mapOf(PartRef("31", "8") to 3))
+
+    val objects = ThreeMfReader.read(job).objects
+    assertEquals(emptySet(), unmatched)
+    assertEquals(3, objects.single { it.id == "31" }.parts.single().slot)
+    assertEquals(2, objects.single { it.id == "11" }.parts[1].slot)
+  }
+
+  @Test
+  fun `layout settings survive the trip through a template`() {
+    val source = Fixtures.archive().with(
+      ThreeMfArchive.PROJECT_SETTINGS,
+      Fixtures.projectSettings.replace("\"version\"", "\"wipe_tower_x\": [\"165\"], \"wipe_tower_y\": [\"203.5\"], \"version\"").encodeToByteArray(),
+    )
+    val layout = JobFile.layoutSettings(source)
+
+    val job = JobFile.withCarrier(JobFile.toTemplate(source), Fixtures.projectSettings.encodeToByteArray(), layout)
+
+    assertEquals(setOf("wipe_tower_x", "wipe_tower_y"), layout.keys)
+    assertEquals(layout, JobFile.layoutSettings(job))
+    assertEquals("Bambu Lab P2S 0.4 nozzle", ThreeMfReader.read(job).printerPreset)
+  }
+
+  @Test
+  fun `purge volumes and multiplier are written for every slot pair`() {
+    val job = JobFile.withPurge(
+      Fixtures.archive(),
+      listOf(listOf(0, 486, 576), listOf(170, 0, 297), listOf(210, 338, 0)),
+      1.7,
+    )
+
+    val text = job.text(ThreeMfArchive.PROJECT_SETTINGS)!!.filterNot { it.isWhitespace() }
+    assertTrue("\"flush_volumes_matrix\":[\"0\",\"486\",\"576\",\"170\",\"0\",\"297\",\"210\",\"338\",\"0\"]" in text)
+    assertTrue("\"flush_multiplier\":[\"1.7\"]" in text)
+  }
+
+  @Test
+  fun `a purge matrix of the wrong size is refused`() {
+    assertFailsWith<IllegalArgumentException> {
+      JobFile.withPurge(Fixtures.archive(), listOf(listOf(0, 1), listOf(1, 0)), 1.0)
+    }
+    assertFailsWith<IllegalArgumentException> {
+      JobFile.withPurge(Fixtures.archive(), listOf(listOf(0, 1, 2), listOf(1, 0)), 1.0)
     }
   }
 }

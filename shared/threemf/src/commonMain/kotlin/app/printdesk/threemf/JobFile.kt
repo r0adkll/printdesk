@@ -6,8 +6,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
-/** A part named within an object, e.g. "Stripe 1" of "Lid_Standard_Mesh". */
-data class PartRef(val objectName: String, val partName: String)
+/**
+ * A part addressed by the ids the file gives its object and the part itself. Names are not used:
+ * the same lid often sits on several plates under one name, and each copy has its own slots.
+ */
+data class PartRef(val objectId: String, val partId: String)
 
 /**
  * Turns slicer files into stored plate templates and plate templates into job files (D2, D45).
@@ -33,10 +36,23 @@ object JobFile {
   /**
    * Adds the settings document a slicer needs to open the file at all. Bambu Studio's command line
    * crashes without one even when every preset is supplied from outside, so the caller provides a
-   * carrier for the target printer and overrides it with loaded presets.
+   * carrier for the target printer and overrides it with loaded presets. Presets replace
+   * everything a machine, process or filament preset defines; the carrier still decides the
+   * number of filament slots, their colours, purge volumes and the [layout] keys (D46).
    */
-  fun withCarrier(template: ThreeMfArchive, carrierSettings: ByteArray): ThreeMfArchive =
-    template.with(ThreeMfArchive.PROJECT_SETTINGS, carrierSettings)
+  fun withCarrier(
+    template: ThreeMfArchive,
+    carrierSettings: ByteArray,
+    layout: JsonObject = JsonObject(emptyMap()),
+  ): ThreeMfArchive {
+    if (layout.isEmpty()) return template.with(ThreeMfArchive.PROJECT_SETTINGS, carrierSettings)
+    val carrier = Json.parseToJsonElement(carrierSettings.decodeToString()).jsonObject
+    val merged = JsonObject(carrier + layout.filterKeys { it in LAYOUT_KEYS })
+    return template.with(
+      ThreeMfArchive.PROJECT_SETTINGS,
+      prettyJson.encodeToString(JsonObject.serializer(), merged).encodeToByteArray(),
+    )
+  }
 
   /** Sets the colour of each listed filament slot (1-based). Slots not listed keep their colour. */
   fun withColours(archive: ThreeMfArchive, colours: Map<Int, String>): ThreeMfArchive {
@@ -67,9 +83,9 @@ object JobFile {
     val unmatched = slots.keys.toMutableSet()
 
     for (obj in root.elements("object")) {
-      val objectName = obj.metadataValue("name") ?: continue
+      val objectId = obj.attributes["id"] ?: continue
       for (part in obj.elements("part")) {
-        val ref = PartRef(objectName, part.metadataValue("name") ?: continue)
+        val ref = PartRef(objectId, part.attributes["id"] ?: continue)
         val slot = slots[ref] ?: continue
         val existing = part.elements("metadata").firstOrNull { it.attributes["key"] == "extruder" }
         if (existing != null) {
@@ -86,6 +102,39 @@ object JobFile {
     return archive.with(ThreeMfArchive.MODEL_SETTINGS, Xml.write(root).encodeToByteArray()) to unmatched
   }
 
-  private fun XmlElement.metadataValue(key: String): String? =
-    elements("metadata").firstOrNull { it.attributes["key"] == key }?.attributes?.get("value")
+  /**
+   * Settings that belong to the plate's layout but live in the settings document, so they are lost
+   * when a template is made. Read them before stripping and pass them back to [withCarrier].
+   */
+  fun layoutSettings(archive: ThreeMfArchive): JsonObject {
+    val text = archive.text(ThreeMfArchive.PROJECT_SETTINGS) ?: return JsonObject(emptyMap())
+    val settings = Json.parseToJsonElement(text).jsonObject
+    return JsonObject(settings.filterKeys { it in LAYOUT_KEYS })
+  }
+
+  /**
+   * Sets the purge volumes between filament slots. [matrix] is square, row = from slot, column =
+   * to slot, in mm3 before [multiplier] is applied. A slicer takes these from the settings
+   * document and from nowhere else, so a job must always set them (D46).
+   */
+  fun withPurge(archive: ThreeMfArchive, matrix: List<List<Int>>, multiplier: Double): ThreeMfArchive {
+    require(matrix.all { it.size == matrix.size }) { "the purge matrix must be square" }
+    val text = archive.text(ThreeMfArchive.PROJECT_SETTINGS)
+      ?: throw IllegalArgumentException("the archive has no settings document; add a carrier first")
+    val settings = Json.parseToJsonElement(text).jsonObject
+    val slots = (settings["filament_colour"] as? JsonArray)?.size
+    require(slots == null || slots == matrix.size) { "the file has $slots filaments but the matrix is for ${matrix.size}" }
+    val updated = JsonObject(
+      settings +
+        ("flush_volumes_matrix" to JsonArray(matrix.flatten().map { JsonPrimitive(it.toString()) })) +
+        ("flush_multiplier" to JsonArray(listOf(JsonPrimitive(multiplier.toString())))),
+    )
+    return archive.with(
+      ThreeMfArchive.PROJECT_SETTINGS,
+      prettyJson.encodeToString(JsonObject.serializer(), updated).encodeToByteArray(),
+    )
+  }
+
+  /** Keys the slicer reads from the settings document that describe the plate, not a preset. */
+  val LAYOUT_KEYS = setOf("wipe_tower_x", "wipe_tower_y")
 }

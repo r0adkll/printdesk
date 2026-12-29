@@ -24,12 +24,13 @@ Progress (2026-12-29):
   rewriting, JVM zip IO); `shared:presets` (flattener). 28 tests; both modules
   compile for iOS. The reader agrees with the Python spike on the real
   Chromatic and Analogue Pocket files.
-- Known gaps: part-slot rewriting addresses parts by object name, so two
-  objects with the same name on different plates change together; it should
-  address by plate. The flattener has only been run on synthetic presets: a
-  folder-backed preset source and the byte-for-byte comparison with the spike
-  are still to do. D45's carrier check (two carriers, identical gcode) is not
-  done. No server yet.
+- Also done: parts are addressed by object and part id; the flattener reads
+  Bambu Studio's folders and matches the Python spike exactly on eight real
+  presets; the carrier experiment is finished (D46) and the job builder
+  writes purge and layout settings. 33 tests.
+- Still open in this milestone: a canonical carrier per printer model with
+  slot-count resizing; project-level process overrides found at import
+  (for example `enable_prime_tower`) need a home in the model; the server.
 
 ## Milestone 2: Import and library (web)
 
