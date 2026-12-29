@@ -1,0 +1,63 @@
+# Roadmap
+
+Order fixed by D26. Each milestone is usable on its own. Spikes listed under a
+milestone must pass before the work that depends on them starts.
+
+## Milestone 1: Core
+
+Repository skeleton, convention plugins, `shared` modules, server with file
+store, data model and API. No UI beyond a health page.
+
+- Port the spike scripts to Kotlin: 3mf reader, settings stripper, colorway
+  rewriter, preset flattener.
+- Server: SQLDelight schema and migrations, content-addressed file store,
+  nightly snapshot, OpenAPI output, API tokens, Pocket ID sign-in.
+- **Exit:** uploading a real colorway 3mf through the API yields a stored
+  plate template with settings stripped, and the flattener reproduces the
+  seven presets the spike flattened, byte-for-byte in the values that matter.
+
+Spikes: none new. OQ2 (purge calculation) can start here.
+
+## Milestone 2: Import and library (web)
+
+Import wizard, projects, versions, jobs, slots, options, colorways, materials,
+recipes, previews.
+
+- **Exit:** ModRetro Chromatic and Analogue Pocket are imported by hand through
+  the wizard, each with its options, and the web app shows a preview that
+  recolors when a different color is picked.
+
+Spikes: preview face selection on the remaining projects' lids.
+
+## Milestone 3: Dispatch (desktop)
+
+Desktop app: sign in with a token, pull presets from Bambu Studio, build a run,
+preflight, slice, hand off to Bambu Connect, cache results.
+
+- **Exit:** a Chromatic case in a chosen colorway and its TPU inserts are
+  dispatched from the app and print correctly, with the second run of the
+  inserts served from the cache.
+
+Spikes, first: OQ1 (desktop UI toolkit, one day), OQ3 (what Connect shows),
+OQ4 (a command-line-sliced file prints correctly), OQ2 finished (computed purge
+matrix matches Studio's for known pairs).
+
+## Milestone 4: Printers
+
+Optional status reader; then the direct LAN driver against a simulated
+printer, shipped disabled.
+
+- **Exit:** with a firewall rule in place, one printer's state and AMS contents
+  appear in preflight and replace the manual spool confirmation; the LAN
+  driver passes its tests against the simulator.
+- **TODO when the owner is ready:** move one printer to LAN-only Developer
+  Mode and verify the LAN driver on hardware [D21].
+
+## Later, unscheduled
+
+- Mobile app as a server-only client, set up the Campfire way [D24, D38].
+- Shopkeep link [D14 to D16, D27], after Shopkeep's overhaul.
+- Orca as a second slicer engine [D5].
+- Plate packing for quantity [D33]; 3D previews [D35]; server-side slicing [D13].
+- Windows and Linux desktop builds [D36]; auto-update packaging [D43].
+- Going public: revisit the purge calculation's licence first [D31].

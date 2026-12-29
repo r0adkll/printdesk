@@ -1,0 +1,197 @@
+# Design decisions
+
+Numbered, append-only. To change a decision, add a new one that cites the old
+number. Evidence from the 2026-12-29 spike is summarised at the end.
+
+## Round 1: the project model (2026-12-29)
+
+- **D1. The project is the source of truth.** It lives in the server's
+  database. Slicer files are import sources and generated job files, never the
+  thing that gets edited.
+- **D2. Jobs are stored as plate templates.** A settings-free 3mf per job;
+  settings and colors are injected at slice time. Layout changes are made in a
+  slicer and re-imported. Fully native layout is a possible later step.
+- **D3. Import is propose-then-confirm.** Accepts Bambu Studio and Orca 3mf and
+  bare meshes. The importer reads plates, objects, named parts, filament slots,
+  colors and embedded settings, proposes jobs, slots, options and colorways,
+  matches embedded presets to existing materials and recipes, and lists what it
+  could not match. Nothing is created without confirmation. The owner's
+  existing library goes through the same import as anything else.
+- **D4. Settings are slicer-native preset documents.** Versioned on the server,
+  each tagged with slicer flavor and the system base it was built on. The app
+  reads a few fields for display and treats the rest as opaque. No abstract
+  cross-slicer schema.
+- **D5. A slicer-engine boundary exists from the start.** Bambu Studio is the
+  first and only engine built initially; Orca is the planned second.
+  Orca-only projects are converted on import where possible.
+- **D6. Projects are general.** Options and slots are optional; a one-off
+  single-plate print is a project with one job.
+- **D7. Vocabulary** is as in `GLOSSARY.md`.
+- **D8. Own repository, docs first.** No code until the grilling is finished.
+
+## Evidence from the spike (2026-12-29, Bambu Studio 2.9.2, macOS)
+
+- The Studio command line slices a 3mf headlessly and writes time and grams
+  per filament to `result.json`.
+- Printer, process and filament can all be swapped from outside the file with
+  `--load-settings` and `--load-filaments`, but presets must be passed fully
+  flattened (inheritance and `include` chains resolved, `nil` entries filled).
+- A plate arranged for one printer can fail validation on another
+  (by-object clearance); `--arrange 1` fixed the case tried.
+- Colors and part-to-slot mapping can be rewritten in a copy of the 3mf
+  (`project_settings.config`, `model_settings.config`). Purge volumes are not
+  recomputed by doing so.
+- Previews can be drawn from the part meshes in the file, colored by slot.
+- Bambu Connect accepts a sliced file by URL scheme; printer and AMS mapping
+  are confirmed there by hand. What Connect shows was not verified.
+
+## Round 2: placement, desktop, Bambu integration (2026-12-29)
+
+- **D9. Separate service, integrated with Shopkeep.** Printdesk owns print
+  projects, presets, slicing, previews and dispatch. Shopkeep keeps orders,
+  catalog and inventory; its planned Phase 8 (Print Workflow) becomes an
+  integration with Printdesk: an order line becomes a run, a finished job
+  reports actual grams back.
+- **D10. Desktop app is Compose Multiplatform**, with one shared Kotlin module
+  (domain models, API client, 3mf reading and rewriting, preset flattening)
+  used by server and desktop.
+- **D11. Web manages, desktop dispatches.** The web app edits the library
+  (projects, options, colorways, materials, recipes, import review, history).
+  The desktop app is the workbench (run, preflight, slice, dispatch, printer
+  status, queue) and does local import, including the local Bambu Studio
+  preset folder. No screen is built in both for version 1.
+- **D12. Dispatch goes through a driver boundary with two drivers.**
+  (1) Bambu Connect hand-off plus read-only LAN status, for stock printers.
+  (2) Direct LAN dispatch (upload and start, with AMS mapping) for printers in
+  LAN-only Developer Mode. Chosen per printer. Driving Bambu's proprietary
+  network plugin the way Orca does is out of scope: legal exposure (a
+  cease-and-desist to an Orca fork, April 2026) and breakage on every plugin
+  update.
+- **D13. The desktop slices at dispatch time; the server caches by hash** of
+  plate template, presets and colors. Server-side slicing is a later
+  experiment.
+
+## Round 3: Shopkeep boundary, server, printers (2026-12-29)
+
+- **D14. Shopkeep is the master list of stocked materials** when connected.
+  Printdesk mirrors them by id and adds per-printer presets and print-only
+  facts. Standing alone, Printdesk manages its own materials.
+- **D15. Linked projects take allowed colors and combination rules from
+  Shopkeep.** A project can be linked to a Shopkeep product with a slot
+  mapping. Printdesk shows sell-side lists but does not edit them; a run made
+  from an order arrives with slot choices made. Shape options are Printdesk's
+  until mapped in the link. Unlinked projects keep their own option lists.
+- **D16. The dependency runs one way.** Shopkeep calls Printdesk's API with a
+  service token; Printdesk emits events (sliced with grams and minutes,
+  started, finished, failed) to a registered webhook. How Shopkeep books
+  consumption is Shopkeep's decision.
+- **D17. SQLite via SQLDelight, files content-addressed on disk, one
+  container.** Everything under the service state folder
+  (`/mnt/home/stacks/printdesk`), which the nightly restic backup already
+  covers. The server writes its own consistent database snapshot into state
+  before 03:00.
+- **D18. Private route only.** Pocket ID sign-in for the web app; API tokens,
+  created in the web app, for the desktop app and Shopkeep. The desktop
+  machine needs Tailscale to reach the private hostname.
+- **D19. The server publishes OpenAPI; web types are generated from it.** The
+  desktop uses the shared Kotlin module directly.
+- **D20. Long-term goal: LAN/Developer Mode dispatch from this service, plus a
+  mobile app, replacing Bambu Handy.** Today the printers are in cloud mode on
+  an isolated VLAN, so the server cannot be assumed to reach them. Server-side
+  status and direct dispatch are the target design, not a version 1 dependency.
+- **D21. No printer moves to Developer Mode yet.** The direct LAN driver is
+  built as far as possible without hardware and left behind a TODO for full
+  integration when the owner is ready. Supersedes the trial in D12's notes.
+- **D22. One repository** with `server`, `web`, `desktop`, `shared`. Server
+  ships as a GHCR image declared through `firenation.services`, following
+  Armarium; desktop ships as release builds.
+
+## Round 4: version 1 scope and open gaps (2026-12-29)
+
+- **D23. Version 1 works with no live printer status.** The status reader is
+  built in `shared`, runs on the server, off by default, enabled per printer
+  once the network allows it. Preflight's spool check is a manual confirmation
+  until then.
+- **D24. `shared` is Kotlin Multiplatform from the start.** The future mobile
+  app is a server-only client and follows the owner's Campfire project as the
+  model for how a mobile app is set up.
+- **D25. The direct LAN driver is implemented against a simulated printer and
+  shipped disabled**, labelled not verified on hardware. Last milestone.
+- **D26. Build order:** (1) core: shared module, server, file store, model,
+  API; (2) import and library in the web app; (3) dispatch in the desktop app
+  through Bambu Connect; (4) printers: optional status reader, then the
+  simulated LAN driver. Mobile comes after.
+- **D27. Shopkeep integration is deferred** to an unscheduled future; Shopkeep
+  itself is due an overhaul. D14 to D16 stand as the intended shape, but
+  version 1 owns its own materials, colors, allowed lists and rules, and must
+  not depend on Shopkeep in any way.
+- **D28. No bulk library scan.** The owner imports and migrates by hand, one
+  project at a time, through the normal import wizard.
+- **D29. Presets flow one way in version 1:** tuned in Bambu Studio, pulled
+  into Printdesk by the desktop app as a new version, with a diff. The web app
+  shows key values and history only. On a Studio system-preset update the app
+  re-flattens and shows differences before accepting.
+- **D30. A project version freezes on first use.** Geometry or slot edits make
+  a new draft version. Colorways, allowed lists and material or recipe
+  assignments are outside the version; every run records the exact presets and
+  colors it resolved to.
+- **D31. Purge volumes are computed by Printdesk from the start**, using the
+  same calculation Bambu Studio applies to a color pair. Bambu Studio is AGPL;
+  with the repository private (D32) this is not a distribution question today,
+  but it must be revisited before the code is ever published.
+- **D32. Private repository and image for now.** Registry credentials are
+  added to the nix config once.
+
+## Round 5: closing questions (2026-12-29)
+
+- **D33. Quantity repeats the job.** N identical queue entries reuse one
+  sliced file. Plate packing is a later, per-job opt-in.
+- **D34. Printer choice is a suggested default the user can override.** No
+  scheduler in version 1.
+- **D35. Previews are server-generated flat images with one layer per slot**,
+  made at import; the shown face is chosen in the import wizard. Clients
+  recolor by tinting layers. 3D is a later replacement.
+- **D36. Desktop targets macOS only in version 1.** Slicer location, preset
+  folder and Connect launch each sit behind an interface.
+- **D37. The name is Printdesk.**
+
+## Round 6: client conventions (2026-12-29)
+
+- **D38. The client follows Campfire in project structure only**: modules,
+  layering, convention plugins, DI, code conventions. Desktop is built first;
+  mobile is added later as further targets and may reuse Campfire's UI
+  plumbing. Desktop and mobile UI are not required to overlap.
+- **D39. Metro for dependency injection on client and server; Circuit for all
+  client screens.**
+- **D40. Campfire's rules, far fewer modules.** About fifteen to start;
+  `api` / `impl` / `ui` splits only where a second implementation or a fake is
+  needed.
+- **D41. The client is online-only.** No Store5, no local database mirror.
+  Handwritten Ktor client and injected dispatcher provider as in Campfire.
+  Local state is limited to sliced files awaiting dispatch, the API token and
+  window state.
+- **D42. The desktop UI is not Material.** It uses a desktop-oriented toolkit
+  or its own design system, aims for a first-rate desktop experience, and has
+  a real menu bar, keyboard shortcuts and standard window behavior in
+  version 1. Which toolkit is open: see OQ1.
+- **D43. Desktop packaging uses Compose's own native distributions** for a
+  hand-installed macOS build. Conveyor is revisited when auto-update matters.
+
+## Open questions
+
+- **OQ1. Which desktop UI toolkit?** Candidates: JetBrains Jewel in standalone
+  mode (desktop controls in the IntelliJ style), a Fluent or Cupertino style
+  Compose library, or an own design system on Compose Foundation following the
+  canvas design. Leaning: own design system on Compose Foundation for the
+  workbench screens, borrowing stock desktop controls (menus, tables, trees,
+  tooltips, text fields) from Jewel if a spike shows its standalone mode is
+  stable on current Compose Multiplatform. Decide with a one-day spike at the
+  start of milestone 3. Not verified: Jewel's current standalone status.
+- **OQ2. Purge calculation source and licence** (D31): locate the calculation
+  in Bambu Studio's source, reimplement, and compare against values Studio
+  writes for known color pairs (the Analogue Pocket file has black to gray 486,
+  gray to black 170 at multiplier 1.7).
+- **OQ3. What Bambu Connect shows** when handed a file by URL scheme was never
+  confirmed by eye.
+- **OQ4. Whether a command-line-sliced file prints correctly** has not been
+  tested on a printer.

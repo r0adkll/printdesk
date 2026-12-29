@@ -1,0 +1,112 @@
+# Architecture
+
+How the decisions in `DESIGN.md` fit together. Decision numbers in brackets.
+
+## Components
+
+| Component | Runs on | Tech | Owns |
+|---|---|---|---|
+| **Server** | fire-nation, one rootless Podman container | Kotlin, Ktor, Metro, SQLite via SQLDelight [D17, D39] | Projects, versions, plate templates, options, colorways, materials, recipes, presets, runs, job history, previews, the sliced-file cache, API tokens |
+| **Web app** | Browser, served by the server | React, TypeScript, Vite, Tailwind, TanStack Query (as Armarium) | Managing the library: import review, projects, materials, recipes, history [D11] |
+| **Desktop app** | macOS [D36] | Compose Multiplatform, Circuit, Metro, non-Material UI [D10, D39, D42] | The workbench: run, preflight, slice, dispatch; local import; pulling presets from Bambu Studio [D11, D29] |
+| **Shared module** | Inside server and desktop (mobile later) | Kotlin Multiplatform [D24] | Domain model and API contract, API client, 3mf reading and rewriting, preset flattening, purge calculation, preview rendering, dispatch-driver and slicer-engine interfaces |
+
+Later, not version 1: a mobile app as a server-only client [D24], the Shopkeep
+link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
+
+## Boundaries that must stay clean
+
+- **Slicer engine** [D5]: `slice(plate template, machine preset, process
+  preset, filament presets, colors, purge matrix) -> sliced file + result`.
+  Implemented by Bambu Studio's command line, on the desktop [D13].
+- **Dispatch driver** [D12]: `dispatch(sliced file, printer, slot mapping,
+  print options) -> outcome`. Implemented by the Bambu Connect hand-off
+  (desktop only). The direct LAN driver is implemented against a simulator and
+  disabled [D25].
+- **Printer status** [D23]: `observe(printer) -> state, loaded filaments`.
+  Optional; nothing in version 1 may require it.
+- **Platform services** on the desktop [D36]: slicer location, Bambu Studio
+  preset folder, Connect launch.
+- **Shopkeep** [D16, D27]: nothing in the model may assume it exists.
+
+## Data model
+
+```
+Project 1─* ProjectVersion 1─* Job ─ PlateTemplate (file, by hash)
+                               Job 1─* Part ─* Slot (of the version)
+Project 1─* Option (shape | color)      color option ─ Slot, allowed Colors
+Project 1─* Colorway (named option choices)
+Material 1─* Color (shade)              Material 1─* Preset (per printer)
+Recipe 1─* Preset (process, per printer)   Job ─ Recipe
+Printer ─ machine Preset, dispatch driver, plate type
+Run (project version, option choices, quantity) 1─* RunJob
+RunJob ─ resolved presets (exact versions), colors, printer, SlicedFile, outcome
+Preset: slicer flavor, system base version, document, version history [D4, D29]
+```
+
+- A project version freezes when a run first uses it [D30].
+- Files (plate templates, sliced files, preview layers, imported originals) are
+  stored once by content hash [D17].
+- A sliced file's cache key is the hash of plate template + flattened presets
+  + colors + purge matrix + engine version [D13].
+
+## Flow: import
+
+1. A slicer file or mesh is uploaded (web) or picked locally (desktop).
+2. The shared 3mf reader extracts plates, objects, parts, filament slots,
+   colors, per-object overrides and embedded presets.
+3. The server proposes jobs, slots, options and colorways, and matches embedded
+   presets to existing materials and recipes [D3].
+4. The user confirms in the web app. On confirm: plate templates are written
+   with all settings stripped [D2], preview layers are rendered [D35], and the
+   original file is kept by hash for reference.
+
+## Flow: a run
+
+1. In the desktop app the user picks a project, option choices (or a
+   colorway) and a quantity.
+2. The server resolves the run into run-jobs: for each selected job, the
+   recipe's process preset and each slot's material preset for the suggested
+   printer [D34].
+3. Preflight shows what will be used and asks for the spool confirmation
+   (manual until status exists) [D23].
+4. For each run-job the desktop asks the server for a cached sliced file. On a
+   miss it builds the job file (template + colors + slot mapping + purge
+   matrix [D31]), flattens presets, runs the slicer engine, and uploads the
+   result and its numbers [D13].
+5. The dispatch driver for that printer sends it: today, Bambu Connect opens
+   with the file and the app shows the printer and slot values to choose [D12].
+6. Quantity N means N queue entries reusing the same sliced file [D33].
+7. The run-job records exactly which preset versions and colors it used [D30].
+
+## Deployment
+
+- Image `ghcr.io/r0adkll/printdesk:<version>`, private [D22, D32]; declared as
+  `firenation.services.printdesk` beside Armarium's definition in the nix
+  repo, `access = "private"`, `subdomain = "printdesk"` [D18].
+- State mounted from `/mnt/home/stacks/printdesk`: `db/`, `files/` (by hash),
+  `snapshots/` (nightly SQLite snapshot written before 03:00) [D17].
+- Secrets through sops: session secret, Pocket ID client, token-sealing key.
+- The image must run as an arbitrary UID with GID 0.
+- Needed in the nix repo before first deploy: registry credentials for a
+  private image [D32], the sops keys, a Pocket ID client.
+
+## Module map (starting point, about fifteen) [D40]
+
+```
+shared/model        domain types, API contract (kotlinx.serialization)
+shared/api-client   handwritten Ktor client
+shared/threemf      read, strip, rewrite 3mf
+shared/presets      flatten, diff, flavor handling
+shared/purge        purge matrix calculation
+shared/preview      flat layered preview rendering
+shared/engine       slicer-engine interface
+shared/dispatch     dispatch-driver and status interfaces, LAN driver + simulator
+server/             Ktor app: api, db, files, import, runs, auth
+web/                React app
+desktop/app         entry point, DI graph, windows, menu bar
+desktop/ui          design system (non-Material)
+desktop/features    run, preflight, queue, import, presets
+desktop/platform    macOS services: Bambu Studio engine, Connect driver, preset folder
+gradle/build-logic  convention plugins, copied from Campfire and renamed
+```
