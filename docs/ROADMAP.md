@@ -18,6 +18,19 @@ store, data model and API. No UI beyond a health page.
 
 Spikes: none new. OQ2 (purge calculation) can start here.
 
+Progress (2026-12-29):
+- Done: Gradle skeleton and convention plugins; `shared:threemf` (XML tree,
+  archive, reader, template stripping, carrier, colour and part-slot
+  rewriting, JVM zip IO); `shared:presets` (flattener). 28 tests; both modules
+  compile for iOS. The reader agrees with the Python spike on the real
+  Chromatic and Analogue Pocket files.
+- Known gaps: part-slot rewriting addresses parts by object name, so two
+  objects with the same name on different plates change together; it should
+  address by plate. The flattener has only been run on synthetic presets: a
+  folder-backed preset source and the byte-for-byte comparison with the spike
+  are still to do. D45's carrier check (two carriers, identical gcode) is not
+  done. No server yet.
+
 ## Milestone 2: Import and library (web)
 
 Import wizard, projects, versions, jobs, slots, options, colorways, materials,

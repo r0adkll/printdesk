@@ -3,3 +3,7 @@ __pycache__/
 build/
 .gradle/
 node_modules/
+.kotlin/
+*.iml
+.idea/
+local.properties

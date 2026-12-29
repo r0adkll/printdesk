@@ -205,3 +205,12 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   in D31 and OQ2 is now live: the purge calculation must not be ported from
   Bambu Studio's AGPL source until the project's own licence is chosen. No
   licence file exists yet.
+- **D45. A job file carries a full settings document; the stored template
+  does not** (2026-12-29, refines D2). Tested on Bambu Studio 2.9.2: a 3mf
+  with `project_settings.config` removed, or reduced to identity keys, crashes
+  the command line (exit 139) even when machine, process and every filament
+  are supplied with `--load-settings` and `--load-filaments`. So the plate
+  template is stored without settings, and when building a job file the app
+  inserts a carrier settings document for the target printer, then supplies
+  every effective setting through loaded presets, which take priority.
+  Milestone 1 must show that two different carriers produce identical gcode.
