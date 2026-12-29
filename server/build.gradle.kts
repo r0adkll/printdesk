@@ -36,12 +36,17 @@ dependencies {
   implementation(libs.ktor.server.content.negotiation)
   implementation(libs.ktor.server.status.pages)
   implementation(libs.ktor.serialization.kotlinx.json)
+  implementation(libs.ktor.server.auth)
+  implementation(libs.ktor.server.sessions)
+  implementation(libs.ktor.client.core)
+  implementation(libs.ktor.client.cio)
   implementation(libs.sqldelight.sqlite.driver)
   implementation(libs.sqlite.jdbc)
   runtimeOnly(libs.logback.classic)
 
   testImplementation(kotlin("test"))
   testImplementation(libs.ktor.server.test.host)
+  testImplementation(libs.ktor.client.mock)
 }
 
 tasks.test {

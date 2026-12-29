@@ -3,115 +3,303 @@ package app.printdesk.server
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
+import app.printdesk.model.CreateToken
+import app.printdesk.model.Me
 import app.printdesk.server.db.PrintdeskDb
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.authenticate
+import io.ktor.server.auth.bearer
+import io.ktor.server.auth.principal
+import io.ktor.server.auth.session
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.server.sessions.SessionTransportTransformerEncrypt
+import io.ktor.server.sessions.Sessions
+import io.ktor.server.sessions.clear
+import io.ktor.server.sessions.cookie
+import io.ktor.server.sessions.get
+import io.ktor.server.sessions.sessions
+import io.ktor.server.sessions.set
 import java.io.File
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Properties
+import kotlinx.serialization.Serializable
 
-/** Where state lives. Everything is under one folder so one backup path covers it (D17). */
-data class Config(val dataDir: File, val port: Int) {
+/** Where state lives and how people sign in. All state is under one folder so one backup path covers it (D17). */
+data class Config(
+  val dataDir: File,
+  val port: Int,
+  /** The address people reach the server at; sign-in redirects come back to it. */
+  val publicUrl: String = "http://localhost:$port",
+  /** Null leaves browser sign-in off; API tokens still work. */
+  val oidc: OidcConfig? = null,
+) {
   companion object {
-    fun fromEnv(env: Map<String, String> = System.getenv()) = Config(
-      dataDir = File(env["PRINTDESK_DATA_DIR"] ?: "data"),
-      port = env["PRINTDESK_PORT"]?.toIntOrNull() ?: 8080,
-    )
+    fun fromEnv(env: Map<String, String> = System.getenv()): Config {
+      val port = env["PRINTDESK_PORT"]?.toIntOrNull() ?: 8080
+      val issuer = env["PRINTDESK_OIDC_ISSUER"]?.takeIf { it.isNotBlank() }
+      val oidc = issuer?.let {
+        fun required(key: String) = env[key]?.takeIf(String::isNotBlank)
+          ?: throw IllegalStateException("$key must be set when PRINTDESK_OIDC_ISSUER is")
+        val allowed = required("PRINTDESK_OIDC_ALLOWED").split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        check(allowed.isNotEmpty()) { "PRINTDESK_OIDC_ALLOWED must name at least one email, username or subject" }
+        OidcConfig(it, required("PRINTDESK_OIDC_CLIENT_ID"), required("PRINTDESK_OIDC_CLIENT_SECRET"), allowed)
+      }
+      return Config(
+        dataDir = File(env["PRINTDESK_DATA_DIR"] ?: "data"),
+        port = port,
+        publicUrl = env["PRINTDESK_PUBLIC_URL"]?.takeIf { it.isNotBlank() } ?: "http://localhost:$port",
+        oidc = oidc,
+      )
+    }
   }
 }
 
 /** The server's long-lived objects, wired by hand for now. */
-class ServerGraph(config: Config, clock: () -> Long = System::currentTimeMillis) {
+class ServerGraph(
+  val config: Config,
+  val clock: () -> Long = System::currentTimeMillis,
+  /** Used to talk to the sign-in provider; tests pass a fake. */
+  http: HttpClient? = null,
+) {
   private val driver = run {
     File(config.dataDir, "db").mkdirs()
     val properties = Properties().apply { setProperty("foreign_keys", "true") }
     JdbcSqliteDriver("jdbc:sqlite:${File(config.dataDir, "db/printdesk.db").path}", properties, PrintdeskDb.Schema)
   }
+  private val ownedHttp = if (http == null && config.oidc != null) HttpClient(CIO) else null
+
   val db = PrintdeskDb(driver)
   val files = FileStore(File(config.dataDir, "files"), db, clock)
   val imports = Imports(db, files, clock)
   val projects = Projects(db, clock)
+  val tokens = Tokens(db, clock)
+  val oidc: Oidc? = config.oidc?.let { Oidc(it, config.publicUrl, http ?: ownedHttp!!) }
 
-  fun close() = driver.close()
+  /** Signs and encrypts session cookies. Made on first start and kept, so restarts do not sign people out. */
+  val sessionKey: ByteArray = run {
+    val file = File(config.dataDir, "session.key")
+    if (!file.isFile) {
+      file.createNewFile()
+      // Owner-only before the key is written: anyone who can read it can forge a session.
+      file.setReadable(false, false)
+      file.setWritable(false, false)
+      file.setReadable(true, true)
+      file.setWritable(true, true)
+      file.writeBytes(ByteArray(64).also(SecureRandom()::nextBytes))
+    }
+    file.readBytes().also { check(it.size == 64) { "session.key is damaged; delete it to sign everyone out and make a new one" } }
+  }
+
+  fun close() {
+    ownedHttp?.close()
+    driver.close()
+  }
 }
+
+/** Whoever passed authentication for this request. */
+data class Caller(val name: String, val via: Via, val tokenId: String? = null) {
+  enum class Via { SESSION, TOKEN }
+}
+
+@Serializable
+data class UserSession(val subject: String, val name: String, val issuedAtEpochMillis: Long)
+
+/** Kept in a short-lived cookie between leaving for the sign-in provider and coming back. */
+@Serializable
+data class LoginAttempt(val state: String, val verifier: String)
+
+private const val SESSION_LIFETIME_MILLIS = 30L * 24 * 60 * 60 * 1000
 
 /** Largest upload accepted. Slicer projects in the owner's library top out well under 1 MB. */
 private const val MAX_UPLOAD_BYTES = 64 * 1024 * 1024
 
 fun Application.printdesk(graph: ServerGraph) {
+  val secure = graph.config.publicUrl.startsWith("https://")
+  val encryptKey = MessageDigest.getInstance("SHA-256").digest(graph.sessionKey.copyOfRange(0, 32)).copyOf(16)
+  val signKey = graph.sessionKey.copyOfRange(32, 64)
+
   install(ContentNegotiation) { json() }
+  install(Sessions) {
+    cookie<UserSession>("printdesk_session") {
+      cookie.path = "/"
+      cookie.httpOnly = true
+      cookie.secure = secure
+      cookie.extensions["SameSite"] = "Lax"
+      cookie.maxAgeInSeconds = SESSION_LIFETIME_MILLIS / 1000
+      transform(SessionTransportTransformerEncrypt(encryptKey, signKey))
+    }
+    cookie<LoginAttempt>("printdesk_login") {
+      cookie.path = "/auth"
+      cookie.httpOnly = true
+      cookie.secure = secure
+      cookie.extensions["SameSite"] = "Lax"
+      cookie.maxAgeInSeconds = 600
+      transform(SessionTransportTransformerEncrypt(encryptKey, signKey))
+    }
+  }
+  install(Authentication) {
+    bearer("token") {
+      authenticate { credential ->
+        graph.tokens.authenticate(credential.token)?.let { Caller(it.name, Caller.Via.TOKEN, it.id) }
+      }
+    }
+    session<UserSession>("session") {
+      validate { session ->
+        session.takeIf { graph.clock() - it.issuedAtEpochMillis < SESSION_LIFETIME_MILLIS }
+          ?.let { Caller(it.name, Caller.Via.SESSION) }
+      }
+      challenge { call.respond(HttpStatusCode.Unauthorized, ApiError("sign in or send an API token")) }
+    }
+  }
   install(StatusPages) {
+    exception<NotASlicerFileException> { call, cause ->
+      call.respond(HttpStatusCode.UnprocessableEntity, ApiError(cause.message ?: "not a slicer file"))
+    }
     exception<InvalidConfirmationException> { call, cause ->
       call.respond(HttpStatusCode.UnprocessableEntity, ApiError(cause.message ?: "the answers do not fit the import"))
     }
     exception<AlreadyConfirmedException> { call, cause ->
       call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "already confirmed"))
     }
-    exception<io.ktor.server.plugins.BadRequestException> { call, _ ->
+    exception<BadRequestException> { call, _ ->
       call.respond(HttpStatusCode.BadRequest, ApiError("the request body could not be read"))
     }
-    exception<NotASlicerFileException> { call, cause ->
-      call.respond(HttpStatusCode.UnprocessableEntity, ApiError(cause.message ?: "not a slicer file"))
+    exception<OidcException> { call, cause ->
+      call.respond(HttpStatusCode.BadGateway, ApiError(cause.message ?: "sign-in failed"))
     }
   }
 
   routing {
     get("/healthz") { call.respondText("ok") }
 
-    route("/api/v1") {
-      post("/imports") {
-        val name = call.request.queryParameters["name"]?.takeIf { it.isNotBlank() }
-          ?: return@post call.respond(HttpStatusCode.BadRequest, ApiError("give the file's name as ?name="))
-        val length = call.request.headers["Content-Length"]?.toLongOrNull()
-        if (length != null && length > MAX_UPLOAD_BYTES) {
-          return@post call.respond(HttpStatusCode.PayloadTooLarge, ApiError("uploads are limited to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB"))
+    route("/auth") {
+      get("/login") {
+        val oidc = graph.oidc ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("browser sign-in is not set up on this server"))
+        val attempt = LoginAttempt(oidc.newState(), oidc.newVerifier())
+        call.sessions.set(attempt)
+        call.respondRedirect(oidc.authorizationUrl(attempt.state, attempt.verifier))
+      }
+
+      get("/callback") {
+        val oidc = graph.oidc ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("browser sign-in is not set up on this server"))
+        val attempt = call.sessions.get<LoginAttempt>()
+        call.sessions.clear<LoginAttempt>()
+        val state = call.request.queryParameters["state"]
+        val code = call.request.queryParameters["code"]
+        if (attempt == null || state == null || code == null || !MessageDigest.isEqual(state.encodeToByteArray(), attempt.state.encodeToByteArray())) {
+          return@get call.respond(HttpStatusCode.BadRequest, ApiError("this sign-in link is stale; start again"))
         }
-        val bytes = call.receive<ByteArray>()
-        if (bytes.size > MAX_UPLOAD_BYTES) {
-          return@post call.respond(HttpStatusCode.PayloadTooLarge, ApiError("uploads are limited to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB"))
+        val user = oidc.exchange(code, attempt.verifier)
+        if (!oidc.isAllowed(user)) {
+          return@get call.respond(HttpStatusCode.Forbidden, ApiError("${user.name} is not allowed to use this server"))
         }
-        call.respond(HttpStatusCode.Created, graph.imports.create(name, bytes))
+        call.sessions.set(UserSession(user.subject, user.name, graph.clock()))
+        call.respondRedirect("/")
       }
 
-      get("/imports") { call.respond(graph.imports.list()) }
-
-      get("/imports/{id}") {
-        val draft = graph.imports.get(call.parameters["id"].orEmpty())
-          ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
-        call.respond(draft)
+      post("/logout") {
+        call.sessions.clear<UserSession>()
+        call.respond(HttpStatusCode.NoContent)
       }
+    }
 
-      post("/imports/{id}/confirm") {
-        val project = graph.projects.confirm(call.parameters["id"].orEmpty(), call.receive<ConfirmImport>())
-          ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
-        call.respond(HttpStatusCode.Created, project)
-      }
+    authenticate("token", "session") {
+      route("/api/v1") {
+        get("/me") {
+          val caller = call.caller()
+          call.respond(Me(caller.name, caller.via.name.lowercase()))
+        }
 
-      get("/projects") { call.respond(graph.projects.list()) }
+        get("/tokens") { call.respond(graph.tokens.list()) }
 
-      get("/projects/{id}") {
-        val project = graph.projects.get(call.parameters["id"].orEmpty())
-          ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such project"))
-        call.respond(project)
-      }
+        post("/tokens") {
+          if (!call.requireSession()) return@post
+          val name = call.receive<CreateToken>().name
+          if (name.isBlank()) return@post call.respond(HttpStatusCode.UnprocessableEntity, ApiError("a token needs a name"))
+          call.respond(HttpStatusCode.Created, graph.tokens.create(name))
+        }
 
-      get("/files/{hash}") {
-        val bytes = graph.files.get(call.parameters["hash"].orEmpty())
-          ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such file"))
-        call.respondBytes(bytes, ContentType.Application.OctetStream)
+        delete("/tokens/{id}") {
+          if (!call.requireSession()) return@delete
+          if (graph.tokens.revoke(call.parameters["id"].orEmpty())) {
+            call.respond(HttpStatusCode.NoContent)
+          } else {
+            call.respond(HttpStatusCode.NotFound, ApiError("no such live token"))
+          }
+        }
+
+        post("/imports") {
+          val name = call.request.queryParameters["name"]?.takeIf { it.isNotBlank() }
+            ?: return@post call.respond(HttpStatusCode.BadRequest, ApiError("give the file's name as ?name="))
+          val length = call.request.headers["Content-Length"]?.toLongOrNull()
+          if (length != null && length > MAX_UPLOAD_BYTES) {
+            return@post call.respond(HttpStatusCode.PayloadTooLarge, ApiError("uploads are limited to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB"))
+          }
+          val bytes = call.receive<ByteArray>()
+          if (bytes.size > MAX_UPLOAD_BYTES) {
+            return@post call.respond(HttpStatusCode.PayloadTooLarge, ApiError("uploads are limited to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB"))
+          }
+          call.respond(HttpStatusCode.Created, graph.imports.create(name, bytes))
+        }
+
+        get("/imports") { call.respond(graph.imports.list()) }
+
+        get("/imports/{id}") {
+          val draft = graph.imports.get(call.parameters["id"].orEmpty())
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
+          call.respond(draft)
+        }
+
+        post("/imports/{id}/confirm") {
+          val project = graph.projects.confirm(call.parameters["id"].orEmpty(), call.receive<ConfirmImport>())
+            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
+          call.respond(HttpStatusCode.Created, project)
+        }
+
+        get("/projects") { call.respond(graph.projects.list()) }
+
+        get("/projects/{id}") {
+          val project = graph.projects.get(call.parameters["id"].orEmpty())
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such project"))
+          call.respond(project)
+        }
+
+        get("/files/{hash}") {
+          val bytes = graph.files.get(call.parameters["hash"].orEmpty())
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such file"))
+          call.respondBytes(bytes, ContentType.Application.OctetStream)
+        }
       }
     }
   }
+}
+
+private fun ApplicationCall.caller(): Caller = principal<Caller>() ?: error("route is not behind authentication")
+
+/** Tokens are made and revoked by a signed-in person, never by another token. Responds and returns false otherwise. */
+private suspend fun ApplicationCall.requireSession(): Boolean {
+  if (caller().via == Caller.Via.SESSION) return true
+  respond(HttpStatusCode.Forbidden, ApiError("only a signed-in person can manage tokens; on the server, run 'printdesk create-token <name>'"))
+  return false
 }

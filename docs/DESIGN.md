@@ -226,3 +226,22 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   file; tower position is kept with the plate template as layout; slot count,
   colours and purge are always written by the job builder. The check in D45
   ("two carriers, identical gcode") is replaced by this rule.
+- **D47. How sign-in works** (2026-12-29, implements D18).
+  - Every `/api/v1` route needs either a browser session or an API token;
+    only `/healthz` and `/auth/*` are open.
+  - Browser sign-in is the OpenID Connect code flow with PKCE, configured by
+    environment (`PRINTDESK_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`,
+    `PRINTDESK_PUBLIC_URL`), unlike Armarium, which configures it in its UI:
+    there is no UI yet and one owner. The server will not start with a
+    provider set unless `PRINTDESK_OIDC_ALLOWED` lists who may sign in
+    (emails, usernames or subject ids); everyone else is refused.
+  - Identity is read from the provider's userinfo endpoint; no token
+    signature is verified.
+  - Sessions are an encrypted, signed cookie, valid 30 days, keyed by
+    `session.key` in the data folder (owner-only, made on first start).
+  - API tokens are 256 random bits shown once; only a SHA-256 hash is stored.
+    Tokens are made and revoked by a signed-in person, never by a token. To
+    get a first token before sign-in is possible, run
+    `printdesk create-token <name>` on the server.
+  - Without a provider configured, browser sign-in is off and tokens still
+    work.

@@ -39,8 +39,12 @@ Progress (2026-12-29):
   all or nothing, with each refusal explained. Tables: project,
   project_version, slot, job, job_part. Foreign keys are enforced. 51 tests.
   Run end to end on the real Chromatic Volt file.
-- Still open in this milestone: sign-in and API tokens (the server is open
-  to anyone who can reach it and must not be deployed until then); Metro
+- Sign-in (D47): every API route needs a browser session or an API token.
+  OpenID Connect code flow with PKCE and an allow-list; encrypted session
+  cookie; hashed API tokens; `printdesk create-token` for the first one.
+  67 tests, the provider faked in tests. Not yet tried against the real
+  Pocket ID.
+- Still open in this milestone: Metro
   wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
   nightly database snapshot (D17); adding a second version to an existing
   project; options and colorways; the material, recipe and preset tables; a canonical carrier per printer model with

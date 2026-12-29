@@ -17,9 +17,6 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.serialization.builtins.ListSerializer
@@ -86,22 +83,12 @@ class ConfirmApiTest {
     jobs = listOf(JobChoice(1, "Case and lid"), JobChoice(2, "Inserts")),
   )
 
-  private fun withDraft(block: suspend ApplicationTestBuilder.(ServerGraph, ImportDraft) -> Unit) {
-    val dir = Files.createTempDirectory("printdesk-test").toFile()
-    val graph = ServerGraph(Config(dir, 0), clock = { 1_700_000_000_000 })
-    try {
-      testApplication {
-        application { printdesk(graph) }
-        val draft = Json.decodeFromString(
-          ImportDraft.serializer(),
-          client.post("/api/v1/imports?name=pocket.3mf") { setBody(upload) }.bodyAsText(),
-        )
-        block(graph, draft)
-      }
-    } finally {
-      graph.close()
-      dir.deleteRecursively()
-    }
+  private fun withDraft(block: suspend TestServer.(ImportDraft) -> Unit) = withServer {
+    val draft = Json.decodeFromString(
+      ImportDraft.serializer(),
+      client.post("/api/v1/imports?name=pocket.3mf") { setBody(upload) }.bodyAsText(),
+    )
+    block(draft)
   }
 
   private suspend fun HttpClient.confirm(draft: ImportDraft, answers: ConfirmImport): HttpResponse =
@@ -114,7 +101,7 @@ class ConfirmApiTest {
   private suspend fun HttpResponse.error() = Json.decodeFromString(ApiError.serializer(), bodyAsText()).error
 
   @Test
-  fun `confirming a draft creates a project whose first version has the chosen jobs and named slots`() = withDraft { _, draft ->
+  fun `confirming a draft creates a project whose first version has the chosen jobs and named slots`() = withDraft { draft ->
     val response = client.confirm(draft, goodAnswers)
 
     assertEquals(HttpStatusCode.Created, response.status)
@@ -129,7 +116,7 @@ class ConfirmApiTest {
   }
 
   @Test
-  fun `each part lands in its own slot, falling back to its object's, and keeps both levels of overrides`() = withDraft { _, draft ->
+  fun `each part lands in its own slot, falling back to its object's, and keeps both levels of overrides`() = withDraft { draft ->
     val version = client.confirm(draft, goodAnswers).project().versions.single()
     val slotName = version.slots.associate { it.id to it.name }
 
@@ -144,7 +131,7 @@ class ConfirmApiTest {
   }
 
   @Test
-  fun `plates that are not chosen are left out, and only their slots can go unnamed`() = withDraft { _, draft ->
+  fun `plates that are not chosen are left out, and only their slots can go unnamed`() = withDraft { draft ->
     val answers = ConfirmImport("Inserts only", listOf(SlotChoice(3, "Insert")), listOf(JobChoice(2, "Inserts")))
 
     val version = client.confirm(draft, answers).project().versions.single()
@@ -154,7 +141,7 @@ class ConfirmApiTest {
   }
 
   @Test
-  fun `the project can be fetched and listed after confirming`() = withDraft { _, draft ->
+  fun `the project can be fetched and listed after confirming`() = withDraft { draft ->
     val created = client.confirm(draft, goodAnswers).project()
 
     val fetched = client.get("/api/v1/projects/${created.id}").project()
@@ -165,7 +152,7 @@ class ConfirmApiTest {
   }
 
   @Test
-  fun `a draft can only be confirmed once`() = withDraft { _, draft ->
+  fun `a draft can only be confirmed once`() = withDraft { draft ->
     client.confirm(draft, goodAnswers)
 
     val second = client.confirm(draft, goodAnswers.copy(projectName = "Again"))
@@ -175,7 +162,7 @@ class ConfirmApiTest {
   }
 
   @Test
-  fun `a filament a chosen plate prints with must be given a slot name`() = withDraft { graph, draft ->
+  fun `a filament a chosen plate prints with must be given a slot name`() = withDraft { draft ->
     val answers = goodAnswers.copy(slots = listOf(SlotChoice(1, "Body"), SlotChoice(3, "Insert")))
 
     val response = client.confirm(draft, answers)
@@ -186,7 +173,7 @@ class ConfirmApiTest {
   }
 
   @Test
-  fun `answers that do not fit the file are refused with the reason`() = withDraft { graph, draft ->
+  fun `answers that do not fit the file are refused with the reason`() = withDraft { draft ->
     val cases = mapOf(
       goodAnswers.copy(projectName = "  ") to "the project needs a name",
       goodAnswers.copy(jobs = emptyList()) to "choose at least one plate to keep",
@@ -207,7 +194,7 @@ class ConfirmApiTest {
   }
 
   @Test
-  fun `confirming an unknown draft is not found and a malformed body is a bad request`() = withDraft { _, draft ->
+  fun `confirming an unknown draft is not found and a malformed body is a bad request`() = withDraft { draft ->
     val unknown = client.post("/api/v1/imports/nope/confirm") {
       contentType(ContentType.Application.Json)
       setBody(Json.encodeToString(ConfirmImport.serializer(), goodAnswers))

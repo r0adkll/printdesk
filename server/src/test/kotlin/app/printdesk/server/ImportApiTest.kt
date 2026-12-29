@@ -12,10 +12,6 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
-import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -60,20 +56,6 @@ class ImportApiTest {
     ),
   )
 
-  private fun withServer(block: suspend ApplicationTestBuilder.(ServerGraph) -> Unit) {
-    val dir: File = Files.createTempDirectory("printdesk-test").toFile()
-    val graph = ServerGraph(Config(dir, 0), clock = { 1_700_000_000_000 })
-    try {
-      testApplication {
-        application { printdesk(graph) }
-        block(graph)
-      }
-    } finally {
-      graph.close()
-      dir.deleteRecursively()
-    }
-  }
-
   private suspend fun HttpResponse.draft() = Json.decodeFromString(ImportDraft.serializer(), bodyAsText())
 
   @Test
@@ -105,7 +87,7 @@ class ImportApiTest {
   }
 
   @Test
-  fun `plate layout settings are kept beside the draft when the settings document is stripped`() = withServer { graph ->
+  fun `plate layout settings are kept beside the draft when the settings document is stripped`() = withServer {
     val draft = client.post("/api/v1/imports?name=case.3mf") { setBody(slicerFile()) }.draft()
 
     val layout = graph.db.importDraftQueries.byId(draft.id).executeAsOne().layout_json
@@ -125,7 +107,7 @@ class ImportApiTest {
   }
 
   @Test
-  fun `uploading the same file twice stores its bytes once`() = withServer { graph ->
+  fun `uploading the same file twice stores its bytes once`() = withServer {
     val upload = slicerFile()
     val first = client.post("/api/v1/imports?name=a.3mf") { setBody(upload) }.draft()
     val second = client.post("/api/v1/imports?name=b.3mf") { setBody(upload) }.draft()
@@ -136,7 +118,7 @@ class ImportApiTest {
   }
 
   @Test
-  fun `a file that is not a 3mf is refused with a reason and nothing is stored`() = withServer { graph ->
+  fun `a file that is not a 3mf is refused with a reason and nothing is stored`() = withServer {
     val response = client.post("/api/v1/imports?name=notes.txt") { setBody("hello".encodeToByteArray()) }
 
     assertEquals(HttpStatusCode.UnprocessableEntity, response.status)
