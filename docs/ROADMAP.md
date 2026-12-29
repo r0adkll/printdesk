@@ -34,11 +34,16 @@ Progress (2026-12-29):
   `shared:model` holds the API shapes. 43 tests. The first exit criterion is
   met: the real Chromatic Volt file uploaded through the running server came
   back as a template with no settings and an unchanged original.
+- Projects: `POST /api/v1/imports/{id}/confirm` turns a draft into a project
+  with a first version, named slots, jobs (one per kept plate) and parts,
+  all or nothing, with each refusal explained. Tables: project,
+  project_version, slot, job, job_part. Foreign keys are enforced. 51 tests.
+  Run end to end on the real Chromatic Volt file.
 - Still open in this milestone: sign-in and API tokens (the server is open
   to anyone who can reach it and must not be deployed until then); Metro
   wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
-  nightly database snapshot (D17); the project, version, job, slot, material,
-  recipe and preset tables; a canonical carrier per printer model with
+  nightly database snapshot (D17); adding a second version to an existing
+  project; options and colorways; the material, recipe and preset tables; a canonical carrier per printer model with
   slot-count resizing (D46); a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh
   import (D3); Dockerfile and CI.

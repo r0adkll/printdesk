@@ -2,6 +2,7 @@ package app.printdesk.server
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.printdesk.model.ApiError
+import app.printdesk.model.ConfirmImport
 import app.printdesk.server.db.PrintdeskDb
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -35,11 +36,13 @@ data class Config(val dataDir: File, val port: Int) {
 class ServerGraph(config: Config, clock: () -> Long = System::currentTimeMillis) {
   private val driver = run {
     File(config.dataDir, "db").mkdirs()
-    JdbcSqliteDriver("jdbc:sqlite:${File(config.dataDir, "db/printdesk.db").path}", Properties(), PrintdeskDb.Schema)
+    val properties = Properties().apply { setProperty("foreign_keys", "true") }
+    JdbcSqliteDriver("jdbc:sqlite:${File(config.dataDir, "db/printdesk.db").path}", properties, PrintdeskDb.Schema)
   }
   val db = PrintdeskDb(driver)
   val files = FileStore(File(config.dataDir, "files"), db, clock)
   val imports = Imports(db, files, clock)
+  val projects = Projects(db, clock)
 
   fun close() = driver.close()
 }
@@ -50,6 +53,15 @@ private const val MAX_UPLOAD_BYTES = 64 * 1024 * 1024
 fun Application.printdesk(graph: ServerGraph) {
   install(ContentNegotiation) { json() }
   install(StatusPages) {
+    exception<InvalidConfirmationException> { call, cause ->
+      call.respond(HttpStatusCode.UnprocessableEntity, ApiError(cause.message ?: "the answers do not fit the import"))
+    }
+    exception<AlreadyConfirmedException> { call, cause ->
+      call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "already confirmed"))
+    }
+    exception<io.ktor.server.plugins.BadRequestException> { call, _ ->
+      call.respond(HttpStatusCode.BadRequest, ApiError("the request body could not be read"))
+    }
     exception<NotASlicerFileException> { call, cause ->
       call.respond(HttpStatusCode.UnprocessableEntity, ApiError(cause.message ?: "not a slicer file"))
     }
@@ -79,6 +91,20 @@ fun Application.printdesk(graph: ServerGraph) {
         val draft = graph.imports.get(call.parameters["id"].orEmpty())
           ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
         call.respond(draft)
+      }
+
+      post("/imports/{id}/confirm") {
+        val project = graph.projects.confirm(call.parameters["id"].orEmpty(), call.receive<ConfirmImport>())
+          ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
+        call.respond(HttpStatusCode.Created, project)
+      }
+
+      get("/projects") { call.respond(graph.projects.list()) }
+
+      get("/projects/{id}") {
+        val project = graph.projects.get(call.parameters["id"].orEmpty())
+          ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such project"))
+        call.respond(project)
       }
 
       get("/files/{hash}") {

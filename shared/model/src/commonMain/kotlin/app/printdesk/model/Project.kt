@@ -1,0 +1,68 @@
+package app.printdesk.model
+
+import kotlinx.serialization.Serializable
+
+/** One thing that gets printed. See the glossary. */
+@Serializable
+data class Project(
+  val id: String,
+  val name: String,
+  val createdAtEpochMillis: Long,
+  /** Oldest first. */
+  val versions: List<ProjectVersion>,
+)
+
+@Serializable
+data class ProjectVersion(
+  val id: String,
+  /** 1 for a project's first version, counting up. */
+  val number: Int,
+  /** Content hash of the settings-free plate template all of this version's jobs print from. */
+  val templateFile: String,
+  val createdAtEpochMillis: Long,
+  val slots: List<Slot>,
+  val jobs: List<Job>,
+)
+
+/** A colour role. [filamentSlot] is the 1-based filament number the template's parts refer to. */
+@Serializable
+data class Slot(val id: String, val filamentSlot: Int, val name: String)
+
+/** One plate of the template that prints as a unit. */
+@Serializable
+data class Job(
+  val id: String,
+  val plateIndex: Int,
+  val name: String,
+  /** Plate-level settings from the file, such as bed type or print order. */
+  val settings: Map<String, String>,
+  val parts: List<JobPart>,
+)
+
+@Serializable
+data class JobPart(
+  val id: String,
+  /** The ids the template gives the object and the part; used to address it when building a job file. */
+  val objectId: String,
+  val partId: String,
+  val objectName: String,
+  val name: String,
+  val slotId: String,
+  val overrides: Map<String, String>,
+)
+
+/** The user's answers to an import draft (D3). Nothing is created until this is sent. */
+@Serializable
+data class ConfirmImport(
+  val projectName: String,
+  /** A name for every filament slot the chosen plates use. */
+  val slots: List<SlotChoice>,
+  /** The plates to keep, each becoming a job. Plates not listed are left out. */
+  val jobs: List<JobChoice>,
+)
+
+@Serializable
+data class SlotChoice(val filamentSlot: Int, val name: String)
+
+@Serializable
+data class JobChoice(val plateIndex: Int, val name: String)
