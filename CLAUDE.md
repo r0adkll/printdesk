@@ -5,8 +5,9 @@ settings and files; a React web app to manage them; a Compose Multiplatform
 desktop app that slices and dispatches to Bambu Lab printers.
 
 **Status: milestone 1 in progress.** The shared modules and a server with
-imports, projects, sign-in and API tokens exist with tests. There is no
-Dockerfile, web app or desktop app yet. Read in this order:
+imports, projects, sign-in and API tokens exist with tests. There is a
+Dockerfile and CI (`docs/DEPLOY.md`); it has not been deployed. There is no
+web app or desktop app yet. Read in this order:
 `docs/GLOSSARY.md`, `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`.
 
 ## Rules

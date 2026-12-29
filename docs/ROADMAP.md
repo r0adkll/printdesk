@@ -57,13 +57,21 @@ Progress (2026-12-29):
   sliced by Bambu Studio 2.9.2 with no errors (3h 53m, against 3h 53m for
   the original file with the same presets; filament use differs only by
   the placeholder purge volumes).
+- Dockerfile and CI: the image builds and was run locally as an arbitrary
+  user with a mounted data folder: token made with `create-token`, the
+  Chromatic flow run against it, data kept across a restart, health check
+  healthy. CI (tests, an iOS compile of the shared modules, image to GHCR)
+  is written but has not run yet: it triggers on `main` and pull requests.
+  See `docs/DEPLOY.md`. Job files now get a fixed zip timestamp, so the
+  same job gives the same hash on one server; the bytes still differ
+  between operating systems because their compression libraries differ.
 - Still open in this milestone: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
   nightly database snapshot (D17); adding a second version to an existing
   project; a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh
-  import (D3); Dockerfile and CI.
+  import (D3); a first deploy and sign-in against the real provider.
 
 ## Milestone 2: Import and library (web)
 

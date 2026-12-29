@@ -2,6 +2,7 @@ package app.printdesk.threemf
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.LocalDateTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -36,11 +37,14 @@ object ZipIo {
     val out = ByteArrayOutputStream()
     ZipOutputStream(out).use { zip ->
       for ((path, content) in archive.entries) {
-        zip.putNextEntry(ZipEntry(path))
+        // A fixed timestamp, so the same archive always gives the same bytes and so the same content hash.
+        zip.putNextEntry(ZipEntry(path).apply { timeLocal = EPOCH })
         zip.write(content)
         zip.closeEntry()
       }
     }
     return out.toByteArray()
   }
+
+  private val EPOCH: LocalDateTime = LocalDateTime.of(1980, 1, 1, 0, 0)
 }
