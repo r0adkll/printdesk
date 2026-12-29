@@ -1,0 +1,248 @@
+package app.printdesk.server
+
+import app.printdesk.model.Color
+import app.printdesk.model.Job
+import app.printdesk.model.Material
+import app.printdesk.model.Preset
+import app.printdesk.model.PresetKind
+import app.printdesk.model.PresetRef
+import app.printdesk.model.PresetVersion
+import app.printdesk.model.Printer
+import app.printdesk.model.Project
+import app.printdesk.model.Recipe
+import app.printdesk.model.ResolvedFilament
+import app.printdesk.model.ResolvedJob
+import app.printdesk.model.SaveJobRecipes
+import app.printdesk.model.SaveMaterial
+import app.printdesk.model.SavePreset
+import app.printdesk.model.SavePrinter
+import app.printdesk.model.SaveRecipe
+import app.printdesk.model.SavedPreset
+import app.printdesk.model.Slot
+import app.printdesk.server.db.PrintdeskDb
+import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+
+/** Presets, printers, materials and recipes, and which exact settings a job would be sliced with. */
+class Settings(
+  private val db: PrintdeskDb,
+  private val clock: () -> Long,
+  private val newId: () -> String = { UUID.randomUUID().toString() },
+) {
+  private val q get() = db.settingsQueries
+
+  // Presets
+
+  /** Stores a preset pulled from a slicer. Adds a version only when the settings actually changed. */
+  fun savePreset(request: SavePreset): SavedPreset {
+    val name = request.name.trim()
+    val flavor = request.flavor.trim().lowercase()
+    if (name.isEmpty()) throw InvalidException("a preset needs a name")
+    if (flavor.isEmpty()) throw InvalidException("a preset needs a slicer flavor, such as 'bambu'")
+    if (request.systemBase.isBlank()) throw InvalidException("a preset needs the slicer version it was flattened against")
+    if (request.flattened.isEmpty()) throw InvalidException("a preset needs its flattened settings")
+
+    var created = false
+    val id = db.transactionWithResult {
+      val existing = q.presetByKey(request.kind.name, name, flavor).executeAsOneOrNull()
+      val presetId = existing?.id ?: newId().also { q.insertPreset(it, request.kind.name, name, flavor, clock()) }
+      val latest = q.latestVersion(presetId).executeAsOneOrNull()
+      val unchanged = latest != null &&
+        Json.parseToJsonElement(latest.flattened_json) == request.flattened &&
+        Json.parseToJsonElement(latest.document_json) == request.document
+      if (!unchanged) {
+        q.insertVersion(
+          presetId, (latest?.number ?: 0) + 1, request.systemBase.trim(),
+          Json.encodeToString(JsonObject.serializer(), request.document),
+          Json.encodeToString(JsonObject.serializer(), request.flattened),
+          clock(),
+        )
+        created = true
+      }
+      presetId
+    }
+    return SavedPreset(preset(id)!!, created)
+  }
+
+  fun presets(): List<Preset> = q.presets().executeAsList().mapNotNull { preset(it.id) }
+
+  fun preset(id: String): Preset? {
+    val row = q.presetById(id).executeAsOneOrNull() ?: return null
+    val latest = q.latestVersion(id).executeAsOne()
+    return Preset(row.id, PresetKind.valueOf(row.kind), row.name, row.flavor, latest.number.toInt(), latest.system_base, latest.created_at)
+  }
+
+  fun presetVersion(id: String, number: Int): PresetVersion? =
+    q.versionByNumber(id, number.toLong()).executeAsOneOrNull()?.let {
+      PresetVersion(
+        it.number.toInt(), it.system_base, it.created_at,
+        Json.decodeFromString(JsonObject.serializer(), it.document_json),
+        Json.decodeFromString(JsonObject.serializer(), it.flattened_json),
+      )
+    }
+
+  private fun requirePreset(id: String, kind: PresetKind, what: String): Preset {
+    val preset = preset(id) ?: throw InvalidException("$what names a preset that does not exist")
+    if (preset.kind != kind) {
+      throw InvalidException("$what needs a ${kind.name.lowercase()} preset, but '${preset.name}' is a ${preset.kind.name.lowercase()} preset")
+    }
+    return preset
+  }
+
+  // Printers
+
+  fun printers(): List<Printer> = q.printers().executeAsList().map { Printer(it.id, it.name, it.model, it.machine_preset) }
+
+  fun printer(id: String): Printer? = q.printerById(id).executeAsOneOrNull()?.let { Printer(it.id, it.name, it.model, it.machine_preset) }
+
+  fun savePrinter(id: String?, request: SavePrinter): Printer? {
+    if (id != null && printer(id) == null) return null
+    val name = request.name.trim()
+    if (name.isEmpty()) throw InvalidException("a printer needs a name")
+    if (request.model.isBlank()) throw InvalidException("a printer needs a model")
+    q.printerByName(name).executeAsOneOrNull()?.takeIf { it.id != id }?.let { throw InvalidException("there is already a printer named '$name'") }
+    request.machinePreset?.let { requirePreset(it, PresetKind.MACHINE, "printer '$name'") }
+    val printerId = id ?: newId()
+    if (id == null) {
+      q.insertPrinter(printerId, name, request.model.trim(), request.machinePreset, clock())
+    } else {
+      q.updatePrinter(name, request.model.trim(), request.machinePreset, printerId)
+    }
+    return printer(printerId)
+  }
+
+  private fun checkAssignments(presets: Map<String, String>, kind: PresetKind, what: String) {
+    for ((printerId, presetId) in presets) {
+      val printer = printer(printerId) ?: throw InvalidException("$what has a preset for a printer that does not exist")
+      requirePreset(presetId, kind, "$what on ${printer.name}")
+    }
+  }
+
+  // Materials
+
+  fun materials(): List<Material> = q.materials().executeAsList().map { material(it.id)!! }
+
+  fun material(id: String): Material? = q.materialById(id).executeAsOneOrNull()?.let { row ->
+    Material(row.id, row.name, row.type, q.materialPresets(id).executeAsList().associate { it.printer_id to it.preset_id })
+  }
+
+  fun saveMaterial(id: String?, request: SaveMaterial): Material? {
+    if (id != null && material(id) == null) return null
+    val name = request.name.trim()
+    if (name.isEmpty()) throw InvalidException("a material needs a name")
+    if (request.type.isBlank()) throw InvalidException("a material needs a type, such as PLA")
+    q.materialByName(name).executeAsOneOrNull()?.takeIf { it.id != id }?.let { throw InvalidException("there is already a material named '$name'") }
+    checkAssignments(request.presets, PresetKind.FILAMENT, "material '$name'")
+    val materialId = id ?: newId()
+    db.transaction {
+      if (id == null) q.insertMaterial(materialId, name, request.type.trim(), clock()) else q.updateMaterial(name, request.type.trim(), materialId)
+      q.clearMaterialPresets(materialId)
+      for ((printerId, presetId) in request.presets) q.insertMaterialPreset(materialId, printerId, presetId)
+    }
+    return material(materialId)
+  }
+
+  // Recipes
+
+  fun recipes(): List<Recipe> = q.recipes().executeAsList().map { recipe(it.id)!! }
+
+  fun recipe(id: String): Recipe? = q.recipeById(id).executeAsOneOrNull()?.let { row ->
+    Recipe(row.id, row.name, q.recipePresets(id).executeAsList().associate { it.printer_id to it.preset_id })
+  }
+
+  fun saveRecipe(id: String?, request: SaveRecipe): Recipe? {
+    if (id != null && recipe(id) == null) return null
+    val name = request.name.trim()
+    if (name.isEmpty()) throw InvalidException("a recipe needs a name")
+    q.recipeByName(name).executeAsOneOrNull()?.takeIf { it.id != id }?.let { throw InvalidException("there is already a recipe named '$name'") }
+    checkAssignments(request.presets, PresetKind.PROCESS, "recipe '$name'")
+    val recipeId = id ?: newId()
+    db.transaction {
+      if (id == null) q.insertRecipe(recipeId, name, clock()) else q.updateRecipe(name, recipeId)
+      q.clearRecipePresets(recipeId)
+      for ((printerId, presetId) in request.presets) q.insertRecipePreset(recipeId, printerId, presetId)
+    }
+    return recipe(recipeId)
+  }
+
+  fun jobRecipesOf(projectId: String): Map<String, String> =
+    q.jobRecipesOf(projectId).executeAsList().associate { it.job_name to it.recipe_id }
+
+  /** Replaces which recipe each of the project's jobs prints with. */
+  fun saveJobRecipes(project: Project, request: SaveJobRecipes) {
+    val jobNames = project.versions.last().jobs.map { it.name }.toSet()
+    for ((jobName, recipeId) in request.jobs) {
+      if (jobName !in jobNames) throw InvalidException("this project has no job named '$jobName'")
+      if (recipe(recipeId) == null) throw InvalidException("job '$jobName' is given a recipe that does not exist")
+    }
+    db.transaction {
+      q.clearJobRecipes(project.id)
+      for ((jobName, recipeId) in request.jobs) q.insertJobRecipe(project.id, jobName, recipeId)
+    }
+  }
+
+  // Resolution
+
+  /**
+   * The exact settings [job] would be sliced with: a printer, its machine preset, the recipe's
+   * process preset for that printer, and each used slot's material preset for it. Anything missing
+   * is added to [problems] and left null, so a caller sees the whole picture at once.
+   */
+  fun resolveJob(
+    projectId: String,
+    job: Job,
+    slots: List<Slot>,
+    colorBySlotId: Map<String, Color?>,
+    requestedPrinter: String?,
+    problems: MutableList<String>,
+  ): ResolvedJob {
+    val recipe = jobRecipesOf(projectId)[job.name]?.let(::recipe)
+    val usedSlots = slots.filter { slot -> job.parts.any { it.slotId == slot.id } }
+    val materials = usedSlots.associate { slot -> slot.id to colorBySlotId[slot.id]?.materialId?.let(::material) }
+
+    if (recipe == null) problems += "job '${job.name}' has no recipe"
+    for (slot in usedSlots) {
+      val color = colorBySlotId[slot.id] ?: continue
+      if (materials[slot.id] == null) problems += "color '${color.name}' has no material, so slot '${slot.name}' cannot be printed"
+    }
+
+    /** Why [printer] cannot print this job, or empty when it can. */
+    fun gaps(printer: Printer): List<String> = buildList {
+      if (printer.machinePreset == null) add("${printer.name} has no machine preset")
+      if (recipe != null && printer.id !in recipe.presets) add("recipe '${recipe.name}' has no process preset for ${printer.name}")
+      for (material in materials.values.filterNotNull().distinctBy { it.id }) {
+        if (printer.id !in material.presets) add("material '${material.name}' has no profile for ${printer.name}")
+      }
+    }
+
+    val all = printers()
+    val printer: Printer? = when {
+      requestedPrinter != null -> printer(requestedPrinter).also {
+        if (it == null) problems += "job '${job.name}' was given a printer that does not exist" else problems += gaps(it)
+      }
+      all.isEmpty() -> null.also { problems += "there are no printers yet" }
+      else -> all.firstOrNull { gaps(it).isEmpty() && recipe != null && materials.values.none { m -> m == null } }
+        ?: null.also {
+          // Only worth explaining when the job itself is set up; otherwise the messages above already say what to fix.
+          if (recipe != null && materials.values.none { m -> m == null }) {
+            problems += "no printer can print job '${job.name}': " + all.joinToString("; ") { gaps(it).first() }
+          }
+        }
+    }
+
+    fun ref(presetId: String?): PresetRef? = presetId?.let(::preset)?.let { PresetRef(it.id, it.name, it.latestVersion) }
+    return ResolvedJob(
+      jobId = job.id,
+      name = job.name,
+      printer = printer,
+      recipe = recipe?.name,
+      machine = ref(printer?.machinePreset),
+      process = ref(printer?.let { recipe?.presets?.get(it.id) }),
+      filaments = usedSlots.map { slot ->
+        val material = materials[slot.id]
+        ResolvedFilament(slot.id, material?.name, ref(printer?.let { material?.presets?.get(it.id) }))
+      },
+    )
+  }
+}

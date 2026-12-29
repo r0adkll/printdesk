@@ -4,7 +4,10 @@ Self-hosted print project manager: a Kotlin server that stores print projects,
 settings and files; a React web app to manage them; a Compose Multiplatform
 desktop app that slices and dispatches to Bambu Lab printers.
 
-**Status: design phase, no application code.** Read in this order:
+**Status: milestone 1 in progress.** The shared modules and a server with
+imports, projects, sign-in and API tokens exist with tests. There is a
+Dockerfile and CI (`docs/DEPLOY.md`); it has not been deployed. There is no
+web app or desktop app yet. Read in this order:
 `docs/GLOSSARY.md`, `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`.
 
 ## Rules
@@ -22,6 +25,22 @@ desktop app that slices and dispatches to Bambu Lab printers.
 - Never write to the user's existing print library or Bambu Studio folders;
   read only.
 - The desktop UI is not Material (D42).
+
+## Commands
+
+Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
+
+- `./gradlew jvmTest :server:test`: all tests. Warnings are errors.
+- `./gradlew :server:installDist`, then
+  `PRINTDESK_DATA_DIR=<dir> PRINTDESK_PORT=18080 server/build/install/printdesk/bin/printdesk`:
+  run the server locally. Every API call needs a token: make one with
+  `PRINTDESK_DATA_DIR=<dir> server/build/install/printdesk/bin/printdesk create-token dev`,
+  then upload with
+  `curl -H "Authorization: Bearer <token>" -X POST --data-binary @file.3mf "localhost:18080/api/v1/imports?name=file.3mf"`.
+- `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
+  module has no JVM-only code in `commonMain`.
+- `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:
+  opt-in check against a real slicer file. Real print files are never committed.
 
 ## Reference projects (the owner's own; copy conventions from these)
 

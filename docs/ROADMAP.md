@@ -18,6 +18,61 @@ store, data model and API. No UI beyond a health page.
 
 Spikes: none new. OQ2 (purge calculation) can start here.
 
+Progress (2026-12-29):
+- Done: Gradle skeleton and convention plugins; `shared:threemf` (XML tree,
+  archive, reader, template stripping, carrier, colour and part-slot
+  rewriting, JVM zip IO); `shared:presets` (flattener). 28 tests; both modules
+  compile for iOS. The reader agrees with the Python spike on the real
+  Chromatic and Analogue Pocket files.
+- Also done: parts are addressed by object and part id; the flattener reads
+  Bambu Studio's folders and matches the Python spike exactly on eight real
+  presets; the carrier experiment is finished (D46) and the job builder
+  writes purge and layout settings. 33 tests.
+- Server, first slice: content-addressed file store, SQLDelight database,
+  `POST /api/v1/imports` turning an uploaded slicer file into a stored
+  original, a settings-free template, kept layout settings and a draft;
+  `shared:model` holds the API shapes. 43 tests. The first exit criterion is
+  met: the real Chromatic Volt file uploaded through the running server came
+  back as a template with no settings and an unchanged original.
+- Projects: `POST /api/v1/imports/{id}/confirm` turns a draft into a project
+  with a first version, named slots, jobs (one per kept plate) and parts,
+  all or nothing, with each refusal explained. Tables: project,
+  project_version, slot, job, job_part. Foreign keys are enforced. 51 tests.
+  Run end to end on the real Chromatic Volt file.
+- Sign-in (D47): every API route needs a browser session or an API token.
+  OpenID Connect code flow with PKCE and an allow-list; encrypted session
+  cookie; hashed API tokens; `printdesk create-token` for the first one.
+  67 tests, the provider faked in tests. Not yet tried against the real
+  Pocket ID.
+- Options and colorways (D48): colors, color and shape options, colorways,
+  and `POST /api/v1/projects/{id}/resolve`, which says which jobs print and
+  what color each used slot gets. 83 tests.
+- Print settings (D49): versioned presets, printers, materials, recipes,
+  a recipe per job, and resolution down to exact preset versions per job.
+  96 tests. Eight real flattened presets stored and read back unchanged.
+- Job files (D50): the settings document is generated from the job's
+  presets, and `POST /projects/{id}/jobs/{job}/package` returns the job
+  file and the presets to slice it with. 108 tests. Run end to end on the
+  real Chromatic Volt file: imported, set up, packaged by the server and
+  sliced by Bambu Studio 2.9.2 with no errors (3h 53m, against 3h 53m for
+  the original file with the same presets; filament use differs only by
+  the placeholder purge volumes).
+- Dockerfile and CI: the image builds and was run locally as an arbitrary
+  user with a mounted data folder: token made with `create-token`, the
+  Chromatic flow run against it, data kept across a restart, health check
+  healthy. CI (tests, an iOS compile of the shared modules, image to GHCR)
+  is written but has not run yet: it triggers on `main` and pull requests.
+  See `docs/DEPLOY.md`. Job files now get a fixed zip timestamp, so the
+  same job gives the same hash on one server; the bytes still differ
+  between operating systems because their compression libraries differ.
+- Still open in this milestone: purge volumes computed from colours (D31,
+  waits on OQ2); Metro
+  wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
+  nightly database snapshot (D17); adding a second version to an existing
+  project; a home in the model for project-level process
+  overrides found at import (for example `enable_prime_tower`); bare-mesh
+  import (D3); a first deploy and sign-in against the real provider.
+
 ## Milestone 2: Import and library (web)
 
 Import wizard, projects, versions, jobs, slots, options, colorways, materials,

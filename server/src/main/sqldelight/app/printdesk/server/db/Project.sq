@@ -1,0 +1,85 @@
+CREATE TABLE project (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+-- Geometry and slots of a project at one point in time. Freezes when a run first uses it (D30).
+CREATE TABLE project_version (
+  id TEXT NOT NULL PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  template_file TEXT NOT NULL REFERENCES stored_file(hash),
+  -- Plate layout settings to put back into a job file's settings document (D46).
+  layout_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (project_id, number)
+);
+
+CREATE TABLE slot (
+  id TEXT NOT NULL PRIMARY KEY,
+  version_id TEXT NOT NULL REFERENCES project_version(id),
+  filament_slot INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  UNIQUE (version_id, filament_slot),
+  UNIQUE (version_id, name)
+);
+
+CREATE TABLE job (
+  id TEXT NOT NULL PRIMARY KEY,
+  version_id TEXT NOT NULL REFERENCES project_version(id),
+  plate_index INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  settings_json TEXT NOT NULL,
+  UNIQUE (version_id, plate_index),
+  UNIQUE (version_id, name)
+);
+
+CREATE TABLE job_part (
+  id TEXT NOT NULL PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES job(id),
+  position INTEGER NOT NULL,
+  object_id TEXT NOT NULL,
+  part_id TEXT NOT NULL,
+  object_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  slot_id TEXT NOT NULL REFERENCES slot(id),
+  overrides_json TEXT NOT NULL
+);
+
+insertProject:
+INSERT INTO project (id, name, created_at) VALUES (?, ?, ?);
+
+insertVersion:
+INSERT INTO project_version (id, project_id, number, template_file, layout_json, created_at) VALUES (?, ?, ?, ?, ?, ?);
+
+insertSlot:
+INSERT INTO slot (id, version_id, filament_slot, name) VALUES (?, ?, ?, ?);
+
+insertJob:
+INSERT INTO job (id, version_id, plate_index, name, settings_json) VALUES (?, ?, ?, ?, ?);
+
+insertPart:
+INSERT INTO job_part (id, job_id, position, object_id, part_id, object_name, name, slot_id, overrides_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+projects:
+SELECT * FROM project ORDER BY name COLLATE NOCASE, id;
+
+projectById:
+SELECT * FROM project WHERE id = ?;
+
+versionById:
+SELECT * FROM project_version WHERE id = ?;
+
+versionsOf:
+SELECT * FROM project_version WHERE project_id = ? ORDER BY number;
+
+slotsOf:
+SELECT * FROM slot WHERE version_id = ? ORDER BY filament_slot;
+
+jobsOf:
+SELECT * FROM job WHERE version_id = ? ORDER BY plate_index;
+
+partsOf:
+SELECT * FROM job_part WHERE job_id = ? ORDER BY position;

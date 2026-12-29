@@ -1,0 +1,240 @@
+package app.printdesk.server
+
+import app.printdesk.model.Color
+import app.printdesk.model.Colorway
+import app.printdesk.model.OptionKind
+import app.printdesk.model.Project
+import app.printdesk.model.ProjectOption
+import app.printdesk.model.ProjectVersion
+import app.printdesk.model.Resolution
+import app.printdesk.model.ResolveRequest
+import app.printdesk.model.ResolvedSlot
+import app.printdesk.model.SaveColor
+import app.printdesk.model.SaveColorway
+import app.printdesk.model.SaveOptions
+import app.printdesk.server.db.PrintdeskDb
+import java.util.UUID
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+
+/** The request is well-formed but does not make sense for this project. The message says why. */
+class InvalidException(message: String) : Exception(message)
+
+/** Colors, a project's options, its colorways, and what a set of choices resolves to. */
+class Options(
+  private val db: PrintdeskDb,
+  private val clock: () -> Long,
+  private val settings: Settings,
+  private val newId: () -> String = { UUID.randomUUID().toString() },
+) {
+  private val optionList = ListSerializer(ProjectOption.serializer())
+  private val stringMap = MapSerializer(String.serializer(), String.serializer())
+
+  // Colors
+
+  fun colors(): List<Color> = db.optionsQueries.colors().executeAsList().map { Color(it.id, it.name, it.hex, it.material_id) }
+
+  fun createColor(request: SaveColor): Color = saveColor(null, request)!!
+
+  /** Creates a color, or with [id] changes one. Null when there is no color with that id. */
+  fun saveColor(id: String?, request: SaveColor): Color? {
+    if (id != null && db.optionsQueries.colorById(id).executeAsOneOrNull() == null) return null
+    val name = request.name.trim()
+    if (name.isEmpty()) throw InvalidException("a color needs a name")
+    val hex = request.hex.trim().uppercase()
+    if (!HEX.matches(hex)) throw InvalidException("'${request.hex}' is not a color like #1B1B1D")
+    db.optionsQueries.colorByName(name).executeAsOneOrNull()?.takeIf { it.id != id }
+      ?.let { throw InvalidException("there is already a color named '$name'") }
+    if (request.materialId != null && settings.material(request.materialId!!) == null) {
+      throw InvalidException("color '$name' names a material that does not exist")
+    }
+    val colorId = id ?: newId()
+    if (id == null) {
+      db.optionsQueries.insertColor(colorId, name, hex, request.materialId, clock())
+    } else {
+      db.optionsQueries.updateColor(name, hex, request.materialId, colorId)
+    }
+    return Color(colorId, name, hex, request.materialId)
+  }
+
+  // Options
+
+  fun optionsOf(projectId: String): List<ProjectOption> =
+    db.optionsQueries.optionsOf(projectId).executeAsOneOrNull()?.let { Json.decodeFromString(optionList, it) }.orEmpty()
+
+  /** Replaces all of a project's options. Refused if it would leave a saved colorway meaningless. */
+  fun saveOptions(project: Project, request: SaveOptions): List<ProjectOption> {
+    val version = project.latest()
+    val options = request.options.map { it.normalized() }
+    validateOptions(options, version)
+    for (colorway in colorwaysOf(project.id)) {
+      try {
+        validateChoices(colorway.choices, options, complete = true)
+      } catch (e: InvalidException) {
+        throw InvalidException("colorway '${colorway.name}' would no longer work: ${e.message}")
+      }
+    }
+    db.optionsQueries.saveOptions(project.id, Json.encodeToString(optionList, options), clock())
+    return options
+  }
+
+  private fun ProjectOption.normalized() = copy(
+    name = name.trim(),
+    slot = slot?.trim(),
+    defaultChoice = defaultChoice?.trim(),
+    choices = choices.map { choice -> choice.copy(name = choice.name.trim(), jobs = choice.jobs.map { it.trim() }) },
+  )
+
+  private fun validateOptions(options: List<ProjectOption>, version: ProjectVersion) {
+    if (options.any { it.name.isEmpty() }) throw InvalidException("every option needs a name")
+    options.duplicate { it.name.lowercase() }?.let { throw InvalidException("two options are both named '$it'") }
+
+    val slotNames = version.slots.map { it.name }.toSet()
+    val jobNames = version.jobs.map { it.name }.toSet()
+    val colorIds = colors().map { it.id }.toSet()
+
+    val colorOptions = options.filter { it.kind == OptionKind.COLOR }
+    for (option in colorOptions) {
+      val slot = option.slot ?: throw InvalidException("color option '${option.name}' does not say which slot it fills")
+      if (slot !in slotNames) throw InvalidException("option '${option.name}' fills slot '$slot', which this project does not have")
+      if (option.allowedColors.isEmpty()) throw InvalidException("option '${option.name}' offers no colors")
+      option.allowedColors.duplicate { it }?.let { throw InvalidException("option '${option.name}' lists a color twice") }
+      (option.allowedColors - colorIds).firstOrNull()?.let { throw InvalidException("option '${option.name}' offers a color that does not exist ($it)") }
+      val default = option.defaultColor ?: throw InvalidException("option '${option.name}' needs a default color")
+      if (default !in option.allowedColors) throw InvalidException("option '${option.name}' has a default that is not among its colors")
+    }
+    colorOptions.duplicate { it.slot!! }?.let { throw InvalidException("two options both fill slot '$it'") }
+
+    val shapeOptions = options.filter { it.kind == OptionKind.SHAPE }
+    for (option in shapeOptions) {
+      if (option.choices.isEmpty()) throw InvalidException("option '${option.name}' has no choices")
+      if (option.choices.any { it.name.isEmpty() }) throw InvalidException("every choice of '${option.name}' needs a name")
+      option.choices.duplicate { it.name.lowercase() }?.let { throw InvalidException("option '${option.name}' has two choices named '$it'") }
+      for (choice in option.choices) {
+        (choice.jobs.toSet() - jobNames).firstOrNull()?.let {
+          throw InvalidException("choice '${choice.name}' of '${option.name}' includes job '$it', which this project does not have")
+        }
+      }
+      val default = option.defaultChoice ?: throw InvalidException("option '${option.name}' needs a default choice")
+      if (option.choices.none { it.name == default }) throw InvalidException("option '${option.name}' has a default that is not among its choices")
+    }
+    // A job governed by two shape options would have no clear answer to "is it included?".
+    shapeOptions.flatMap { option -> option.choices.flatMap { it.jobs }.distinct().map { it to option.name } }
+      .groupBy({ it.first }, { it.second }).entries.firstOrNull { it.value.size > 1 }
+      ?.let { throw InvalidException("job '${it.key}' is governed by two options: ${it.value.joinToString(" and ") { n -> "'$n'" }}") }
+  }
+
+  // Colorways
+
+  fun colorwaysOf(projectId: String): List<Colorway> = db.optionsQueries.colorwaysOf(projectId).executeAsList()
+    .map { Colorway(it.id, it.name, Json.decodeFromString(stringMap, it.choices_json)) }
+
+  fun createColorway(project: Project, request: SaveColorway): Colorway {
+    val name = checkColorway(project, request, exceptId = null)
+    val id = newId()
+    db.optionsQueries.insertColorway(id, project.id, name, Json.encodeToString(stringMap, request.choices), clock())
+    return Colorway(id, name, request.choices)
+  }
+
+  /** Null when the project has no colorway with that id. */
+  fun updateColorway(project: Project, id: String, request: SaveColorway): Colorway? {
+    db.optionsQueries.colorwayById(id, project.id).executeAsOneOrNull() ?: return null
+    val name = checkColorway(project, request, exceptId = id)
+    db.optionsQueries.updateColorway(name, Json.encodeToString(stringMap, request.choices), id, project.id)
+    return Colorway(id, name, request.choices)
+  }
+
+  fun deleteColorway(project: Project, id: String): Boolean {
+    db.optionsQueries.colorwayById(id, project.id).executeAsOneOrNull() ?: return false
+    db.optionsQueries.deleteColorway(id, project.id)
+    return true
+  }
+
+  private fun checkColorway(project: Project, request: SaveColorway, exceptId: String?): String {
+    val name = request.name.trim()
+    if (name.isEmpty()) throw InvalidException("a colorway needs a name")
+    if (colorwaysOf(project.id).any { it.id != exceptId && it.name.equals(name, ignoreCase = true) }) {
+      throw InvalidException("this project already has a colorway named '$name'")
+    }
+    validateChoices(request.choices, optionsOf(project.id), complete = true)
+    return name
+  }
+
+  /** Checks choices against options. With [complete], every option must be answered. */
+  private fun validateChoices(choices: Map<String, String>, options: List<ProjectOption>, complete: Boolean) {
+    val byName = options.associateBy { it.name }
+    for ((optionName, value) in choices) {
+      val option = byName[optionName] ?: throw InvalidException("there is no option named '$optionName'")
+      when (option.kind) {
+        OptionKind.COLOR -> if (value !in option.allowedColors) throw InvalidException("'${option.name}' does not offer that color")
+        OptionKind.SHAPE -> if (option.choices.none { it.name == value }) throw InvalidException("'${option.name}' has no choice '$value'")
+      }
+    }
+    if (complete) {
+      (byName.keys - choices.keys).firstOrNull()?.let { throw InvalidException("no choice was made for '$it'") }
+    }
+  }
+
+  // Resolution
+
+  /** What the given choices mean for the project's latest version. Defaults fill anything not chosen. */
+  fun resolve(project: Project, request: ResolveRequest): Resolution {
+    val version = project.latest()
+    val options = optionsOf(project.id)
+    val saved = request.colorway?.let { id ->
+      colorwaysOf(project.id).firstOrNull { it.id == id } ?: throw InvalidException("this project has no such colorway")
+    }
+    val chosen = saved?.choices.orEmpty() + request.choices
+    validateChoices(chosen, options, complete = false)
+
+    val problems = mutableListOf<String>()
+    val jobNames = version.jobs.map { it.name }.toSet()
+    val slotNames = version.slots.map { it.name }.toSet()
+
+    // Jobs: everything no shape option governs, plus the jobs of each option's chosen alternative.
+    val shapeOptions = options.filter { it.kind == OptionKind.SHAPE }
+    val governed = shapeOptions.flatMap { option -> option.choices.flatMap { it.jobs } }.toSet()
+    val included = (jobNames - governed).toMutableSet()
+    for (option in shapeOptions) {
+      val choice = option.choices.first { it.name == (chosen[option.name] ?: option.defaultChoice) }
+      for (job in choice.jobs) {
+        if (job in jobNames) included += job else problems += "'${option.name}: ${choice.name}' includes job '$job', which this version does not have"
+      }
+    }
+    val jobs = version.jobs.filter { it.name in included }
+
+    // Slots: only those the included jobs print with.
+    val colorsById = colors().associateBy { it.id }
+    val colorBySlot = options.filter { it.kind == OptionKind.COLOR }.associate { option ->
+      if (option.slot !in slotNames) problems += "option '${option.name}' fills slot '${option.slot}', which this version does not have"
+      option.slot to colorsById[chosen[option.name] ?: option.defaultColor]
+    }
+    val usedSlotIds = jobs.flatMap { job -> job.parts.map { it.slotId } }.toSet()
+    val slots = version.slots.filter { it.id in usedSlotIds }.map { slot ->
+      val color = colorBySlot[slot.name]
+      if (color == null) problems += "slot '${slot.name}' has no color: add a color option for it"
+      ResolvedSlot(slot.id, slot.name, color)
+    }
+    if (jobs.isEmpty()) problems += "these choices include no jobs"
+
+    val settingsProblems = mutableListOf<String>()
+    val colorBySlotId = slots.associate { it.slotId to it.color }
+    val resolvedJobs = jobs.map { job ->
+      settings.resolveJob(project.id, job, version.slots, colorBySlotId, request.printers[job.name], settingsProblems)
+    }
+    (request.printers.keys - jobNames).firstOrNull()?.let { throw InvalidException("this project has no job named '$it'") }
+
+    return Resolution(version.id, resolvedJobs, slots, problems, settingsProblems.distinct())
+  }
+
+  private fun Project.latest(): ProjectVersion = versions.last()
+
+  private fun <T, K> List<T>.duplicate(key: (T) -> K): K? =
+    groupingBy(key).eachCount().entries.firstOrNull { it.value > 1 }?.key
+
+  private companion object {
+    val HEX = Regex("#[0-9A-F]{6}")
+  }
+}

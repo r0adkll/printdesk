@@ -1,0 +1,15 @@
+-- Every file the server keeps, once, under its content hash (D17).
+CREATE TABLE stored_file (
+  hash TEXT NOT NULL PRIMARY KEY,
+  size_bytes INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+insertIfAbsent:
+INSERT OR IGNORE INTO stored_file (hash, size_bytes, created_at) VALUES (?, ?, ?);
+
+byHash:
+SELECT * FROM stored_file WHERE hash = ?;
+
+count:
+SELECT count(*) FROM stored_file;
