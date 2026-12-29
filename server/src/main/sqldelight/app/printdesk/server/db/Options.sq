@@ -2,6 +2,7 @@ CREATE TABLE color (
   id TEXT NOT NULL PRIMARY KEY,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   hex TEXT NOT NULL,
+  material_id TEXT REFERENCES material(id),
   created_at INTEGER NOT NULL
 );
 
@@ -22,7 +23,13 @@ CREATE TABLE colorway (
 );
 
 insertColor:
-INSERT INTO color (id, name, hex, created_at) VALUES (?, ?, ?, ?);
+INSERT INTO color (id, name, hex, material_id, created_at) VALUES (?, ?, ?, ?, ?);
+
+updateColor:
+UPDATE color SET name = ?, hex = ?, material_id = ? WHERE id = ?;
+
+colorById:
+SELECT * FROM color WHERE id = ?;
 
 colors:
 SELECT * FROM color ORDER BY name, id;

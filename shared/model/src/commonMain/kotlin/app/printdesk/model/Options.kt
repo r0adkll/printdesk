@@ -2,12 +2,12 @@ package app.printdesk.model
 
 import kotlinx.serialization.Serializable
 
-/** A shade that can fill a slot. A material will be attached once materials exist. */
+/** A shade that can fill a slot: a material plus a shade. A color without a material cannot be printed. */
 @Serializable
-data class Color(val id: String, val name: String, val hex: String)
+data class Color(val id: String, val name: String, val hex: String, val materialId: String? = null)
 
 @Serializable
-data class SaveColor(val name: String, val hex: String)
+data class SaveColor(val name: String, val hex: String, val materialId: String? = null)
 
 enum class OptionKind { SHAPE, COLOR }
 
@@ -47,7 +47,12 @@ data class SaveColorway(val name: String, val choices: Map<String, String>)
 
 /** Ask what a set of choices means. Start from a colorway, override with [choices], defaults fill the rest. */
 @Serializable
-data class ResolveRequest(val colorway: String? = null, val choices: Map<String, String> = emptyMap())
+data class ResolveRequest(
+  val colorway: String? = null,
+  val choices: Map<String, String> = emptyMap(),
+  /** Printer id per job name, to override the suggestion (D34). */
+  val printers: Map<String, String> = emptyMap(),
+)
 
 /** What would print: which jobs, and the color in each slot those jobs use. */
 @Serializable
@@ -55,12 +60,26 @@ data class Resolution(
   val versionId: String,
   val jobs: List<ResolvedJob>,
   val slots: List<ResolvedSlot>,
-  /** Reasons this cannot print as it stands, such as a used slot with no color. Empty means ready. */
+  /** Gaps in the project's setup, such as a used slot with no color. */
   val problems: List<String>,
-)
+  /** Gaps in print settings, such as a job with no recipe or a material with no profile for the printer. */
+  val settingsProblems: List<String> = emptyList(),
+) {
+  /** True when nothing is missing and every job can be sliced. */
+  val ready: Boolean get() = problems.isEmpty() && settingsProblems.isEmpty()
+}
 
 @Serializable
-data class ResolvedJob(val jobId: String, val name: String)
+data class ResolvedJob(
+  val jobId: String,
+  val name: String,
+  /** The printer chosen in the request, else the first that has every setting the job needs. */
+  val printer: Printer? = null,
+  val recipe: String? = null,
+  val machine: PresetRef? = null,
+  val process: PresetRef? = null,
+  val filaments: List<ResolvedFilament> = emptyList(),
+)
 
 @Serializable
 data class ResolvedSlot(val slotId: String, val name: String, val color: Color?)

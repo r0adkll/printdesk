@@ -47,10 +47,13 @@ Progress (2026-12-29):
 - Options and colorways (D48): colors, color and shape options, colorways,
   and `POST /api/v1/projects/{id}/resolve`, which says which jobs print and
   what color each used slot gets. 83 tests.
+- Print settings (D49): versioned presets, printers, materials, recipes,
+  a recipe per job, and resolution down to exact preset versions per job.
+  96 tests. Eight real flattened presets stored and read back unchanged.
 - Still open in this milestone: Metro
   wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
   nightly database snapshot (D17); adding a second version to an existing
-  project; the material, recipe and preset tables; a canonical carrier per printer model with
+  project; a canonical carrier per printer model with
   slot-count resizing (D46); a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh
   import (D3); Dockerfile and CI.

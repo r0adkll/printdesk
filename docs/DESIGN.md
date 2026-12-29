@@ -267,3 +267,25 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     and two colorways, not two jobs.
   - Colors are a global list of name and hex for now; a color gains its
     material when materials exist.
+- **D49. How print settings are modelled** (2026-12-29, implements D4, D29).
+  - A preset is a slicer-native document of one kind (machine, process,
+    filament), identified by kind, name and slicer flavor. It is stored both
+    as the slicer keeps it and flattened, with the slicer release it was
+    flattened against. Presets are never edited in place: uploading changed
+    settings adds a version, and uploading identical settings adds nothing.
+    The server stores what it is sent; flattening happens on the desktop,
+    which has the slicer's system presets.
+  - A printer has a model and one machine preset.
+  - A material is a stocked filament with one filament preset per printer.
+  - A recipe is the process settings for a kind of job, with one process
+    preset per printer.
+  - A color is a material plus a shade. A color with no material cannot be
+    printed.
+  - Each of a project's jobs is given a recipe, by job name (as D48).
+  - Resolving a run now also gives, per job, a printer, the machine and
+    process presets and each used slot's filament preset, each as an exact
+    version (always the newest). The printer is the one asked for, else the
+    first that has every setting the job needs (D34). Gaps are listed as
+    settings problems, separate from setup problems.
+  - Not decided yet: pinning a job to a preset version instead of always
+    taking the newest, and deleting printers, materials, recipes or colors.

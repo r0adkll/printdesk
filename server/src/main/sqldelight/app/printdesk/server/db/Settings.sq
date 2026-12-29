@@ -1,0 +1,155 @@
+CREATE TABLE preset (
+  id TEXT NOT NULL PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  flavor TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (kind, name, flavor)
+);
+
+-- Presets are never edited in place: each pull that changes one adds a version (D29).
+CREATE TABLE preset_version (
+  preset_id TEXT NOT NULL REFERENCES preset(id),
+  number INTEGER NOT NULL,
+  system_base TEXT NOT NULL,
+  document_json TEXT NOT NULL,
+  flattened_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (preset_id, number)
+);
+
+CREATE TABLE printer (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  model TEXT NOT NULL,
+  machine_preset TEXT REFERENCES preset(id),
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE material (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  type TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE material_preset (
+  material_id TEXT NOT NULL REFERENCES material(id),
+  printer_id TEXT NOT NULL REFERENCES printer(id),
+  preset_id TEXT NOT NULL REFERENCES preset(id),
+  PRIMARY KEY (material_id, printer_id)
+);
+
+CREATE TABLE recipe (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE recipe_preset (
+  recipe_id TEXT NOT NULL REFERENCES recipe(id),
+  printer_id TEXT NOT NULL REFERENCES printer(id),
+  preset_id TEXT NOT NULL REFERENCES preset(id),
+  PRIMARY KEY (recipe_id, printer_id)
+);
+
+-- Which recipe a project's job prints with. By job name, so it outlives a version (D30).
+CREATE TABLE job_recipe (
+  project_id TEXT NOT NULL REFERENCES project(id),
+  job_name TEXT NOT NULL,
+  recipe_id TEXT NOT NULL REFERENCES recipe(id),
+  PRIMARY KEY (project_id, job_name)
+);
+
+presetByKey:
+SELECT * FROM preset WHERE kind = ? AND name = ? AND flavor = ?;
+
+presetById:
+SELECT * FROM preset WHERE id = ?;
+
+presets:
+SELECT * FROM preset ORDER BY kind, name, id;
+
+insertPreset:
+INSERT INTO preset (id, kind, name, flavor, created_at) VALUES (?, ?, ?, ?, ?);
+
+latestVersion:
+SELECT * FROM preset_version WHERE preset_id = ? ORDER BY number DESC LIMIT 1;
+
+versionByNumber:
+SELECT * FROM preset_version WHERE preset_id = ? AND number = ?;
+
+insertVersion:
+INSERT INTO preset_version (preset_id, number, system_base, document_json, flattened_json, created_at) VALUES (?, ?, ?, ?, ?, ?);
+
+printers:
+SELECT * FROM printer ORDER BY name, id;
+
+printerById:
+SELECT * FROM printer WHERE id = ?;
+
+printerByName:
+SELECT * FROM printer WHERE name = ?;
+
+insertPrinter:
+INSERT INTO printer (id, name, model, machine_preset, created_at) VALUES (?, ?, ?, ?, ?);
+
+updatePrinter:
+UPDATE printer SET name = ?, model = ?, machine_preset = ? WHERE id = ?;
+
+materials:
+SELECT * FROM material ORDER BY name, id;
+
+materialById:
+SELECT * FROM material WHERE id = ?;
+
+materialByName:
+SELECT * FROM material WHERE name = ?;
+
+insertMaterial:
+INSERT INTO material (id, name, type, created_at) VALUES (?, ?, ?, ?);
+
+updateMaterial:
+UPDATE material SET name = ?, type = ? WHERE id = ?;
+
+materialPresets:
+SELECT * FROM material_preset WHERE material_id = ?;
+
+clearMaterialPresets:
+DELETE FROM material_preset WHERE material_id = ?;
+
+insertMaterialPreset:
+INSERT INTO material_preset (material_id, printer_id, preset_id) VALUES (?, ?, ?);
+
+recipes:
+SELECT * FROM recipe ORDER BY name, id;
+
+recipeById:
+SELECT * FROM recipe WHERE id = ?;
+
+recipeByName:
+SELECT * FROM recipe WHERE name = ?;
+
+insertRecipe:
+INSERT INTO recipe (id, name, created_at) VALUES (?, ?, ?);
+
+updateRecipe:
+UPDATE recipe SET name = ? WHERE id = ?;
+
+recipePresets:
+SELECT * FROM recipe_preset WHERE recipe_id = ?;
+
+clearRecipePresets:
+DELETE FROM recipe_preset WHERE recipe_id = ?;
+
+insertRecipePreset:
+INSERT INTO recipe_preset (recipe_id, printer_id, preset_id) VALUES (?, ?, ?);
+
+jobRecipesOf:
+SELECT * FROM job_recipe WHERE project_id = ?;
+
+clearJobRecipes:
+DELETE FROM job_recipe WHERE project_id = ?;
+
+insertJobRecipe:
+INSERT INTO job_recipe (project_id, job_name, recipe_id) VALUES (?, ?, ?);

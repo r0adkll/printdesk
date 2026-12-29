@@ -9,6 +9,11 @@ import app.printdesk.model.Project
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveColorway
+import app.printdesk.model.SaveJobRecipes
+import app.printdesk.model.SaveMaterial
+import app.printdesk.model.SavePreset
+import app.printdesk.model.SavePrinter
+import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SaveOptions
 import app.printdesk.server.db.PrintdeskDb
 import io.ktor.client.HttpClient
@@ -99,7 +104,8 @@ class ServerGraph(
   val files = FileStore(File(config.dataDir, "files"), db, clock)
   val imports = Imports(db, files, clock)
   val projects = Projects(db, clock)
-  val options = Options(db, clock).also { projects.options = it }
+  val settings = Settings(db, clock).also { projects.settings = it }
+  val options = Options(db, clock, settings).also { projects.options = it }
   val tokens = Tokens(db, clock)
   val oidc: Oidc? = config.oidc?.let { Oidc(it, config.publicUrl, http ?: ownedHttp!!) }
 
@@ -298,6 +304,56 @@ fun Application.printdesk(graph: ServerGraph) {
         get("/colors") { call.respond(graph.options.colors()) }
 
         post("/colors") { call.respond(HttpStatusCode.Created, graph.options.createColor(call.receive<SaveColor>())) }
+
+        put("/colors/{id}") {
+          val color = graph.options.saveColor(call.parameters["id"].orEmpty(), call.receive<SaveColor>())
+            ?: return@put call.respond(HttpStatusCode.NotFound, ApiError("no such color"))
+          call.respond(color)
+        }
+
+        get("/presets") { call.respond(graph.settings.presets()) }
+
+        // The desktop app sends presets here after pulling them from a slicer. Same settings, no new version.
+        post("/presets") {
+          val saved = graph.settings.savePreset(call.receive<SavePreset>())
+          call.respond(if (saved.newVersion) HttpStatusCode.Created else HttpStatusCode.OK, saved)
+        }
+
+        get("/presets/{id}/versions/{number}") {
+          val version = call.parameters["number"]?.toIntOrNull()?.let { graph.settings.presetVersion(call.parameters["id"].orEmpty(), it) }
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such preset version"))
+          call.respond(version)
+        }
+
+        get("/printers") { call.respond(graph.settings.printers()) }
+        post("/printers") { call.respond(HttpStatusCode.Created, graph.settings.savePrinter(null, call.receive<SavePrinter>())!!) }
+        put("/printers/{id}") {
+          val printer = graph.settings.savePrinter(call.parameters["id"].orEmpty(), call.receive<SavePrinter>())
+            ?: return@put call.respond(HttpStatusCode.NotFound, ApiError("no such printer"))
+          call.respond(printer)
+        }
+
+        get("/materials") { call.respond(graph.settings.materials()) }
+        post("/materials") { call.respond(HttpStatusCode.Created, graph.settings.saveMaterial(null, call.receive<SaveMaterial>())!!) }
+        put("/materials/{id}") {
+          val material = graph.settings.saveMaterial(call.parameters["id"].orEmpty(), call.receive<SaveMaterial>())
+            ?: return@put call.respond(HttpStatusCode.NotFound, ApiError("no such material"))
+          call.respond(material)
+        }
+
+        get("/recipes") { call.respond(graph.settings.recipes()) }
+        post("/recipes") { call.respond(HttpStatusCode.Created, graph.settings.saveRecipe(null, call.receive<SaveRecipe>())!!) }
+        put("/recipes/{id}") {
+          val recipe = graph.settings.saveRecipe(call.parameters["id"].orEmpty(), call.receive<SaveRecipe>())
+            ?: return@put call.respond(HttpStatusCode.NotFound, ApiError("no such recipe"))
+          call.respond(recipe)
+        }
+
+        put("/projects/{id}/recipes") {
+          val project = call.project(graph) ?: return@put
+          graph.settings.saveJobRecipes(project, call.receive<SaveJobRecipes>())
+          call.respond(graph.projects.get(project.id)!!)
+        }
 
         put("/projects/{id}/options") {
           val project = call.project(graph) ?: return@put

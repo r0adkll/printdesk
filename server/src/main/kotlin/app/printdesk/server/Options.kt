@@ -8,7 +8,6 @@ import app.printdesk.model.ProjectOption
 import app.printdesk.model.ProjectVersion
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
-import app.printdesk.model.ResolvedJob
 import app.printdesk.model.ResolvedSlot
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveColorway
@@ -27,6 +26,7 @@ class InvalidException(message: String) : Exception(message)
 class Options(
   private val db: PrintdeskDb,
   private val clock: () -> Long,
+  private val settings: Settings,
   private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
   private val optionList = ListSerializer(ProjectOption.serializer())
@@ -34,19 +34,29 @@ class Options(
 
   // Colors
 
-  fun colors(): List<Color> = db.optionsQueries.colors().executeAsList().map { Color(it.id, it.name, it.hex) }
+  fun colors(): List<Color> = db.optionsQueries.colors().executeAsList().map { Color(it.id, it.name, it.hex, it.material_id) }
 
-  fun createColor(request: SaveColor): Color {
+  fun createColor(request: SaveColor): Color = saveColor(null, request)!!
+
+  /** Creates a color, or with [id] changes one. Null when there is no color with that id. */
+  fun saveColor(id: String?, request: SaveColor): Color? {
+    if (id != null && db.optionsQueries.colorById(id).executeAsOneOrNull() == null) return null
     val name = request.name.trim()
     if (name.isEmpty()) throw InvalidException("a color needs a name")
     val hex = request.hex.trim().uppercase()
     if (!HEX.matches(hex)) throw InvalidException("'${request.hex}' is not a color like #1B1B1D")
-    if (db.optionsQueries.colorByName(name).executeAsOneOrNull() != null) {
-      throw InvalidException("there is already a color named '$name'")
+    db.optionsQueries.colorByName(name).executeAsOneOrNull()?.takeIf { it.id != id }
+      ?.let { throw InvalidException("there is already a color named '$name'") }
+    if (request.materialId != null && settings.material(request.materialId!!) == null) {
+      throw InvalidException("color '$name' names a material that does not exist")
     }
-    val id = newId()
-    db.optionsQueries.insertColor(id, name, hex, clock())
-    return Color(id, name, hex)
+    val colorId = id ?: newId()
+    if (id == null) {
+      db.optionsQueries.insertColor(colorId, name, hex, request.materialId, clock())
+    } else {
+      db.optionsQueries.updateColor(name, hex, request.materialId, colorId)
+    }
+    return Color(colorId, name, hex, request.materialId)
   }
 
   // Options
@@ -209,7 +219,14 @@ class Options(
     }
     if (jobs.isEmpty()) problems += "these choices include no jobs"
 
-    return Resolution(version.id, jobs.map { ResolvedJob(it.id, it.name) }, slots, problems)
+    val settingsProblems = mutableListOf<String>()
+    val colorBySlotId = slots.associate { it.slotId to it.color }
+    val resolvedJobs = jobs.map { job ->
+      settings.resolveJob(project.id, job, version.slots, colorBySlotId, request.printers[job.name], settingsProblems)
+    }
+    (request.printers.keys - jobNames).firstOrNull()?.let { throw InvalidException("this project has no job named '$it'") }
+
+    return Resolution(version.id, resolvedJobs, slots, problems, settingsProblems.distinct())
   }
 
   private fun Project.latest(): ProjectVersion = versions.last()

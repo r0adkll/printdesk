@@ -122,10 +122,12 @@ class Projects(
 
   /** Set by the graph once Options exists; projects then carry their options and colorways. */
   var options: Options? = null
+  var settings: Settings? = null
 
   private fun load(id: String, name: String, createdAt: Long) = Project(
     options = options?.optionsOf(id).orEmpty(),
     colorways = options?.colorwaysOf(id).orEmpty(),
+    jobRecipes = settings?.jobRecipesOf(id).orEmpty(),
     id = id,
     name = name,
     createdAtEpochMillis = createdAt,

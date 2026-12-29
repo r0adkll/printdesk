@@ -12,6 +12,8 @@ data class Project(
   val versions: List<ProjectVersion>,
   val options: List<ProjectOption> = emptyList(),
   val colorways: List<Colorway> = emptyList(),
+  /** Recipe id per job name. */
+  val jobRecipes: Map<String, String> = emptyMap(),
 )
 
 @Serializable
