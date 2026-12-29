@@ -195,3 +195,13 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   confirmed by eye.
 - **OQ4. Whether a command-line-sliced file prints correctly** has not been
   tested on a printer.
+
+## After the grilling
+
+- **D44. The repository is public** (2026-12-29, owner's instruction).
+  Supersedes D32. Consequences: the GHCR image can be public, so no registry
+  credentials are needed in the nix config; Conveyor's free tier for open
+  source becomes available, so D43 can be revisited; and the licence question
+  in D31 and OQ2 is now live: the purge calculation must not be ported from
+  Bambu Studio's AGPL source until the project's own licence is chosen. No
+  licence file exists yet.

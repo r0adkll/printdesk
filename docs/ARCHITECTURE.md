@@ -81,15 +81,15 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
 
 ## Deployment
 
-- Image `ghcr.io/r0adkll/printdesk:<version>`, private [D22, D32]; declared as
+- Image `ghcr.io/r0adkll/printdesk:<version>`, public [D22, D44]; declared as
   `firenation.services.printdesk` beside Armarium's definition in the nix
   repo, `access = "private"`, `subdomain = "printdesk"` [D18].
 - State mounted from `/mnt/home/stacks/printdesk`: `db/`, `files/` (by hash),
   `snapshots/` (nightly SQLite snapshot written before 03:00) [D17].
 - Secrets through sops: session secret, Pocket ID client, token-sealing key.
 - The image must run as an arbitrary UID with GID 0.
-- Needed in the nix repo before first deploy: registry credentials for a
-  private image [D32], the sops keys, a Pocket ID client.
+- Needed in the nix repo before first deploy: the sops keys and a Pocket ID
+  client.
 
 ## Module map (starting point, about fifteen) [D40]
 

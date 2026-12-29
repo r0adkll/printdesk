@@ -60,4 +60,4 @@ printer, shipped disabled.
 - Orca as a second slicer engine [D5].
 - Plate packing for quantity [D33]; 3D previews [D35]; server-side slicing [D13].
 - Windows and Linux desktop builds [D36]; auto-update packaging [D43].
-- Going public: revisit the purge calculation's licence first [D31].
+- Choose a licence; it gates the purge calculation port [D31, D44].
