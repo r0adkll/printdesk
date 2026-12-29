@@ -65,10 +65,16 @@ Progress (2026-12-29):
   See `docs/DEPLOY.md`. Job files now get a fixed zip timestamp, so the
   same job gives the same hash on one server; the bytes still differ
   between operating systems because their compression libraries differ.
+- Merged to `main` (pull request 1); CI passed and published
+  `ghcr.io/r0adkll/printdesk:main`.
+- Nightly snapshot (D17): a consistent copy of the database is written to
+  `backup/printdesk.db` at 02:30 (`PRINTDESK_SNAPSHOT_AT`), and
+  `printdesk snapshot` takes one on demand. 115 tests. Run on the real
+  binary: taken by command while the server ran, passed SQLite's integrity
+  check, and taken again by the schedule.
 - Still open in this milestone: purge volumes computed from colours (D31,
   waits on OQ2); Metro
-  wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
-  nightly database snapshot (D17); adding a second version to an existing
+  wiring in place of the hand-built graph (D39); OpenAPI output (D19); adding a second version to an existing
   project; a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh
   import (D3); a first deploy and sign-in against the real provider.

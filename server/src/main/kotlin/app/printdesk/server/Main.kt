@@ -10,6 +10,7 @@ fun main(args: Array<String>) {
     null -> {
       val graph = ServerGraph(config)
       Runtime.getRuntime().addShutdownHook(Thread(graph::close))
+      graph.startSchedules()
       embeddedServer(CIO, port = config.port) { printdesk(graph) }.start(wait = true)
     }
     // The way to get a first token before anyone can sign in through a browser: run inside the container.
@@ -27,8 +28,18 @@ fun main(args: Array<String>) {
         graph.close()
       }
     }
+    // Safe while the server is running: SQLite takes the copy under a read lock.
+    "snapshot" -> {
+      val graph = ServerGraph(config)
+      try {
+        val file = graph.snapshots.take()
+        println("Snapshot written: $file (${file.length()} bytes)")
+      } finally {
+        graph.close()
+      }
+    }
     else -> {
-      System.err.println("unknown command '${args.first()}'. Run with no arguments to serve, or 'create-token <name>'.")
+      System.err.println("unknown command '${args.first()}'. Run with no arguments to serve, or 'create-token <name>' or 'snapshot'.")
       exitProcess(2)
     }
   }
