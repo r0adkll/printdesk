@@ -53,7 +53,12 @@ import io.ktor.server.sessions.set
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.LocalTime
 import java.util.Properties
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.serialization.Serializable
 
 /** Where state lives and how people sign in. All state is under one folder so one backup path covers it (D17). */
@@ -64,6 +69,8 @@ data class Config(
   val publicUrl: String = "http://localhost:$port",
   /** Null leaves browser sign-in off; API tokens still work. */
   val oidc: OidcConfig? = null,
+  /** When the nightly database snapshot is taken, in the server's time zone. Null turns it off. */
+  val snapshotAt: LocalTime? = null,
 ) {
   companion object {
     fun fromEnv(env: Map<String, String> = System.getenv()): Config {
@@ -81,6 +88,7 @@ data class Config(
         port = port,
         publicUrl = env["PRINTDESK_PUBLIC_URL"]?.takeIf { it.isNotBlank() } ?: "http://localhost:$port",
         oidc = oidc,
+        snapshotAt = Snapshots.parseTime(env["PRINTDESK_SNAPSHOT_AT"]),
       )
     }
   }
@@ -107,6 +115,13 @@ class ServerGraph(
   val settings = Settings(db, clock).also { projects.settings = it }
   val options = Options(db, clock, settings).also { projects.options = it }
   val packages = Packages(db, files, options, settings)
+  val snapshots = Snapshots(driver, config.dataDir, clock)
+  private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+  /** Starts the work that runs on a clock. Not started in tests or for one-off commands. */
+  fun startSchedules() {
+    config.snapshotAt?.let { snapshots.schedule(background, it) }
+  }
   val tokens = Tokens(db, clock)
   val oidc: Oidc? = config.oidc?.let { Oidc(it, config.publicUrl, http ?: ownedHttp!!) }
 
@@ -126,6 +141,7 @@ class ServerGraph(
   }
 
   fun close() {
+    background.cancel()
     ownedHttp?.close()
     driver.close()
   }

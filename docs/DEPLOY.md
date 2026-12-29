@@ -9,7 +9,7 @@ version tags (`v0.1.0` gives `0.1.0` and `0.1`).
 | | |
 |---|---|
 | Port | 8080 inside the container (`PRINTDESK_PORT`) |
-| State | `/data` (`PRINTDESK_DATA_DIR`): `db/printdesk.db`, `files/`, `session.key`. Back up all of it. |
+| State | `/data` (`PRINTDESK_DATA_DIR`): `db/`, `files/`, `backup/`, `session.key`. Back up all of it. |
 | Health | `GET /healthz` answers `ok` |
 | User | Runs as uid 1001 by default; any uid works if it can write `/data` |
 
@@ -56,6 +56,7 @@ printdesk = {
   state."" = "/data";
   environment = {
     HOME = "/data";
+    TZ = "Etc/UTC"; # set your own zone: the snapshot time is read in it
     PRINTDESK_PUBLIC_URL = "https://printdesk.example.com";
     PRINTDESK_OIDC_ISSUER = "https://id.example.com";
     PRINTDESK_OIDC_CLIENT_ID = "printdesk";
@@ -65,9 +66,25 @@ printdesk = {
 };
 ```
 
+## Backups
+
+Every night at 02:30 the server writes a complete, consistent copy of the
+database to `/data/backup/printdesk.db`. **Restore from that file**, not from
+`db/printdesk.db`: a file-level backup can catch the live database
+mid-write. Files under `files/` are written once and never changed, so they
+are safe to copy at any time.
+
+- `PRINTDESK_SNAPSHOT_AT` changes the time (`01:15`) or turns it off (`off`).
+  It must fall before the backup job runs.
+- The time is read in the container's time zone, which is UTC unless `TZ`
+  is set.
+- `podman exec printdesk printdesk snapshot` takes one now; it is safe while
+  the server runs.
+
+To restore: stop the container, copy `backup/printdesk.db` over
+`db/printdesk.db`, remove any `db/printdesk.db-wal` and `-shm` files, start
+it again.
+
 ## Not there yet
 
-- The nightly database snapshot (D17). Until it exists, a file-level backup
-  can catch the database mid-write; SQLite usually survives that, but it is
-  not guaranteed.
 - A web page. After signing in, `/` answers 404; the API is all there is.
