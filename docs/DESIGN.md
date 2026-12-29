@@ -316,3 +316,16 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     package says so in a warning. Computing them (D31) still waits on OQ2.
   - Not handled: colour painted onto a model's faces, which refers to
     filaments by number inside the mesh data.
+- **D51. How a project gets a new version** (2026-12-29, implements D30).
+  - `POST /projects/{id}/versions` confirms an import draft as the project's
+    next version: new geometry, the same project. Earlier versions are kept
+    unchanged. Everything acts on the latest version.
+  - Options, colorways and recipes carry over by name (D48). Reusing the
+    previous slot and job names means nothing needs redoing.
+  - A version that renames or drops things is accepted, not refused, because
+    options can only be edited against the latest version; refusing would
+    leave no way to rename. The response lists everything that no longer
+    lines up, across every choice and not just the defaults.
+  - Not built: choosing an older version to print, freezing a version when a
+    run first uses it (there are no runs yet), and suggesting the previous
+    names when reviewing the draft.

@@ -229,6 +229,32 @@ class Options(
     return Resolution(version.id, resolvedJobs, slots, problems, settingsProblems.distinct())
   }
 
+  /**
+   * Everything about the project's options and recipes that does not line up with its latest
+   * version, whatever is chosen. Unlike [resolve], this looks at every choice, not just the defaults.
+   */
+  fun audit(project: Project): List<String> {
+    val version = project.latest()
+    val slotNames = version.slots.map { it.name }.toSet()
+    val jobNames = version.jobs.map { it.name }.toSet()
+    val options = optionsOf(project.id)
+    val recipes = settings.jobRecipesOf(project.id)
+    return buildList {
+      for (option in options) {
+        if (option.kind == OptionKind.COLOR && option.slot !in slotNames) {
+          add("option '${option.name}' fills slot '${option.slot}', which this version does not have")
+        }
+        for (choice in option.choices) {
+          for (job in choice.jobs - jobNames) add("'${option.name}: ${choice.name}' includes job '$job', which this version does not have")
+        }
+      }
+      val filled = options.filter { it.kind == OptionKind.COLOR }.map { it.slot }.toSet()
+      for (slot in version.slots) if (slot.name !in filled) add("slot '${slot.name}' has no color option")
+      for (job in recipes.keys - jobNames) add("a recipe is assigned to job '$job', which this version does not have")
+      for (job in jobNames - recipes.keys) add("job '$job' has no recipe")
+    }
+  }
+
   private fun Project.latest(): ProjectVersion = versions.last()
 
   private fun <T, K> List<T>.duplicate(key: (T) -> K): K? =
