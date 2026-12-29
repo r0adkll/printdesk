@@ -78,3 +78,24 @@ data class PresetRef(val presetId: String, val name: String, val version: Int)
 
 @Serializable
 data class ResolvedFilament(val slotId: String, val material: String?, val preset: PresetRef?)
+
+/** Everything a slicer needs to produce one job: the file to open and the presets to load with it. */
+@Serializable
+data class JobPackage(
+  val jobId: String,
+  val jobName: String,
+  /** Content hash of the job file; fetch it from /files. */
+  val file: String,
+  /** The plate of the file to slice. */
+  val plateIndex: Int,
+  val printer: Printer,
+  val machine: PresetRef,
+  val process: PresetRef,
+  /** In filament order: the first is filament 1 of the job file. */
+  val filaments: List<PackageFilament>,
+  /** Things that work but are not yet right, such as placeholder purge volumes. */
+  val warnings: List<String> = emptyList(),
+)
+
+@Serializable
+data class PackageFilament(val position: Int, val slot: String, val color: Color, val material: String, val preset: PresetRef)

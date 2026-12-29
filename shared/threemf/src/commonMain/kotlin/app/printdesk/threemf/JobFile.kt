@@ -135,6 +135,49 @@ object JobFile {
     )
   }
 
-  /** Keys the slicer reads from the settings document that describe the plate, not a preset. */
-  val LAYOUT_KEYS = setOf("wipe_tower_x", "wipe_tower_y")
+  /**
+   * Points every object and part at filament [slot]. A job file holds fewer filaments than the
+   * file it was imported from, and plates the job does not print still sit in the template, so
+   * nothing may be left referring to a filament that is no longer there. Follow with
+   * [withPartSlots] for the parts the job does print.
+   */
+  fun withEverySlot(archive: ThreeMfArchive, slot: Int = 1): ThreeMfArchive {
+    val text = archive.text(ThreeMfArchive.MODEL_SETTINGS)
+      ?: throw IllegalArgumentException("the archive has no model settings")
+    val root = Xml.parse(text)
+    for (obj in root.elements("object")) {
+      for (holder in listOf(obj) + obj.elements("part")) {
+        holder.elements("metadata").filter { it.attributes["key"] == "extruder" }.forEach { it.attributes["value"] = slot.toString() }
+      }
+    }
+    return archive.with(ThreeMfArchive.MODEL_SETTINGS, Xml.write(root).encodeToByteArray())
+  }
+
+  /**
+   * Makes each plate's per-filament lists [count] long. A plate remembers one entry per filament
+   * of the file it was saved in; left alone, the slicer goes looking for filaments the job file
+   * no longer has.
+   */
+  fun withPlateFilamentCount(archive: ThreeMfArchive, count: Int): ThreeMfArchive {
+    val text = archive.text(ThreeMfArchive.MODEL_SETTINGS)
+      ?: throw IllegalArgumentException("the archive has no model settings")
+    val root = Xml.parse(text)
+    for (plate in root.elements("plate")) {
+      for (metadata in plate.elements("metadata")) {
+        if (metadata.attributes["key"] !in PLATE_FILAMENT_LISTS) continue
+        val values = metadata.attributes["value"].orEmpty().split(' ').filter { it.isNotEmpty() }
+        val fill = values.firstOrNull() ?: continue
+        metadata.attributes["value"] = List(count) { values.getOrElse(it) { fill } }.joinToString(" ")
+      }
+    }
+    return archive.with(ThreeMfArchive.MODEL_SETTINGS, Xml.write(root).encodeToByteArray())
+  }
+
+  private val PLATE_FILAMENT_LISTS = setOf("filament_maps", "filament_volume_maps")
+
+  /**
+   * Keys the slicer reads from the settings document that describe the plates, not a preset:
+   * where each plate's prime tower stands and which build plate the file was set up for.
+   */
+  val LAYOUT_KEYS = setOf("wipe_tower_x", "wipe_tower_y", "curr_bed_type")
 }

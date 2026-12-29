@@ -289,3 +289,30 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     settings problems, separate from setup problems.
   - Not decided yet: pinning a job to a preset version instead of always
     taking the newest, and deleting printers, materials, recipes or colors.
+- **D50. How a job file is built** (2026-12-29, implements D13, D45, D46).
+  - The server builds it: `POST /projects/{id}/jobs/{job}/package` resolves
+    the choices and returns the job file's hash, the plate to slice, the
+    printer, and the exact machine, process and filament preset versions to
+    load, filaments in file order. The desktop fetches those and runs the
+    slicer. A job that is not ready gets no package, with the reasons.
+  - The settings document (the carrier of D45) is generated from the job's
+    own flattened presets: machine and process keys merged, each filament's
+    lists laid end to end with `filament_self_index`, then colours, purge
+    volumes and the plate layout. No canonical per-printer document is kept
+    after all, and nothing comes from the imported file. Tested on Bambu
+    Studio 2.9.2 with the Chromatic Volt case plate: a generated document
+    gave toolpaths identical to slicing the file as Bambu Studio saved it,
+    with the same presets loaded.
+  - A job file holds only the filaments the job prints with, renumbered from
+    1 in the order of the template's filament numbers. Every other object
+    and part in the template is pointed at filament 1, and each plate's
+    per-filament lists are resized, so nothing refers to a filament that is
+    gone.
+  - The build plate type (`curr_bed_type`) is recorded at import with the
+    prime tower position and put back; it is the plate layout's, not a
+    preset's.
+  - The same job and choices give the same file hash.
+  - Purge volumes are a fixed 500 mm3 per colour change for now and the
+    package says so in a warning. Computing them (D31) still waits on OQ2.
+  - Not handled: colour painted onto a model's faces, which refers to
+    filaments by number inside the mesh data.

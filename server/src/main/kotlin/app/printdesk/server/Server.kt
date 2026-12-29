@@ -106,6 +106,7 @@ class ServerGraph(
   val projects = Projects(db, clock)
   val settings = Settings(db, clock).also { projects.settings = it }
   val options = Options(db, clock, settings).also { projects.options = it }
+  val packages = Packages(db, files, options, settings)
   val tokens = Tokens(db, clock)
   val oidc: Oidc? = config.oidc?.let { Oidc(it, config.publicUrl, http ?: ownedHttp!!) }
 
@@ -385,6 +386,14 @@ fun Application.printdesk(graph: ServerGraph) {
         post("/projects/{id}/resolve") {
           val project = call.project(graph) ?: return@post
           call.respond(graph.options.resolve(project, call.receive<ResolveRequest>()))
+        }
+
+        // What the desktop app asks for before slicing: the job file and which presets to load with it.
+        post("/projects/{id}/jobs/{job}/package") {
+          val project = call.project(graph) ?: return@post
+          val built = graph.packages.build(project, call.parameters["job"].orEmpty(), call.receive<ResolveRequest>())
+            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such job"))
+          call.respond(built)
         }
 
         get("/files/{hash}") {

@@ -50,11 +50,18 @@ Progress (2026-12-29):
 - Print settings (D49): versioned presets, printers, materials, recipes,
   a recipe per job, and resolution down to exact preset versions per job.
   96 tests. Eight real flattened presets stored and read back unchanged.
-- Still open in this milestone: Metro
+- Job files (D50): the settings document is generated from the job's
+  presets, and `POST /projects/{id}/jobs/{job}/package` returns the job
+  file and the presets to slice it with. 108 tests. Run end to end on the
+  real Chromatic Volt file: imported, set up, packaged by the server and
+  sliced by Bambu Studio 2.9.2 with no errors (3h 53m, against 3h 53m for
+  the original file with the same presets; filament use differs only by
+  the placeholder purge volumes).
+- Still open in this milestone: purge volumes computed from colours (D31,
+  waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
   nightly database snapshot (D17); adding a second version to an existing
-  project; a canonical carrier per printer model with
-  slot-count resizing (D46); a home in the model for project-level process
+  project; (D46); a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh
   import (D3); Dockerfile and CI.
 

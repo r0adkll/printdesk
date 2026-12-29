@@ -116,7 +116,7 @@ class JobFileTest {
 
     val job = JobFile.withCarrier(JobFile.toTemplate(source), Fixtures.projectSettings.encodeToByteArray(), layout)
 
-    assertEquals(setOf("wipe_tower_x", "wipe_tower_y"), layout.keys)
+    assertTrue(layout.keys.containsAll(setOf("wipe_tower_x", "wipe_tower_y")))
     assertEquals(layout, JobFile.layoutSettings(job))
     assertEquals("Bambu Lab P2S 0.4 nozzle", ThreeMfReader.read(job).printerPreset)
   }

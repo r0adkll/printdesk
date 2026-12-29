@@ -69,6 +69,9 @@ SELECT * FROM project ORDER BY name COLLATE NOCASE, id;
 projectById:
 SELECT * FROM project WHERE id = ?;
 
+versionById:
+SELECT * FROM project_version WHERE id = ?;
+
 versionsOf:
 SELECT * FROM project_version WHERE project_id = ? ORDER BY number;
 
