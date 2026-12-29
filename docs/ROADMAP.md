@@ -61,7 +61,7 @@ Progress (2026-12-29):
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); OpenAPI output (D19); the
   nightly database snapshot (D17); adding a second version to an existing
-  project; (D46); a home in the model for project-level process
+  project; a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh
   import (D3); Dockerfile and CI.
 
