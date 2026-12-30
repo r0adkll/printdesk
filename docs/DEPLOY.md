@@ -66,6 +66,22 @@ printdesk = {
 };
 ```
 
+## Copying presets in
+
+Presets come from the slicer. On the computer that has Bambu Studio:
+
+```
+./gradlew :cli:installDist
+export PRINTDESK_TOKEN=<an API token>
+cli/build/install/printdesk-cli/bin/printdesk-cli presets list
+cli/build/install/printdesk-cli/bin/printdesk-cli presets push \
+  --server https://printdesk.example.com --all --machine "Bambu Lab P2S 0.4 nozzle"
+```
+
+`--all` sends every preset of your own. Built-in presets you print with,
+such as a stock machine preset, are named one by one. Running it again
+after tuning a preset adds a new version of just that preset.
+
 ## Backups
 
 Every night at 02:30 the server writes a complete, consistent copy of the
