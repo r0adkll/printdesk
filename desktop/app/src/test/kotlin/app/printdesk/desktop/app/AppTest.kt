@@ -545,10 +545,22 @@ class AppTest {
     onNodeWithText("A slot has to offer at least one color.").assertExists()
     assertEquals(listOf("c2", "c3"), server.project.options.single().excludedColors)
 
-    // Taking the material off leaves the slot with no option at all.
-    onNodeWithText("PLA Basic · 3").performClick()
+    // Materials can also be found by search, in a picker that stays open. Taking the material
+    // off there leaves the slot with no option at all.
+    onNodeWithText("Find a material…").performClick()
     waitForIdle()
+    onNodeWithContentDescription("Chosen: PLA Basic").assertExists()
+    onNodeWithContentDescription("Search materials").performTextInput("basic")
+    waitForIdle()
+    onNodeWithContentDescription("Not chosen: TPU 95A").assertDoesNotExist()
+    shot("15-material-picker")
+    onNodeWithContentDescription("Chosen: PLA Basic").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Not chosen: PLA Basic").assertExists()
     assertEquals(emptyList(), server.project.options)
+    onNodeWithText("Done").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Search materials").assertDoesNotExist()
   }
 
   @Test

@@ -140,3 +140,61 @@ internal fun ColorPickerDialog(title: String, colors: List<Shade>, materials: Li
     }
   }
 }
+
+/**
+ * Picks several materials: the same dialog, with a row a material and a tick on the ones chosen.
+ * It stays open while materials are ticked and unticked.
+ */
+@Composable
+internal fun MaterialPickerDialog(title: String, materials: List<Material>, colors: List<Shade>, chosen: List<String>, onToggle: (Material) -> Unit, onClose: () -> Unit) {
+  var query by remember { mutableStateOf("") }
+  var type by remember { mutableStateOf<String?>(null) }
+  val types = materials.map { it.type }.distinct().sorted()
+  val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+  val shown = materials.filter { each -> (type == null || each.type == type) && words.all { it in "${each.name} ${each.type}".lowercase() } }.sortedBy { it.name.lowercase() }
+  val focus = remember { FocusRequester() }
+  LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+
+  Dialog(onDismissRequest = onClose) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(Modifier.width(560.dp).height(520.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
+      Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = Type.heading, maxLines = 1)
+        Button("Done", onClose)
+      }
+      Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.border))
+      Column(Modifier.padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        Field("", query, { query = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = "Search: name, type…", description = "Search materials")
+        if (types.size > 1) {
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip("All", on = type == null) { type = null }
+            for (each in types) Chip(each, on = type == each) { type = if (type == each) null else each }
+          }
+        }
+      }
+      Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.border))
+      Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Space.s)) {
+        if (shown.isEmpty()) Text("Nothing matches.", Modifier.padding(Space.l), style = Type.muted)
+        for (each in shown) {
+          val on = each.id in chosen
+          val has = colors.filter { it.materialId == each.id }
+          Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(if (on) Ink.accent.copy(alpha = 0.07f) else Color.Transparent)
+              .clickable(role = Role.Checkbox) { onToggle(each) }
+              .semantics(mergeDescendants = true) { selected = on; contentDescription = (if (on) "Chosen: " else "Not chosen: ") + each.name }
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+          ) {
+            app.printdesk.desktop.app.ui.Tick(on)
+            Text(each.name, Modifier.weight(1f), maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { for (color in has.take(8)) Box(Modifier.size(11.dp).clip(CircleShape).background(paint(color.hex))) }
+            Text(count(has.size, "color"), Modifier.width(72.dp), style = Type.label, maxLines = 1)
+            Text(each.type, Modifier.width(44.dp), style = Type.muted, maxLines = 1)
+          }
+        }
+      }
+      Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.border))
+      Text("${chosen.size} chosen · ${shown.size} of ${count(materials.size, "material")}", Modifier.padding(horizontal = Space.l, vertical = Space.s), style = Type.label)
+    }
+  }
+}
