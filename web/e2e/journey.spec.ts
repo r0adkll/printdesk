@@ -129,7 +129,16 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
 
   await part("Slot Logo").click();
   await page.getByRole("group", { name: "Materials for Logo" }).getByRole("button", { name: "PLA" }).click();
-  await page.getByLabel("Default color for Logo").selectOption({ label: "Gold · PLA" });
+  // The default is picked in a dialog with a search: typing narrows it, and Enter takes the first.
+  await page.getByRole("button", { name: "Default color for Logo" }).click();
+  const picker = page.getByRole("dialog", { name: "Default color for Logo" });
+  const found = picker.getByRole("listbox", { name: "Colors" }).getByRole("option");
+  await expect(found).toHaveCount(3);
+  await picker.getByLabel("Search colors").fill("pla go");
+  await expect(found).toHaveCount(1);
+  await picker.getByLabel("Search colors").press("Enter");
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Default color for Logo" })).toContainText("Gold");
   await part("Slot Insert").click();
   await page.getByRole("group", { name: "Materials for Insert" }).getByRole("button", { name: "TPU" }).click();
   await expect(part("Slot Insert")).toContainText("1 color");
@@ -155,8 +164,12 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
   // A colorway: a color per slot from what it offers, and an answer for each choice.
   await page.getByRole("button", { name: "+ New colorway" }).click();
   await page.getByLabel("Colorway name").fill("Royal");
-  await page.getByRole("radiogroup", { name: "Body color" }).getByRole("radio", { name: "Purple" }).click();
-  await expect(page.getByRole("radiogroup", { name: "Body color" }).getByRole("radio")).toHaveCount(2); // Gold was left out
+  await page.getByRole("button", { name: "Body color", exact: true }).click();
+  const colors = page.getByRole("dialog", { name: "Body color" }).getByRole("listbox", { name: "Colors" });
+  await expect(colors.getByRole("option")).toHaveCount(2); // Gold was left out
+  await expect(colors.getByRole("option", { name: "Black" })).toHaveAttribute("aria-selected", "true");
+  await colors.getByRole("option", { name: "Purple" }).click();
+  await expect(page.getByRole("button", { name: "Body color", exact: true })).toContainText("Purple");
   await page.getByLabel("Inserts", { exact: true }).selectOption({ label: "Without Inserts" });
   await page.getByRole("button", { name: "Add colorway" }).click();
   await expect(part("Colorway Royal")).toBeVisible();

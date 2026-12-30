@@ -807,3 +807,18 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - A job no longer has an Always/Optional switch. It says when it
     prints and opens the choice that decides it.
   - The desktop app now edits choices too; D78 left them to the web.
+- **D81. A color is picked in a dialog with search** (2026-12-30, owner:
+  a drop-down "for this many colors is not a great UX"; modelled on the
+  material picker of the owner's Shopkeep). Replaces the drop-downs and
+  rows of bare swatches of D77 to D79.
+  - Wherever one color is picked, a button shows the color in hand and
+    opens the picker: a search box, a chip per material, a sort by name
+    or by shade, and a grid of named swatches.
+  - Search matches every word typed against the color's name, its
+    material's name and type, and its shade. Enter takes the first shown.
+  - It lists only what can be picked there: what the slot offers.
+  - Used for a slot's default, a colorway's color per slot, and, on the
+    desktop, a run's own color. The same component in each app.
+  - Not changed: the chips that say which materials a slot is printed
+    in, and the grid where colors are left out; both show everything at
+    once on purpose.
