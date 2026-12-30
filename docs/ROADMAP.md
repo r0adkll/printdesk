@@ -161,6 +161,8 @@ Milestone 3 progress:
 - Desktop window (D62): connect, projects, and a project screen that
   slices and hands off. 9 tests drive it off-screen.
 - Menu bar, shortcuts and a packaged build (D63).
+- Restore from a snapshot rehearsed on a development machine: works
+  (see DEPLOY.md). Projects can be deleted (D64).
 - Next: a first deploy, then the desktop app against it and a real print
   (OQ3, OQ4). These need the owner.
 - Still open from milestone 1: purge volumes computed from colours (D31,

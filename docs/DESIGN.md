@@ -502,3 +502,9 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     asked it for projects with its token.
   - Not done: signing and notarising, so macOS will warn on first open of
     a copy moved to another Mac; an app icon.
+- **D64. A project can be deleted** (2026-12-29). `DELETE /projects/{id}`
+  removes the project with its versions, options, colorways and recipe
+  choices in one step, with no undo; the web page asks twice. Shared
+  things (colors, materials, recipes, printers) stay. Stored files stay
+  as well, because other projects and drafts may share the same bytes;
+  nothing clears unused files yet, so disk use only grows.

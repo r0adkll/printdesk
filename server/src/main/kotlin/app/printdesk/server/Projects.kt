@@ -141,6 +141,24 @@ class Projects(
   }
 
   /** The slicer's picture of the plate a job of the latest version prints, taken from its template. */
+  /**
+   * Removes a project with its versions, options, colorways and recipe choices (D64). Colors,
+   * materials, recipes and printers are shared and stay. Stored files stay too: other projects
+   * and import drafts may use the same bytes.
+   */
+  fun delete(id: String): Boolean = db.transactionWithResult {
+    if (db.projectQueries.projectNameById(id).executeAsOneOrNull() == null) return@transactionWithResult false
+    db.projectQueries.deleteJobRecipesOfProject(id)
+    db.projectQueries.deleteColorwaysOfProject(id)
+    db.projectQueries.deleteOptionsOfProject(id)
+    db.projectQueries.deletePartsOfProject(id)
+    db.projectQueries.deleteJobsOfProject(id)
+    db.projectQueries.deleteSlotsOfProject(id)
+    db.projectQueries.deleteVersionsOfProject(id)
+    db.projectQueries.deleteProject(id)
+    true
+  }
+
   fun thumbnail(project: Project, jobId: String, files: FileStore): ByteArray? {
     val version = project.versions.last()
     val job = version.jobs.firstOrNull { it.id == jobId } ?: return null

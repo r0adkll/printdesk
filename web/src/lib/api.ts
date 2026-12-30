@@ -82,6 +82,7 @@ export const api = {
     json<Colorway>("POST", `${v1}/projects/${projectId}/colorways`, { name, choices }),
   updateColorway: (projectId: string, id: string, name: string, choices: Record<string, string>) =>
     json<Colorway>("PUT", `${v1}/projects/${projectId}/colorways/${id}`, { name, choices }),
+  deleteProject: (id: string) => json<void>("DELETE", `${v1}/projects/${id}`),
   deleteColorway: (projectId: string, id: string) => json<void>("DELETE", `${v1}/projects/${projectId}/colorways/${id}`),
 
   tokens: () => json<ApiToken[]>("GET", `${v1}/tokens`),

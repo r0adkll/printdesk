@@ -99,6 +99,7 @@ object OpenApi {
     Operation("PUT", "$P/projects/{id}/recipes", "Replace which recipe each job prints with", SaveJobRecipes.serializer(), Project.serializer()),
     Operation("POST", "$P/projects/{id}/colorways", "Save a colorway", SaveColorway.serializer(), Colorway.serializer(), 201),
     Operation("PUT", "$P/projects/{id}/colorways/{colorway}", "Change a colorway", SaveColorway.serializer(), Colorway.serializer()),
+    Operation("DELETE", "$P/projects/{id}", "Delete a project with its versions, options and colorways", status = 204),
     Operation("DELETE", "$P/projects/{id}/colorways/{colorway}", "Delete a colorway", status = 204),
     Operation("GET", "$P/projects/{id}/jobs/{job}/thumbnail", "The slicer's picture of the plate a job prints (PNG)", binaryResponse = true),
     Operation("POST", "$P/projects/{id}/preview", "A picture of the project in the colours of some choices (PNG)", PreviewRequest.serializer(), binaryResponse = true),

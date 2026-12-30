@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { CircleCheck } from "lucide-react";
 import { api } from "@/lib/api";
-import { Card, Notice, PageHeader, Preview, SectionTitle, Select, Swatch } from "@/components/ui";
+import { Card, DeleteButton, Notice, PageHeader, Preview, SectionTitle, Select, Swatch } from "@/components/ui";
 import { OptionsEditor } from "@/components/OptionsEditor";
 import { Colorways } from "@/components/Colorways";
 
@@ -19,6 +19,17 @@ export function ProjectDetail() {
   const colors = useQuery({ queryKey: ["colors"], queryFn: api.colors });
   const recipes = useQuery({ queryKey: ["recipes"], queryFn: api.recipes });
   const [recipeRefusal, setRecipeRefusal] = useState<string | null>(null);
+  const [deleteRefusal, setDeleteRefusal] = useState<string | null>(null);
+  const navigate = useNavigate();
+  async function remove() {
+    try {
+      await api.deleteProject(id);
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      navigate("/");
+    } catch (e) {
+      setDeleteRefusal(e instanceof Error ? e.message : "The project was not deleted.");
+    }
+  }
   const recipeChanges = useRef(Promise.resolve());
   const check = useQuery({
     queryKey: ["project", id, "resolve", colorway],
@@ -166,6 +177,14 @@ export function ProjectDetail() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="mt-10 border-t border-border pt-5">
+        {deleteRefusal && <div className="mb-3"><Notice tone="danger">{deleteRefusal}</Notice></div>}
+        <div className="flex items-center justify-between gap-4">
+          <div className="text-sm text-muted">Delete this project with every version, its options and its colorways. Colors, materials, recipes and printers stay.</div>
+          <DeleteButton what={project.data.name} consequence="This cannot be undone." onDelete={() => void remove()} />
+        </div>
       </section>
     </>
   );
