@@ -22,12 +22,13 @@ import kotlin.system.exitProcess
 
 private const val USAGE = """printdesk-cli: works with a Printdesk server from the computer that has the slicer.
 
-  printdesk-cli print --server URL --project NAME [--colorway NAME] [--job NAME]... [--send]
+  printdesk-cli print --server URL --project NAME [--colorway NAME] [--job NAME]... [--send] [--fresh]
       Slice what a project needs, in the colors of a saved colorway (its defaults when none is
       named), and say how long each job takes and what it uses. With --send, each sliced file is
       then opened in Bambu Connect, where you pick the printer and start it.
       --slicer PATH   Bambu Studio's program; default: inside /Applications/BambuStudio.app
       --out DIR       where sliced files are kept; default: ~/Library/Caches/Printdesk
+      --fresh         slice again even when an earlier slice of the same job is there
 
   printdesk-cli presets list
       Show your own presets in Bambu Studio.
@@ -100,7 +101,7 @@ fun run(
   uploaderFor: (String, String) -> PresetUploader = ::HttpUploader,
   printing: Printing = Printing(),
 ): Int {
-  val parsed = Arguments(args, flags = setOf("--all", "--send"))
+  val parsed = Arguments(args, flags = setOf("--all", "--send", "--fresh"))
   if (parsed.words.isEmpty()) {
     out(USAGE)
     return 0
@@ -167,7 +168,7 @@ private fun print(parsed: Arguments, env: Map<String, String>, out: (String) -> 
   val home = File(env["HOME"] ?: System.getProperty("user.home"))
   val workRoot = File(parsed.one("--out") ?: File(home, "Library/Caches/Printdesk").path)
 
-  val dispatcher = Dispatcher(printing.api(server, token), printing.slicer(binary), workRoot)
+  val dispatcher = Dispatcher(printing.api(server, token), printing.slicer(binary), workRoot, reuse = !parsed.has("--fresh"))
   val sliced = try {
     dispatcher.prepare(RunRequest(project, parsed.one("--colorway"), parsed.all("--job")), out)
   } catch (e: NotReady) {

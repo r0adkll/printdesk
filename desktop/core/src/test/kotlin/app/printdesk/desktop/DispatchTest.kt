@@ -52,8 +52,10 @@ class DispatchTest {
     }
     override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage {
       asked += "package $jobId colorway=${request.colorway}"
-      return if (jobId == "job-case") casePackage else insertsPackage
+      return if (jobId == "job-case") case else insertsPackage
     }
+    /** What the server says the case job needs; a test changes it to stand for a retuned preset. */
+    var case = casePackage
     override fun file(hash: String) = "3mf:$hash".encodeToByteArray()
     override fun flattenedPreset(ref: PresetRef) = JsonObject(mapOf("name" to JsonPrimitive(ref.name), "version" to JsonPrimitive(ref.version)))
   }
@@ -162,6 +164,60 @@ class DispatchTest {
 
     assertEquals(listOf("job 'Inserts' has no recipe"), failure.reasons)
     assertTrue(studio.commands.isEmpty())
+  }
+
+  @Test
+  fun `a job sliced before is not sliced again while nothing it depends on has changed`() {
+    val studio = FakeStudio()
+    val dispatcher = Dispatcher(FakeApi(), slicer(studio), root)
+    val first = dispatcher.prepare(RunRequest("Pocket Case"))
+    val said = mutableListOf<String>()
+
+    val second = Dispatcher(FakeApi(), slicer(studio), root).prepare(RunRequest("Pocket Case"), said::add)
+
+    assertEquals(2, studio.commands.size) // both from the first run
+    assertEquals(listOf("Reusing the earlier slice of Case / lid…", "Reusing the earlier slice of Inserts…"), said)
+    assertEquals(first.map { it.copy(reused = true) }, second)
+    assertTrue(first.none { it.reused })
+  }
+
+  @Test
+  fun `a retuned preset, a lost file, or being told to, slices again`() {
+    val studio = FakeStudio()
+    val api = FakeApi()
+    Dispatcher(api, slicer(studio), root).prepare(RunRequest("Pocket Case", jobs = listOf("Case / lid")))
+    fun again(reuse: Boolean = true) = Dispatcher(api, slicer(studio), root, reuse).prepare(RunRequest("Pocket Case", jobs = listOf("Case / lid"))).single()
+
+    // The server gives a changed preset a new version.
+    api.case = casePackage.copy(process = casePackage.process.copy(version = 3))
+    assertFalse(again().reused)
+    assertEquals(2, studio.commands.size)
+    assertTrue(again().reused)
+
+    // A warning is not part of what is sliced.
+    api.case = api.case.copy(warnings = emptyList())
+    assertTrue(again().reused)
+
+    again().file.delete()
+    assertFalse(again().reused)
+    assertEquals(3, studio.commands.size)
+
+    assertFalse(again(reuse = false).reused)
+    assertEquals(4, studio.commands.size)
+  }
+
+  @Test
+  fun `a slice that fails leaves nothing to reuse`() {
+    val api = FakeApi()
+    Dispatcher(api, slicer(FakeStudio()), root).prepare(RunRequest("Pocket Case", jobs = listOf("Inserts")))
+    api.case = casePackage
+    assertFailsWith<SliceFailed> { Dispatcher(api, slicer(FakeStudio(alwaysFail = true)), root, reuse = false).prepare(RunRequest("Pocket Case", jobs = listOf("Inserts"))) }
+    val studio = FakeStudio()
+
+    val sliced = Dispatcher(api, slicer(studio), root).prepare(RunRequest("Pocket Case", jobs = listOf("Inserts"))).single()
+
+    assertFalse(sliced.reused)
+    assertEquals(1, studio.commands.size)
   }
 
   @Test
