@@ -50,6 +50,12 @@ dependencies {
   testImplementation(libs.kotlinx.coroutines.test)
 }
 
+// The built web app (web/dist) is served from classpath:/web. Build it with `npm run build` in web/;
+// the Dockerfile does this in its own stage. Without it there is no page, and the API still works.
+tasks.processResources {
+  from(rootProject.file("web/dist")) { into("web") }
+}
+
 tasks.test {
   useJUnitPlatform()
 }

@@ -1,0 +1,61 @@
+import clsx from "clsx";
+import type { ReactNode } from "react";
+import { NavLink } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { Boxes, FileUp, LogOut } from "lucide-react";
+import { api, forgetToken } from "@/lib/api";
+import type { Me } from "@/lib/api";
+
+const links = [
+  { to: "/projects", label: "Projects", icon: Boxes },
+  { to: "/imports", label: "Import", icon: FileUp },
+];
+
+export function Shell({ me, children }: { me: Me; children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const signOut = async () => {
+    forgetToken();
+    await api.signOut().catch(() => undefined);
+    queryClient.clear();
+    window.location.assign("/");
+  };
+
+  return (
+    <div className="flex min-h-full">
+      <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-raised/60 p-3">
+        <div className="mb-5 flex items-center gap-2 px-2 pt-2">
+          <img src="/favicon.svg" alt="" className="size-6" />
+          <span className="font-display text-lg font-semibold tracking-tight">Printdesk</span>
+        </div>
+        <nav aria-label="Main" className="flex flex-col gap-1">
+          {links.map(({ to, label, icon: Icon }) => (
+            <NavLink
+              key={to}
+              to={to}
+              className={({ isActive }) =>
+                clsx(
+                  "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium",
+                  isActive ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg",
+                )
+              }
+            >
+              <Icon className="size-4" />
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="mt-auto flex items-center justify-between gap-2 border-t border-border px-2 pt-3">
+          <span className="truncate text-sm text-muted" title={me.via === "token" ? "Signed in with an API token" : undefined}>
+            {me.name}
+          </span>
+          <button onClick={signOut} aria-label="Sign out" title="Sign out" className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
+            <LogOut className="size-4" />
+          </button>
+        </div>
+      </aside>
+      <main className="min-w-0 flex-1 px-8 py-7">
+        <div className="mx-auto max-w-5xl">{children}</div>
+      </main>
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import app.printdesk.model.DraftObject
 import app.printdesk.model.DraftPart
 import app.printdesk.model.DraftPlate
 import app.printdesk.model.ImportDraft
+import app.printdesk.server.db.Import_draft
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.threemf.JobFile
 import app.printdesk.threemf.ThreeMfArchive
@@ -57,11 +58,12 @@ class Imports(
     return draft
   }
 
-  fun get(id: String): ImportDraft? =
-    db.importDraftQueries.byId(id).executeAsOneOrNull()?.let { Json.decodeFromString(ImportDraft.serializer(), it.draft_json) }
+  fun get(id: String): ImportDraft? = db.importDraftQueries.byId(id).executeAsOneOrNull()?.let(::toModel)
 
-  fun list(): List<ImportDraft> =
-    db.importDraftQueries.newestFirst().executeAsList().map { Json.decodeFromString(ImportDraft.serializer(), it.draft_json) }
+  fun list(): List<ImportDraft> = db.importDraftQueries.newestFirst().executeAsList().map(::toModel)
+
+  private fun toModel(row: Import_draft): ImportDraft =
+    Json.decodeFromString(ImportDraft.serializer(), row.draft_json).copy(confirmed = row.confirmed_version != null)
 
   private fun ThreeMfProject.toDraft(id: String, sourceName: String, original: String, template: String, now: Long): ImportDraft {
     val draftPlates = plates.map { plate ->
@@ -95,4 +97,13 @@ class Imports(
       slicerVersion = slicerVersion,
     )
   }
+
+  /** The slicer's own picture of plate [plate] in the uploaded file, if it saved one. */
+  fun thumbnail(draftId: String, plate: Int): ByteArray? {
+    val row = db.importDraftQueries.byId(draftId).executeAsOneOrNull() ?: return null
+    return plateThumbnail(files.get(row.original_file) ?: return null, plate)
+  }
 }
+
+/** Bambu Studio and Orca store one picture per plate at this path. */
+fun plateThumbnail(threeMf: ByteArray, plate: Int): ByteArray? = ZipIo.read(threeMf)["Metadata/plate_$plate.png"]

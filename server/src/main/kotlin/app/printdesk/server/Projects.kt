@@ -140,6 +140,13 @@ class Projects(
     if (repeated.isNotEmpty()) throw InvalidConfirmationException("two ${what}s are both named '${repeated.first()}'")
   }
 
+  /** The slicer's picture of the plate a job of the latest version prints, taken from its template. */
+  fun thumbnail(project: Project, jobId: String, files: FileStore): ByteArray? {
+    val version = project.versions.last()
+    val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
+    return plateThumbnail(files.get(version.templateFile) ?: return null, job.plateIndex)
+  }
+
   fun list(): List<Project> = db.projectQueries.projects().executeAsList().map { load(it.id, it.name, it.created_at) }
 
   fun get(id: String): Project? =

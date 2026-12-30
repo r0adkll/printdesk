@@ -1,0 +1,81 @@
+// Typed client for the Printdesk API. Types are generated from docs/openapi.json (`npm run gen`).
+import type { components } from "./api.gen";
+
+type Schemas = components["schemas"];
+export type Me = Schemas["Me"];
+export type SignInOptions = Schemas["SignInOptions"];
+export type ImportDraft = Schemas["ImportDraft"];
+export type DraftPlate = Schemas["DraftPlate"];
+export type DraftFilament = Schemas["DraftFilament"];
+export type Project = Schemas["Project"];
+export type ProjectVersion = Schemas["ProjectVersion"];
+export type Job = Schemas["Job"];
+export type Slot = Schemas["Slot"];
+export type SlotChoice = Schemas["SlotChoice"];
+export type JobChoice = Schemas["JobChoice"];
+export type Resolution = Schemas["Resolution"];
+export type AddedVersion = Schemas["AddedVersion"];
+
+/** The server said no. `message` is its own explanation, written to be shown as it is. */
+export class ApiFailure extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+// Used only when the server has no sign-in provider (local development). Kept for the tab's
+// lifetime, not on disk.
+const TOKEN_KEY = "printdesk.token";
+export const savedToken = () => sessionStorage.getItem(TOKEN_KEY);
+export const saveToken = (token: string) => sessionStorage.setItem(TOKEN_KEY, token.trim());
+export const forgetToken = () => sessionStorage.removeItem(TOKEN_KEY);
+
+async function send(method: string, path: string, body?: BodyInit, contentType?: string): Promise<Response> {
+  const headers: Record<string, string> = {};
+  const token = savedToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (contentType) headers["Content-Type"] = contentType;
+  const response = await fetch(path, { method, headers, body, credentials: "same-origin" });
+  if (!response.ok) {
+    let message = `The server answered ${response.status}.`;
+    try {
+      message = (await response.json()).error ?? message;
+    } catch {
+      // not JSON; keep the generic message
+    }
+    throw new ApiFailure(response.status, message);
+  }
+  return response;
+}
+
+async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await send(method, path, body === undefined ? undefined : JSON.stringify(body), body === undefined ? undefined : "application/json");
+  return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
+}
+
+const v1 = "/api/v1";
+
+export const api = {
+  signInOptions: () => json<SignInOptions>("GET", "/auth/options"),
+  me: () => json<Me>("GET", `${v1}/me`),
+  signOut: () => json<void>("POST", "/auth/logout"),
+
+  projects: () => json<Project[]>("GET", `${v1}/projects`),
+  project: (id: string) => json<Project>("GET", `${v1}/projects/${id}`),
+  resolve: (projectId: string) => json<Resolution>("POST", `${v1}/projects/${projectId}/resolve`, {}),
+  addVersion: (projectId: string, draftId: string, slots: SlotChoice[], jobs: JobChoice[]) =>
+    json<AddedVersion>("POST", `${v1}/projects/${projectId}/versions`, { draftId, slots, jobs }),
+
+  imports: () => json<ImportDraft[]>("GET", `${v1}/imports`),
+  importDraft: (id: string) => json<ImportDraft>("GET", `${v1}/imports/${id}`),
+  upload: async (file: File) =>
+    (await (await send("POST", `${v1}/imports?name=${encodeURIComponent(file.name)}`, file, "application/octet-stream")).json()) as ImportDraft,
+  confirm: (draftId: string, projectName: string, slots: SlotChoice[], jobs: JobChoice[]) =>
+    json<Project>("POST", `${v1}/imports/${draftId}/confirm`, { projectName, slots, jobs }),
+
+  /** A picture behind sign-in, as a local address an <img> can show. The caller revokes it. */
+  image: async (path: string) => URL.createObjectURL(await (await send("GET", path)).blob()),
+};
+
+export const draftPlatePicture = (draftId: string, plate: number) => `${v1}/imports/${draftId}/plates/${plate}/thumbnail`;
+export const jobPicture = (projectId: string, jobId: string) => `${v1}/projects/${projectId}/jobs/${jobId}/thumbnail`;

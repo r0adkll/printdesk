@@ -21,6 +21,8 @@ data class ImportDraft(
   val processPreset: String?,
   val bedType: String?,
   val slicerVersion: String?,
+  /** True once the draft has become a project or a version; it cannot be confirmed again. */
+  val confirmed: Boolean = false,
 )
 
 @Serializable

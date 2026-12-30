@@ -4,6 +4,10 @@
 .idea
 **/build
 data
-docs
+docs/*
+!docs/openapi.json
 spikes
 *.md
+web/node_modules
+web/dist
+web/src/lib/api.gen.ts

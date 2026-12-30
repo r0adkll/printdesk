@@ -10,6 +10,7 @@ import app.printdesk.model.Me
 import app.printdesk.model.Project
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.SaveColor
+import app.printdesk.model.SignInOptions
 import app.printdesk.model.SaveColorway
 import app.printdesk.model.SaveJobRecipes
 import app.printdesk.model.SaveMaterial
@@ -31,6 +32,8 @@ import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.bearer
 import io.ktor.server.auth.principal
 import io.ktor.server.auth.session
+import io.ktor.server.http.content.react
+import io.ktor.server.http.content.singlePageApplication
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -228,7 +231,21 @@ fun Application.printdesk(graph: ServerGraph) {
   routing {
     get("/healthz") { call.respondText("ok") }
 
+    // An unknown API path is an API error, never the web app's page.
+    route("/api/{...}") {
+      handle { call.respond(HttpStatusCode.NotFound, ApiError("no such API route")) }
+    }
+
+    if (graph.javaClass.classLoader.getResource("web/index.html") != null) {
+      singlePageApplication {
+        useResources = true
+        react("web")
+      }
+    }
+
     route("/auth") {
+      get("/options") { call.respond(SignInOptions(provider = graph.oidc != null)) }
+
       get("/login") {
         val oidc = graph.oidc ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("browser sign-in is not set up on this server"))
         val attempt = LoginAttempt(oidc.newState(), oidc.newVerifier())
@@ -306,6 +323,20 @@ fun Application.printdesk(graph: ServerGraph) {
           val draft = graph.imports.get(call.parameters["id"].orEmpty())
             ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
           call.respond(draft)
+        }
+
+        // The picture the slicer saved of one plate, so a draft can be reviewed by eye.
+        get("/imports/{id}/plates/{plate}/thumbnail") {
+          val png = call.parameters["plate"]?.toIntOrNull()?.let { graph.imports.thumbnail(call.parameters["id"].orEmpty(), it) }
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no picture of that plate"))
+          call.respondBytes(png, ContentType.Image.PNG)
+        }
+
+        get("/projects/{id}/jobs/{job}/thumbnail") {
+          val project = call.project(graph) ?: return@get
+          val png = graph.projects.thumbnail(project, call.parameters["job"].orEmpty(), graph.files)
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no picture of that job"))
+          call.respondBytes(png, ContentType.Image.PNG)
         }
 
         post("/imports/{id}/confirm") {

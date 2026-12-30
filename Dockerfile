@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1
 
+# ---- Build the web app ------------------------------------------------------
+# Its types are generated from docs/openapi.json, so that file comes along.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-fund --no-audit
+COPY docs/openapi.json /src/docs/openapi.json
+COPY web ./
+RUN npm run build
+
 # ---- Build the server -------------------------------------------------------
 # Runs on the builder's own architecture: the output is JVM bytecode, the same for every target.
 FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk-noble AS build
@@ -8,6 +18,7 @@ COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle ./gradle
 COPY shared ./shared
 COPY server ./server
+COPY --from=web /src/web/dist ./web/dist
 RUN --mount=type=cache,target=/root/.gradle \
     ./gradlew --no-daemon --console=plain :server:installDist
 

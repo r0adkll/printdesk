@@ -6,8 +6,8 @@ desktop app that slices and dispatches to Bambu Lab printers.
 
 **Status: milestone 1 in progress.** The shared modules and a server with
 imports, projects, sign-in and API tokens exist with tests. There is a
-Dockerfile and CI (`docs/DEPLOY.md`); it has not been deployed. There is no
-web app or desktop app yet. Read in this order:
+Dockerfile and CI (`docs/DEPLOY.md`); it has not been deployed. The web app
+(`web/`) has sign-in, projects and the import flow. There is no desktop app yet. Read in this order:
 `docs/GLOSSARY.md`, `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`.
 
 ## Rules
@@ -41,6 +41,10 @@ Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
   `OpenApi.operations` and regenerate the stored document:
   `./gradlew :server:installDist && server/build/install/printdesk/bin/printdesk openapi > docs/openapi.json`.
   Tests fail until both are done.
+- Web app: `cd web && npm install && npm run dev` (proxies the API to
+  `PRINTDESK_API`, default `http://localhost:8080`). `npm run build` type
+  checks against `docs/openapi.json` and writes `web/dist`, which the server
+  bundles on its next build.
 - `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
   module has no JVM-only code in `commonMain`.
 - `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:
