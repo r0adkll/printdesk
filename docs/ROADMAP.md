@@ -170,6 +170,8 @@ Milestone 3 progress:
 - Desktop layout reworked into one window of panes (D67).
 - Presets screen reworked: a printer at a time, a review before sending (D69).
 - An earlier slice is reused when nothing has changed (D70).
+- The server keeps a copy of the Open Filament Database to browse and
+  add colors from (D72).
 - Materials and colors are edited in the desktop app, with Bambu's own
   colors added a line at a time from the slicer's list (D71).
 - The Bambu Connect hand-off loads the file, once Bambu Connect has been

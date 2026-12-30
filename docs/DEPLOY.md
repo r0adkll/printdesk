@@ -25,6 +25,7 @@ the library.
 | `PRINTDESK_OIDC_CLIENT_ID` | with the issuer | |
 | `PRINTDESK_OIDC_CLIENT_SECRET` | with the issuer | Keep it in a secret store, not in the unit file. |
 | `PRINTDESK_OIDC_ALLOWED` | with the issuer | Comma-separated emails, usernames or subject ids allowed to sign in. The server refuses to start without it when an issuer is set. |
+| `PRINTDESK_CATALOG_URL` | no | Where the list of filament makers and colors is downloaded from: about 4 MB, once a week, and the only thing the server fetches from the internet by itself. Unset, it is the Open Filament Database. `off` stops the fetching; the catalog is then empty. |
 
 At the provider, register a client with the redirect address
 `<PRINTDESK_PUBLIC_URL>/auth/callback` and the scopes `openid profile email`.

@@ -647,3 +647,31 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     screen.
   - Not done: moving a color to another material, and editing recipes,
     both of which the web app does.
+- **D72. The server keeps a copy of the Open Filament Database, and does
+  the adding** (2026-12-30, owner's request: browse makers and kinds of
+  plastic as Shopkeep does).
+  - The source is the Open Filament Database (openfilamentdatabase.org,
+    MIT, kept by SimplyPrint): about 170 makers, 2,200 lines and 16,700
+    colors with the maker's shade. It is the same source Shopkeep reads.
+  - The server downloads it as one file into `catalog/` under its data
+    folder and reads it into memory. Browsing needs no network after
+    that; the copy only goes stale. It is fetched when asked, and by a
+    daily check when it is missing or a week old. `PRINTDESK_CATALOG_URL`
+    points the download elsewhere, or turns it off with `off`.
+  - Only lines with a maker and at least one color with a single shade
+    are kept. Colors without one are counted as left out.
+  - Clients browse by maker and kind of plastic, each narrowing the other,
+    and find lines by words.
+  - Asking for one line returns its colors set against the server: the
+    material they go into, which colors are already there, what each would
+    be called, and which printers have no profile for it.
+  - Adding is done by the server, so the web and desktop apps add colors
+    the same way: the material is made if there is none, named after the
+    maker and line ("Overture PLA Pro"; Bambu Lab's as the slicer's presets
+    say it, "Bambu PLA Basic"); a color name another material has gets the
+    line added, "Black (PETG HF)"; each printer gets the line's own profile
+    when the server has one and keeps one chosen by hand.
+  - The catalog is not in the database and not in the nightly snapshot: it
+    can always be fetched again.
+  - Wherever the catalog is shown, the attribution the server gives with
+    its status is shown too.

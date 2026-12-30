@@ -1,6 +1,7 @@
 package app.printdesk.server
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import app.printdesk.model.AddCatalogColors
 import app.printdesk.model.AddVersion
 import app.printdesk.model.AddedVersion
 import app.printdesk.model.ApiError
@@ -65,6 +66,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 /** Where state lives and how people sign in. All state is under one folder so one backup path covers it (D17). */
@@ -77,6 +79,8 @@ data class Config(
   val oidc: OidcConfig? = null,
   /** When the nightly database snapshot is taken, in the server's time zone. Null turns it off. */
   val snapshotAt: LocalTime? = null,
+  /** Where the filament catalog is downloaded from. Null means the server never fetches it. */
+  val catalogUrl: String? = null,
 ) {
   companion object {
     fun fromEnv(env: Map<String, String> = System.getenv()): Config {
@@ -95,6 +99,11 @@ data class Config(
         publicUrl = env["PRINTDESK_PUBLIC_URL"]?.takeIf { it.isNotBlank() } ?: "http://localhost:$port",
         oidc = oidc,
         snapshotAt = Snapshots.parseTime(env["PRINTDESK_SNAPSHOT_AT"]),
+        catalogUrl = when (val set = env["PRINTDESK_CATALOG_URL"]?.trim()) {
+          null, "" -> Catalog.DEFAULT_URL
+          "off" -> null
+          else -> set
+        },
       )
     }
   }
@@ -106,6 +115,8 @@ class ServerGraph(
   val clock: () -> Long = System::currentTimeMillis,
   /** Used to talk to the sign-in provider; tests pass a fake. */
   http: HttpClient? = null,
+  /** Downloads the filament catalog; tests pass a fake. Left out, it is fetched from the configured address. */
+  catalogFetch: (() -> ByteArray)? = null,
 ) {
   private val driver = run {
     File(config.dataDir, "db").mkdirs()
@@ -123,11 +134,13 @@ class ServerGraph(
   val packages = Packages(db, files, options, settings)
   val previews = Previews(files, options)
   val snapshots = Snapshots(driver, config.dataDir, clock)
+  val catalog = Catalog(File(config.dataDir, "catalog"), clock, catalogFetch ?: config.catalogUrl?.let(Catalog::fetcher), settings, options)
   private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   /** Starts the work that runs on a clock. Not started in tests or for one-off commands. */
   fun startSchedules() {
     config.snapshotAt?.let { snapshots.schedule(background, it) }
+    catalog.schedule(background)
   }
   val tokens = Tokens(db, clock)
   val oidc: Oidc? = config.oidc?.let { Oidc(it, config.publicUrl, http ?: ownedHttp!!) }
@@ -227,6 +240,9 @@ fun Application.printdesk(graph: ServerGraph) {
     }
     exception<BadRequestException> { call, _ ->
       call.respond(HttpStatusCode.BadRequest, ApiError("the request body could not be read"))
+    }
+    exception<CatalogUnavailable> { call, cause ->
+      call.respond(HttpStatusCode.BadGateway, ApiError(cause.message ?: "the filament catalog is not available"))
     }
     exception<OidcException> { call, cause ->
       call.respond(HttpStatusCode.BadGateway, ApiError(cause.message ?: "sign-in failed"))
@@ -356,6 +372,26 @@ fun Application.printdesk(graph: ServerGraph) {
           val project = graph.projects.get(call.parameters["id"].orEmpty())
             ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such project"))
           call.respond(project)
+        }
+
+        // The filament catalog: a public list of makers, lines and colors, kept as a copy (D72).
+        get("/catalog") { call.respond(graph.catalog.status()) }
+        post("/catalog/refresh") { call.respond(withContext(Dispatchers.IO) { graph.catalog.refresh() }) }
+        get("/catalog/brands") { call.respond(graph.catalog.brands(call.request.queryParameters["type"]?.takeIf { it.isNotBlank() })) }
+        get("/catalog/types") { call.respond(graph.catalog.types(call.request.queryParameters["brand"]?.takeIf { it.isNotBlank() })) }
+        get("/catalog/lines") {
+          val query = call.request.queryParameters
+          call.respond(graph.catalog.lines(query["brand"]?.takeIf { it.isNotBlank() }, query["type"]?.takeIf { it.isNotBlank() }, query["search"]))
+        }
+        get("/catalog/lines/{id}") {
+          val plan = graph.catalog.plan(call.parameters["id"].orEmpty())
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such line in the catalog"))
+          call.respond(plan)
+        }
+        post("/catalog/lines/{id}/colors") {
+          val added = graph.catalog.add(call.parameters["id"].orEmpty(), call.receive<AddCatalogColors>())
+            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such line in the catalog"))
+          call.respond(added)
         }
 
         get("/colors") { call.respond(graph.options.colors()) }

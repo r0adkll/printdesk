@@ -16,10 +16,12 @@ fun withServer(
   oidc: OidcConfig? = null,
   providerHttp: HttpClient? = null,
   clock: () -> Long = { TEST_NOW },
+  /** Stands in for the download of the filament catalog. */
+  catalog: (() -> ByteArray)? = null,
   block: suspend TestServer.() -> Unit,
 ) {
   val dir = Files.createTempDirectory("printdesk-test").toFile()
-  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc), clock, providerHttp)
+  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc), clock, providerHttp, catalog)
   try {
     val secret = graph.tokens.create("test").secret
     testApplication {
