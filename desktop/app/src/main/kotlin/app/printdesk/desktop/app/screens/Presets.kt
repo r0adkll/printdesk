@@ -424,7 +424,7 @@ private fun PrinterPresets(section: PresetsScreen.Section, state: PresetsScreen.
 }
 
 @Composable
-private fun <T> Segments(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit) {
+internal fun <T> Segments(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit) {
   val shape = RoundedCornerShape(8.dp)
   Row(Modifier.clip(shape).background(Ink.sunken).border(1.dp, Ink.border, shape).padding(2.dp)) {
     for ((value, label) in options) {

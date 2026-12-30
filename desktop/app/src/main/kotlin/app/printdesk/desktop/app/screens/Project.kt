@@ -38,6 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.NotReady
+import app.printdesk.desktop.OptionEdit
+import app.printdesk.desktop.optional
+import app.printdesk.desktop.toggleColor
+import app.printdesk.desktop.toggleMaterial
+import app.printdesk.desktop.withDefault
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.app.Command
 import app.printdesk.desktop.app.Services
@@ -51,7 +56,11 @@ import app.printdesk.desktop.app.ui.Swatch
 import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Tone
 import app.printdesk.desktop.app.ui.Type
+import app.printdesk.model.Material
 import app.printdesk.model.Project
+import app.printdesk.model.ProjectOption
+import app.printdesk.model.Recipe
+import app.printdesk.model.SaveColorway
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import com.slack.circuit.runtime.CircuitUiEvent
@@ -60,9 +69,14 @@ import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** One project: choose a colorway, see what would print, slice it, and hand the result to the printer app. */
+/**
+ * One project, in two modes. Print: choose a colorway, see what would print, slice it, and hand the
+ * result to the printer app. Set up: what each slot is printed in, each job's recipe, the colorways (D77).
+ */
 data class ProjectScreen(val projectId: String) : Screen {
   data class State(
     val project: Project?,
@@ -77,8 +91,27 @@ data class ProjectScreen(val projectId: String) : Screen {
     val sending: String?,
     val driverName: String,
     val error: String?,
+    val mode: Mode = Mode.Print,
+    /** What the editor chooses among; null until it has been fetched. */
+    val setup: Setup? = null,
+    /** The part of the project in hand in the editor; null for the first one. */
+    val part: Part? = null,
+    /** Why the last change in the editor was not made. */
+    val refusal: String? = null,
+    val saving: Boolean = false,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
+
+  enum class Mode { Print, SetUp }
+
+  data class Setup(val colors: List<app.printdesk.model.Color>, val materials: List<Material>, val recipes: List<Recipe>)
+
+  sealed interface Part {
+    data class Slot(val name: String) : Part
+    data class Job(val name: String) : Part
+    data class Colorway(val id: String) : Part
+    data object NewColorway : Part
+  }
 
   sealed interface Run {
     data object Idle : Run
@@ -93,6 +126,17 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class Send(val jobId: String) : Event
     data object Reload : Event
     data object Back : Event
+    data class Mode(val mode: ProjectScreen.Mode) : Event
+    data class Pick(val part: Part) : Event
+    data class ToggleMaterial(val slot: String, val materialId: String) : Event
+    data class ToggleColor(val slot: String, val colorId: String) : Event
+    data class Default(val slot: String, val colorId: String) : Event
+    data class Optional(val job: String, val optional: Boolean) : Event
+    data class Recipe(val job: String, val recipeId: String?) : Event
+    /** Show the picture, and what would print, for choices that are not saved yet; null goes back to the chosen colorway. */
+    data class Try(val choices: Map<String, String>?) : Event
+    data class SaveColorway(val id: String?, val name: String, val choices: Map<String, String>) : Event
+    data class DeleteColorway(val id: String) : Event
   }
 }
 
@@ -109,7 +153,50 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     var sending by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var load by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableStateOf(ProjectScreen.Mode.Print) }
+    var setup by remember { mutableStateOf<ProjectScreen.Setup?>(null) }
+    var part by remember { mutableStateOf<ProjectScreen.Part?>(null) }
+    var refusal by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableIntStateOf(0) }
+    var draft by remember { mutableStateOf<Map<String, String>?>(null) }
+    // Changes are made one after another, each starting from what the last one left.
+    val changes = remember { Mutex() }
     val scope = rememberCoroutineScope()
+
+    /** Makes one change on the server. [action] answers the project as it is afterwards, or null when nothing changed. */
+    fun change(action: (Project) -> Project?) {
+      scope.launch {
+        changes.withLock {
+          val current = project ?: return@withLock
+          saving++
+          refusal = null
+          try {
+            withContext(services.io) { action(current) }?.let { project = it }
+          } catch (e: Exception) {
+            refusal = e.message ?: "The server did not take the change."
+          } finally {
+            saving--
+          }
+        }
+      }
+    }
+    fun options(edit: (List<ProjectOption>, ProjectScreen.Setup) -> OptionEdit) = change { current ->
+      val among = setup ?: return@change null
+      when (val result = edit(current.options, among)) {
+        is OptionEdit.Refuse -> { refusal = result.why; null }
+        is OptionEdit.Save -> if (result.options == current.options) null else session.editor.saveOptions(current.id, result.options)
+      }
+    }
+
+    // The editor's lists are fetched when it is first opened, and again on reload.
+    LaunchedEffect(load, mode) {
+      if (mode != ProjectScreen.Mode.SetUp) return@LaunchedEffect
+      try {
+        setup = withContext(services.io) { ProjectScreen.Setup(session.editor.colors(), session.editor.materials(), session.editor.recipes()) }
+      } catch (e: Exception) {
+        error = e.message ?: "The colors, materials and recipes could not be loaded."
+      }
+    }
 
     LaunchedEffect(load) {
       error = null
@@ -124,11 +211,11 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     }
 
     // What would print, and its picture, follow the chosen colorway. A slice made for other colours no longer applies.
-    LaunchedEffect(project, colorway) {
+    LaunchedEffect(project, colorway, draft) {
       val current = project ?: return@LaunchedEffect
       run = ProjectScreen.Run.Idle
       sent = emptySet()
-      val request = ResolveRequest(colorway = colorway)
+      val request = draft?.let { ResolveRequest(choices = it) } ?: ResolveRequest(colorway = colorway)
       try {
         resolution = withContext(services.io) { session.api.resolve(current.id, request) }
         picture = withContext(services.io) { session.api.preview(current.id, null, request) }?.let(::Picture)
@@ -154,8 +241,39 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
-    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error) { event ->
+    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0) { event ->
       when (event) {
+        is ProjectScreen.Event.Mode -> { mode = event.mode; draft = null; refusal = null }
+        is ProjectScreen.Event.Pick -> {
+          part = event.part
+          draft = null
+          refusal = null
+          // The colorway in hand is the one whose picture and readiness are shown.
+          (event.part as? ProjectScreen.Part.Colorway)?.let { colorway = it.id }
+        }
+        is ProjectScreen.Event.Try -> draft = event.choices
+        is ProjectScreen.Event.ToggleMaterial -> options { all, among -> among.materials.firstOrNull { it.id == event.materialId }?.let { all.toggleMaterial(event.slot, it, among.colors) } ?: OptionEdit.Save(all) }
+        is ProjectScreen.Event.ToggleColor -> options { all, among -> among.colors.firstOrNull { it.id == event.colorId }?.let { all.toggleColor(event.slot, it, among.colors) } ?: OptionEdit.Save(all) }
+        is ProjectScreen.Event.Default -> options { all, _ -> all.withDefault(event.slot, event.colorId) }
+        is ProjectScreen.Event.Optional -> options { all, _ -> all.optional(event.job, event.optional) }
+        is ProjectScreen.Event.Recipe -> change { current ->
+          session.editor.saveJobRecipes(current.id, if (event.recipeId == null) current.jobRecipes - event.job else current.jobRecipes + (event.job to event.recipeId))
+        }
+        is ProjectScreen.Event.SaveColorway -> change { current ->
+          val saved = session.editor.saveColorway(current.id, event.id, SaveColorway(event.name.trim(), event.choices))
+          // Once it is there, it is the one in hand and the one being shown.
+          part = ProjectScreen.Part.Colorway(saved.id)
+          colorway = saved.id
+          draft = null
+          session.editor.project(current.id)
+        }
+        is ProjectScreen.Event.DeleteColorway -> change { current ->
+          session.editor.deleteColorway(current.id, event.id)
+          if (colorway == event.id) colorway = null
+          part = null
+          draft = null
+          session.editor.project(current.id)
+        }
         is ProjectScreen.Event.Colorway -> colorway = event.id
         ProjectScreen.Event.Back -> navigator.pop()
         ProjectScreen.Event.Reload -> load++
@@ -210,8 +328,10 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
   val slicing = state.run as? ProjectScreen.Run.Slicing
   Toolbar(
     "Projects", project?.name ?: "Project",
-    note = slicing?.message,
+    note = slicing?.message ?: if (state.saving) "Saving…" else null,
     action = when {
+      // Slicing belongs to printing; the editor saves as it goes.
+      state.mode == ProjectScreen.Mode.SetUp -> null
       resolution == null -> null
       slicing != null -> "Slicing…"
       else -> "Slice ${count(resolution.jobs.size, "job")}"
@@ -225,6 +345,18 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
     }
     return
   }
+  Column(modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+      Segments(listOf(ProjectScreen.Mode.Print to "Print", ProjectScreen.Mode.SetUp to "Set up"), state.mode) { state.eventSink(ProjectScreen.Event.Mode(it)) }
+      Text(if (state.mode == ProjectScreen.Mode.Print) "Choose a colorway, slice, and hand each job over." else "Slots, jobs and colorways. Changes are saved as you make them.", style = Type.muted, maxLines = 1)
+    }
+    Divider()
+    if (state.mode == ProjectScreen.Mode.SetUp) SetupUi(state, project, Modifier.weight(1f)) else PrintUi(state, project, Modifier.weight(1f))
+  }
+}
+
+@Composable
+private fun PrintUi(state: ProjectScreen.State, project: Project, modifier: Modifier = Modifier) {
   Row(modifier.fillMaxSize()) {
     Column(Modifier.weight(1f).fillMaxHeight()) {
       // The stage: the project as it will look in the chosen colors.
@@ -330,7 +462,7 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
     if (resolution.ready) {
       if (sliced == null) Notice(listOf("Ready to print", "Every job has a printer, a recipe and a material for each color."), Tone.Good)
     } else {
-      Notice(listOf("Not ready to print. Still to set up in the web app:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
+      Notice(listOf("Not ready to print. Still to set up, under Set up:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
     }
   }
 }

@@ -82,6 +82,7 @@ interface AppGraph {
       apiFor = { HttpPrintdeskApi(it.server, it.token) },
       presetsFor = { HttpPrintdeskApi(it.server, it.token) },
       materialsFor = { HttpPrintdeskApi(it.server, it.token) },
+      editorFor = { HttpPrintdeskApi(it.server, it.token) },
       library = { bambuStudioLibrary(home) },
       slicer = slicer,
       driver = driver,

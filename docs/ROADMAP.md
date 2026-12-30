@@ -174,6 +174,8 @@ Milestone 3 progress:
   add colors from (D72).
 - A slot is printed in materials and offers their colors (D76); the web's
   project page is an editor of slots, jobs and colorways (D77).
+- The desktop app edits a project in a Set up mode beside Print: slot
+  materials, recipes, optional jobs and colorways (D78).
 - The web app's colors and materials are one page with the same catalog
   browser (D75).
 - The desktop app browses that catalog by maker and kind of plastic

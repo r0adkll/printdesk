@@ -10,6 +10,7 @@ import app.printdesk.desktop.Dispatcher
 import app.printdesk.desktop.PresetLibrary
 import app.printdesk.desktop.PresetServer
 import app.printdesk.desktop.PrintdeskApi
+import app.printdesk.desktop.ProjectEditor
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.SlicerEngine
 import app.printdesk.model.Project
@@ -24,13 +25,14 @@ data class QueuedJob(val projectId: String, val project: String, val colorway: S
 enum class Command { Reload, Back, Disconnect, Presets, Primary }
 
 /** Everything a screen needs once connected. */
-class Session(val connection: Connection, val api: PrintdeskApi, val presets: PresetServer, val materials: MaterialServer)
+class Session(val connection: Connection, val api: PrintdeskApi, val presets: PresetServer, val materials: MaterialServer, val editor: ProjectEditor)
 
 /** The parts of the app that reach outside it, so tests can stand in for each. */
 class Services(
   val apiFor: (Connection) -> PrintdeskApi,
   val presetsFor: (Connection) -> PresetServer,
   val materialsFor: (Connection) -> MaterialServer,
+  val editorFor: (Connection) -> ProjectEditor,
   /** Reads the slicer's preset folders afresh. Throws [app.printdesk.desktop.SlicerNotFound] when there is no slicer. */
   val library: () -> PresetLibrary,
   val slicer: SlicerEngine,
@@ -72,7 +74,7 @@ class Services(
   /** What the menu bar asks for. The screen in front answers what it can. */
   val commands = MutableSharedFlow<Command>(extraBufferCapacity = 8)
 
-  fun open(connection: Connection) = Session(connection, apiFor(connection), presetsFor(connection), materialsFor(connection))
+  fun open(connection: Connection) = Session(connection, apiFor(connection), presetsFor(connection), materialsFor(connection), editorFor(connection))
 
   fun dispatcher(session: Session) = Dispatcher(session.api, slicer, workRoot)
 }
