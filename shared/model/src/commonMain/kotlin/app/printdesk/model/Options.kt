@@ -22,7 +22,14 @@ data class ProjectOption(
   val kind: OptionKind,
   /** COLOR: the slot this option fills. */
   val slot: String? = null,
-  /** COLOR: ids of the colors offered, in display order. */
+  /**
+   * COLOR: ids of the materials the slot is printed in. The slot offers every color of them,
+   * including colors added to them later (D76).
+   */
+  val materials: List<String> = emptyList(),
+  /** COLOR: ids of colors of those materials that this project leaves out. */
+  val excludedColors: List<String> = emptyList(),
+  /** COLOR: ids of colors offered one by one, beyond the materials. How every option was made before slots took materials. */
   val allowedColors: List<String> = emptyList(),
   /** COLOR: the color used when a run does not choose. */
   val defaultColor: String? = null,
@@ -31,6 +38,10 @@ data class ProjectOption(
   /** SHAPE: the choice used when a run does not choose. */
   val defaultChoice: String? = null,
 )
+
+/** The colors a color option offers, out of all there are: its materials' colors less the ones left out, and the ones named one by one. */
+fun ProjectOption.offered(colors: List<Color>): List<Color> =
+  colors.filter { (it.materialId != null && it.materialId in materials && it.id !in excludedColors) || it.id in allowedColors }
 
 @Serializable
 data class ShapeChoice(val name: String, val jobs: List<String>)

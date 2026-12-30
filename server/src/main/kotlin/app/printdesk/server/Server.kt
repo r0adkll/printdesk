@@ -130,7 +130,7 @@ class ServerGraph(
   val imports = Imports(db, files, clock)
   val projects = Projects(db, clock)
   val settings = Settings(db, clock).also { projects.settings = it }
-  val options = Options(db, clock, settings).also { projects.options = it }
+  val options = Options(db, clock, settings).also { projects.options = it; settings.materialUse = it::materialUse }
   val packages = Packages(db, files, options, settings)
   val previews = Previews(files, options)
   val snapshots = Snapshots(driver, config.dataDir, clock)

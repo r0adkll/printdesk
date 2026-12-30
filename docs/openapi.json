@@ -4025,6 +4025,18 @@
               }
             ]
           },
+          "materials": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "excludedColors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "allowedColors": {
             "type": "array",
             "items": {
@@ -4062,6 +4074,8 @@
           "name",
           "kind",
           "slot",
+          "materials",
+          "excludedColors",
           "allowedColors",
           "defaultColor",
           "choices",
