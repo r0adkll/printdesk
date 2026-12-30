@@ -21,6 +21,8 @@ data class SlicedJob(
   val grams: List<Double>,
   /** True when the plate did not fit as laid out and the slicer placed the parts again. */
   val rearranged: Boolean,
+  /** True when this is an earlier slice of exactly the same job, found on disk instead of sliced again. */
+  val reused: Boolean = false,
 )
 
 class SliceFailed(message: String) : Exception(message)
@@ -28,6 +30,9 @@ class SliceFailed(message: String) : Exception(message)
 /** Turns a job package into a sliced file. One implementation per slicer (D5). */
 fun interface SlicerEngine {
   fun slice(job: JobPackage, api: PrintdeskApi, workDir: File): SlicedJob
+
+  /** Changes when the slicer itself does, so that slices made by an older one are not reused. */
+  val identity: String get() = ""
 }
 
 /** Runs a program and waits for it. Returns its exit code. Replaced in tests. */
@@ -45,6 +50,7 @@ class BambuStudioCli(
     ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log).start().waitFor()
   },
 ) : SlicerEngine {
+  override val identity: String get() = "bambu-studio ${binary.length()} ${binary.lastModified()}"
 
   override fun slice(job: JobPackage, api: PrintdeskApi, workDir: File): SlicedJob {
     workDir.mkdirs()

@@ -275,6 +275,7 @@ private fun JobsTable(state: ProjectScreen.State) {
         }
       }
       // A note about the row gets the row's whole width, under it.
+      if (done?.reused == true) Text("Sliced earlier, and nothing it depends on has changed since.", Modifier.padding(bottom = 7.dp), style = Type.muted)
       if (done?.rearranged == true) Text("Parts were placed again to fit this printer.", Modifier.padding(bottom = 7.dp), style = Type.body.copy(color = Ink.warn))
     }
   }

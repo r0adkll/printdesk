@@ -419,8 +419,8 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     asked to place the parts again, and the result says so. The server does
     not need to know which printers a layout fits.
   - Sliced files are kept per job file hash and printer under
-    `~/Library/Caches/Printdesk`. Reusing a finished slice instead of
-    slicing again is not built.
+    `~/Library/Caches/Printdesk`. A finished slice is reused when
+    nothing has changed (D70).
   - Not verified: `--send` was not run, so what Bambu Connect shows for
     these files is still unconfirmed (OQ3), and nothing sliced this way has
     been printed (OQ4).
@@ -602,3 +602,21 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - The chosen tab and filter survive a reload and a send.
   - A filament's material tag is read off its name. That is a guess for
     the eye only; nothing depends on it.
+- **D70. A job is not sliced again while nothing it depends on has
+  changed** (2026-12-30; the desktop half of D13).
+  - Beside each sliced file the desktop keeps a small record: a hash of
+    everything the result depends on, and what the slicer said (time,
+    grams, whether parts were placed again).
+  - The hash covers the job file, the plate, the printer, every preset
+    with its version, the colors and their order, and the slicer program
+    itself (its size and date). The server gives a changed preset a new
+    version, so tuning a preset slices again; so does updating Bambu
+    Studio.
+  - When the record matches and the file is still there, the slicer is
+    not run. The app says the job was sliced earlier.
+  - The record is removed before slicing, so a slice that fails leaves
+    nothing that looks finished.
+  - `printdesk-cli print --fresh` slices again regardless. The desktop app
+    has no such switch yet.
+  - Not done: the server keeping sliced results by hash (the other half
+    of D13), and clearing old slices from the cache folder.

@@ -1,10 +1,26 @@
 package app.printdesk.desktop
 
 import app.printdesk.model.Colorway
+import app.printdesk.model.JobPackage
 import app.printdesk.model.Project
 import app.printdesk.model.ResolveRequest
 import java.io.File
 import java.net.URLEncoder
+import java.security.MessageDigest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
+
+/** Beside each sliced file: what it was sliced from, and what the slicer said about it. */
+private const val RECORD = "printdesk-slice.json"
 
 /** Gets a sliced job to a printer. One implementation per way of doing that (D12). */
 interface DispatchDriver {
@@ -97,7 +113,13 @@ class NoSuch(message: String) : Exception(message)
 data class RunRequest(val project: String, val colorway: String? = null, val jobs: List<String> = emptyList())
 
 /** Slices everything a run needs. Sending is a separate step so the result can be looked at first. */
-class Dispatcher(private val api: PrintdeskApi, private val slicer: SlicerEngine, private val workRoot: File) {
+class Dispatcher(
+  private val api: PrintdeskApi,
+  private val slicer: SlicerEngine,
+  private val workRoot: File,
+  /** False slices everything again, whatever is on disk. */
+  private val reuse: Boolean = true,
+) {
 
   fun prepare(request: RunRequest, onProgress: (String) -> Unit = {}): List<SlicedJob> {
     val project = find(api.projects(), request.project)
@@ -122,10 +144,65 @@ class Dispatcher(private val api: PrintdeskApi, private val slicer: SlicerEngine
     if (!resolution.ready) throw NotReady(resolution.problems + resolution.settingsProblems)
 
     return wanted.map { job ->
-      onProgress("Slicing ${job.name} for ${job.printer?.name}…")
       val pkg = api.jobPackage(project.id, job.jobId, resolve)
       // Keyed by the job file's hash, so the same job with the same colours reuses its folder.
-      slicer.slice(pkg, api, File(workRoot, "${pkg.file.take(16)}-${pkg.printer.id.take(8)}"))
+      val dir = File(workRoot, "${pkg.file.take(16)}-${pkg.printer.id.take(8)}")
+      val key = keyOf(pkg)
+      earlier(dir, key, pkg)?.also { onProgress("Reusing the earlier slice of ${job.name}…") } ?: run {
+        onProgress("Slicing ${job.name} for ${job.printer?.name}…")
+        // Forgotten first, so a slice that fails halfway leaves nothing that looks finished.
+        File(dir, RECORD).delete()
+        slicer.slice(pkg, api, dir).also { record(dir, key, it) }
+      }
+    }
+  }
+
+  /**
+   * Everything the sliced result depends on, as one hash: the job file, the plate, the printer,
+   * every preset with its version, the colours and their order, and the slicer itself. The server
+   * gives a changed preset a new version, so tuning a preset changes the key.
+   */
+  private fun keyOf(pkg: JobPackage): String {
+    val text = Json.encodeToString(JobPackage.serializer(), pkg.copy(warnings = emptyList())) + "\n" + slicer.identity
+    return MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+  }
+
+  /** The slice made earlier for exactly this key, if its record and its file are both still there. */
+  private fun earlier(dir: File, key: String, pkg: JobPackage): SlicedJob? {
+    if (!reuse) return null
+    val record = try {
+      Json.parseToJsonElement(File(dir, RECORD).takeIf { it.isFile }?.readText() ?: return null).jsonObject
+    } catch (e: Exception) {
+      return null
+    }
+    if (record["key"]?.jsonPrimitive?.content != key) return null
+    val file = File(dir, record["file"]?.jsonPrimitive?.content ?: return null).takeIf { it.isFile && it.length() > 0 } ?: return null
+    return try {
+      SlicedJob(
+        pkg, file,
+        record.getValue("printSeconds").jsonPrimitive.long,
+        record.getValue("grams").jsonArray.map { it.jsonPrimitive.double },
+        record.getValue("rearranged").jsonPrimitive.boolean,
+        reused = true,
+      )
+    } catch (e: Exception) {
+      null
+    }
+  }
+
+  private fun record(dir: File, key: String, sliced: SlicedJob) {
+    val record = buildJsonObject {
+      put("key", key)
+      put("file", sliced.file.name)
+      put("printSeconds", sliced.printSeconds)
+      put("grams", buildJsonArray { sliced.grams.forEach { add(it) } })
+      put("rearranged", sliced.rearranged)
+    }
+    // The record only saves time later; failing to keep it must not fail a slice that worked.
+    try {
+      File(dir, RECORD).writeText(record.toString())
+    } catch (e: java.io.IOException) {
+      // Sliced again next time.
     }
   }
 

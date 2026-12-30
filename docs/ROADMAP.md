@@ -169,14 +169,15 @@ Milestone 3 progress:
   presets included.
 - Desktop layout reworked into one window of panes (D67).
 - Presets screen reworked: a printer at a time, a review before sending (D69).
-- Next: the owner sets up a project on the real server and slices it from
-  the desktop app; the Bambu Connect hand-off still opens with no file
-  (OQ3) and nothing has been printed (OQ4).
-- Still open from milestone 1: purge volumes computed from colours (D31,
-  waits on OQ2); Metro
-  wiring in place of the hand-built graph (D39); a home in the model for project-level process
-  overrides found at import (for example `enable_prime_tower`); bare-mesh
-  import (D3); a first deploy and sign-in against the real provider.
+- An earlier slice is reused when nothing has changed (D70).
+- The Bambu Connect hand-off loads the file, once Bambu Connect has been
+  given 8 seconds to start (D68; OQ3 answered as far as "the file shows").
+- Next: the owner sets up a project on the real server, slices it from
+  the desktop app and prints it. Nothing has been printed yet (OQ4), and
+  what Bambu Connect offers for the file (filaments, printer) is unseen.
+- Still open from milestone 1: Metro wiring in place of the hand-built
+  graph on the server (D39); a home in the model for project-level process
+  overrides found at import (for example `enable_prime_tower`).
 
 ## Milestone 2: Import and library (web)
 
@@ -220,4 +221,3 @@ printer, shipped disabled.
 - Orca as a second slicer engine [D5].
 - Plate packing for quantity [D33]; 3D previews [D35]; server-side slicing [D13].
 - Windows and Linux desktop builds [D36]; auto-update packaging [D43].
-- Choose a licence; it gates the purge calculation port [D31, D44].

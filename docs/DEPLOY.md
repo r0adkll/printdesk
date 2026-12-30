@@ -92,7 +92,9 @@ printdesk-cli print --server https://printdesk.example.com --project "Pocket Cas
 
 It slices each job with Bambu Studio and reports the time and the filaments
 to load, in order. Add `--send` to open each sliced file in Bambu Connect,
-where you choose the printer and start it.
+where you choose the printer and start it. A job sliced before is not
+sliced again while its file, presets and colors are unchanged; `--fresh`
+slices it again anyway.
 
 ## Backups
 
