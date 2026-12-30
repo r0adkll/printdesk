@@ -1,6 +1,7 @@
 package app.printdesk.desktop.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -140,11 +141,19 @@ fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier
     }
     Spacer(Modifier.weight(1f))
     services.session?.let { session ->
-      Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(Ink.ok))
-        Text(session.connection.server.substringAfter("://"), Modifier.weight(1f), style = Type.muted, maxLines = 1)
+      // The connection, as a card in the "all is well" color: where the app is talking to, and the way out.
+      val shape = RoundedCornerShape(10.dp)
+      Column(
+        Modifier.fillMaxWidth().clip(shape).background(Ink.ok.copy(alpha = 0.10f)).border(1.dp, Ink.ok.copy(alpha = 0.35f), shape).padding(Space.m),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+          Box(Modifier.size(7.dp).clip(CircleShape).background(Ink.ok))
+          Text("Connected", style = Type.body.copy(color = Ink.ok, fontWeight = FontWeight.Medium))
+        }
+        Text(session.connection.server.substringAfter("://"), style = Type.muted, maxLines = 1)
+        Button("Disconnect", { services.commands.tryEmit(Command.Disconnect) }, Modifier.fillMaxWidth())
       }
-      Button("Disconnect", { services.commands.tryEmit(Command.Disconnect) })
     }
   }
 }
