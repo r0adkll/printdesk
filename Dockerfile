@@ -18,6 +18,10 @@ COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle ./gradle
 COPY shared ./shared
 COPY server ./server
+# Gradle configures every module the settings file names, so their folders must exist even
+# though only the server is built here.
+COPY cli ./cli
+COPY desktop ./desktop
 COPY --from=web /src/web/dist ./web/dist
 RUN --mount=type=cache,target=/root/.gradle \
     ./gradlew --no-daemon --console=plain :server:installDist
