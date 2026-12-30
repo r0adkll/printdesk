@@ -6,7 +6,7 @@ import { api, colorLabel } from "@/lib/api";
 import type { Color, Material, Project, ProjectOption, ProjectVersion } from "@/lib/api";
 import { Button, Card, Input, Notice, SectionTitle, Select, Swatch } from "@/components/ui";
 
-const emptyShape = (): ProjectOption => ({ name: "", kind: "SHAPE", slot: null, allowedColors: [], defaultColor: null, choices: [{ name: "", jobs: [] }], defaultChoice: null });
+const emptyShape = (): ProjectOption => ({ name: "", kind: "SHAPE", slot: null, materials: [], excludedColors: [], allowedColors: [], defaultColor: null, choices: [{ name: "", jobs: [] }], defaultChoice: null });
 
 /**
  * Edits all of a project's options and saves them together, as the server stores them. Color
@@ -28,7 +28,7 @@ export function OptionsEditor({ project, version, colors, materials, onSaved }: 
   const toggleColor = (slot: string, colorId: string) => {
     const current = colorOption(slot);
     if (!current) {
-      return change([...options, { name: `${slot} color`, kind: "COLOR", slot, allowedColors: [colorId], defaultColor: colorId, choices: [], defaultChoice: null }]);
+      return change([...options, { name: `${slot} color`, kind: "COLOR", slot, materials: [], excludedColors: [], allowedColors: [colorId], defaultColor: colorId, choices: [], defaultChoice: null }]);
     }
     const allowed = current.allowedColors.includes(colorId) ? current.allowedColors.filter((id) => id !== colorId) : [...current.allowedColors, colorId];
     if (allowed.length === 0) return change(options.filter((option) => option !== current));
