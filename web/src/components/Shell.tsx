@@ -2,15 +2,36 @@ import clsx from "clsx";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Boxes, FileUp, LogOut, Palette } from "lucide-react";
+import { Boxes, FileUp, Layers, LogOut, Palette, Printer, SlidersHorizontal, Spool } from "lucide-react";
 import { api, forgetToken } from "@/lib/api";
 import type { Me } from "@/lib/api";
 
 const links = [
   { to: "/projects", label: "Projects", icon: Boxes },
-  { to: "/colors", label: "Colors", icon: Palette },
   { to: "/imports", label: "Import", icon: FileUp },
 ];
+// What projects are printed with. Kept apart: these are set up once and changed rarely.
+const setup = [
+  { to: "/colors", label: "Colors", icon: Palette },
+  { to: "/materials", label: "Materials", icon: Spool },
+  { to: "/recipes", label: "Recipes", icon: Layers },
+  { to: "/printers", label: "Printers", icon: Printer },
+  { to: "/presets", label: "Presets", icon: SlidersHorizontal },
+];
+
+function Item({ to, label, icon: Icon }: (typeof links)[number]) {
+  return (
+    <NavLink
+      to={to}
+      className={({ isActive }) =>
+        clsx("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium", isActive ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg")
+      }
+    >
+      <Icon className="size-4" />
+      {label}
+    </NavLink>
+  );
+}
 
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -29,21 +50,9 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           <span className="font-display text-lg font-semibold tracking-tight">Printdesk</span>
         </div>
         <nav aria-label="Main" className="flex flex-col gap-1">
-          {links.map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              className={({ isActive }) =>
-                clsx(
-                  "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium",
-                  isActive ? "bg-hover text-fg" : "text-muted hover:bg-hover hover:text-fg",
-                )
-              }
-            >
-              <Icon className="size-4" />
-              {label}
-            </NavLink>
-          ))}
+          {links.map((link) => <Item key={link.to} {...link} />)}
+          <div className="mt-4 px-2.5 pb-1 text-xs font-medium text-subtle">Setup</div>
+          {setup.map((link) => <Item key={link.to} {...link} />)}
         </nav>
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-border px-2 pt-3">
           <span className="truncate text-sm text-muted" title={me.via === "token" ? "Signed in with an API token" : undefined}>
