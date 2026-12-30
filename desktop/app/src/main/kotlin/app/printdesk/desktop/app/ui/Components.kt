@@ -1,0 +1,189 @@
+package app.printdesk.desktop.app.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.composeunstyled.DropdownMenuPanel
+import com.composeunstyled.UnstyledButton
+import com.composeunstyled.UnstyledDropdownMenu
+import com.composeunstyled.UnstyledDropdownMenuItem
+
+@Composable
+fun Text(text: String, modifier: Modifier = Modifier, style: TextStyle = Type.body, maxLines: Int = Int.MAX_VALUE) {
+  BasicText(text, modifier, style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
+
+enum class ButtonKind { Primary, Quiet }
+
+@Composable
+fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.Quiet, enabled: Boolean = true) {
+  val interaction = remember { MutableInteractionSource() }
+  val hovered by interaction.collectIsHoveredAsState()
+  val shape = RoundedCornerShape(Space.radius)
+  val fill = when (kind) {
+    ButtonKind.Primary -> Ink.accent
+    ButtonKind.Quiet -> if (hovered) Ink.hover else Ink.raised
+  }
+  UnstyledButton(
+    onClick = onClick,
+    enabled = enabled,
+    interactionSource = interaction,
+    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+    modifier = modifier
+      .alpha(if (enabled) 1f else 0.45f)
+      .clip(shape)
+      .background(fill)
+      .then(if (kind == ButtonKind.Quiet) Modifier.border(1.dp, Ink.border, shape) else Modifier)
+      .hoverable(interaction),
+  ) {
+    Text(label, style = Type.body.copy(color = if (kind == ButtonKind.Primary) Ink.onAccent else Ink.text, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+  }
+}
+
+@Composable
+fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, secret: Boolean = false, placeholder: String = "") {
+  Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+    Text(label, style = Type.label)
+    val shape = RoundedCornerShape(Space.radius)
+    // The field owns its text while it is on screen and reports every change.
+    val state = rememberTextFieldState(value)
+    LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect { onChange(it) } }
+    val decorator = TextFieldDecorator { inner ->
+      Box(Modifier.clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape).padding(horizontal = 10.dp, vertical = 9.dp)) {
+        if (state.text.isEmpty()) Text(placeholder, style = Type.body.copy(color = Ink.subtle))
+        inner()
+      }
+    }
+    val fieldModifier = Modifier.fillMaxWidth().semantics { contentDescription = label }
+    if (secret) {
+      BasicSecureTextField(state, fieldModifier, textStyle = Type.body, cursorBrush = SolidColor(Ink.accent), decorator = decorator)
+    } else {
+      BasicTextField(state, fieldModifier, textStyle = Type.body, cursorBrush = SolidColor(Ink.accent), lineLimits = TextFieldLineLimits.SingleLine, decorator = decorator)
+    }
+  }
+}
+
+/** A drop-down of named choices. */
+@Composable
+fun <T> Select(label: String, options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier) {
+  var open by remember { mutableStateOf(false) }
+  Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+    Text(label, style = Type.label)
+    UnstyledDropdownMenu(
+      expanded = open,
+      onExpandedChange = { open = it },
+      panel = {
+        DropdownMenuPanel(
+          Modifier.width(240.dp).clip(RoundedCornerShape(Space.radius)).background(Ink.raised).border(1.dp, Ink.border, RoundedCornerShape(Space.radius)).padding(Space.xs),
+        ) {
+          for ((value, name) in options) {
+            val interaction = remember(name) { MutableInteractionSource() }
+            val hovered by interaction.collectIsHoveredAsState()
+            UnstyledDropdownMenuItem(
+              onClick = { open = false; onChoose(value) },
+              interactionSource = interaction,
+              modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else Color.Transparent).hoverable(interaction).padding(horizontal = 10.dp, vertical = 7.dp),
+            ) {
+              Text(name, style = Type.body.copy(color = if (value == chosen) Ink.accent else Ink.text))
+            }
+          }
+        }
+      },
+    ) {
+      Button((options.firstOrNull { it.first == chosen }?.second ?: "") + "  ▾", onClick = { open = !open }, modifier = Modifier.semantics { contentDescription = label })
+    }
+  }
+}
+
+@Composable
+fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+  val shape = RoundedCornerShape(12.dp)
+  Column(modifier.clip(shape).background(Ink.raised).border(1.dp, Ink.border, shape), content = content)
+}
+
+enum class Tone { Plain, Good, Warning, Bad }
+
+@Composable
+fun Notice(lines: List<String>, tone: Tone, modifier: Modifier = Modifier) {
+  val color = when (tone) { Tone.Plain -> Ink.muted; Tone.Good -> Ink.ok; Tone.Warning -> Ink.warn; Tone.Bad -> Ink.danger }
+  val shape = RoundedCornerShape(Space.radius)
+  Column(modifier.fillMaxWidth().clip(shape).border(1.dp, color.copy(alpha = 0.4f), shape).background(color.copy(alpha = 0.08f)).padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+    lines.forEach { Text(it, style = Type.body.copy(color = color)) }
+  }
+}
+
+@Composable
+fun Swatch(hex: String, modifier: Modifier = Modifier) {
+  val color = hex.removePrefix("#").toLongOrNull(16)?.let { Color(0xFF000000 or it) } ?: Ink.subtle
+  Box(modifier.size(12.dp).clip(CircleShape).background(color).border(1.dp, Ink.subtle, CircleShape))
+}
+
+/** PNG bytes from the server, compared by identity so states holding one stay cheap to compare. */
+class Picture(val bytes: ByteArray) {
+  val bitmap: ImageBitmap? by lazy {
+    try {
+      org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+    } catch (e: Exception) {
+      null
+    }
+  }
+}
+
+@Composable
+fun PictureBox(picture: Picture?, description: String, modifier: Modifier = Modifier) {
+  Box(modifier.clip(RoundedCornerShape(Space.radius)).background(Ink.ground), contentAlignment = Alignment.Center) {
+    val bitmap = picture?.bitmap
+    if (bitmap != null) Image(bitmap, description, Modifier.fillMaxSize().padding(Space.s), contentScale = ContentScale.Fit)
+  }
+}
+
+@Composable
+fun Labelled(label: String, content: @Composable () -> Unit) {
+  Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+    Text(label, style = Type.label)
+    content()
+  }
+}

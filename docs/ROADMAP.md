@@ -158,7 +158,10 @@ Milestone 3 progress:
   placeholder or a warning.
 - Bare-mesh import (D61): STL and plain 3mf files import like slicer
   files. Milestone 2 is complete.
-- Next: the desktop window.
+- Desktop window (D62): connect, projects, and a project screen that
+  slices and hands off. 9 tests drive it off-screen.
+- Next: menu bar and shortcuts, a packaged build, then trying it against
+  a deployed server.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

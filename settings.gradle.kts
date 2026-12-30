@@ -25,5 +25,6 @@ include(
   ":shared:presets",
   ":server",
   ":desktop:core",
+  ":desktop:app",
   ":cli",
 )

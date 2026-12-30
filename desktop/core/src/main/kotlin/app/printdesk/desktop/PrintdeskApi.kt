@@ -4,6 +4,7 @@ import app.printdesk.model.ApiError
 import app.printdesk.model.JobPackage
 import app.printdesk.model.PresetRef
 import app.printdesk.model.PresetVersion
+import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Project
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
@@ -27,6 +28,9 @@ interface PrintdeskApi {
   fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage
   fun file(hash: String): ByteArray
   fun flattenedPreset(ref: PresetRef): JsonObject
+
+  /** A PNG of the project, or of one job, in the colours the request gives. Null when there is nothing to draw. */
+  fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null
 }
 
 class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi {
@@ -39,6 +43,16 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest) = post("/projects/$projectId/jobs/$jobId/package", request, JobPackage.serializer())
   override fun file(hash: String): ByteArray = send(request("/files/$hash").GET().build(), HttpResponse.BodyHandlers.ofByteArray())
   override fun flattenedPreset(ref: PresetRef) = get("/presets/${ref.presetId}/versions/${ref.version}", PresetVersion.serializer()).flattened
+
+  override fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? {
+    val body = json.encodeToString(PreviewRequest.serializer(), PreviewRequest(colorway = request.colorway, choices = request.choices))
+    val path = "/projects/$projectId" + (jobId?.let { "/jobs/$it" } ?: "") + "/preview"
+    return try {
+      send(request(path).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofByteArray())
+    } catch (e: ServerRefusal) {
+      if (e.status == 404) null else throw e
+    }
+  }
 
   private fun request(path: String) = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(60)).header("Authorization", "Bearer $token")
 

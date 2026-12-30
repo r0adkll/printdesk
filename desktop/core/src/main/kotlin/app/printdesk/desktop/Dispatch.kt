@@ -43,6 +43,12 @@ class Dispatcher(private val api: PrintdeskApi, private val slicer: SlicerEngine
   fun prepare(request: RunRequest, onProgress: (String) -> Unit = {}): List<SlicedJob> {
     val project = find(api.projects(), request.project)
     val colorway = request.colorway?.let { find(project, it) }
+    return prepare(project, colorway, request.jobs, onProgress)
+  }
+
+  /** The same for a project and colorway already in hand; [jobs] empty means every job the choices print. */
+  fun prepare(project: Project, colorway: Colorway?, jobs: List<String> = emptyList(), onProgress: (String) -> Unit = {}): List<SlicedJob> {
+    val request = RunRequest(project.name, colorway?.name, jobs)
     val resolve = ResolveRequest(colorway = colorway?.id)
 
     val resolution = api.resolve(project.id, resolve)
