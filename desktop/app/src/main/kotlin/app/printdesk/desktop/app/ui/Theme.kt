@@ -29,6 +29,8 @@ object Ink {
 object Type {
   val title = TextStyle(color = Ink.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
   val heading = TextStyle(color = Ink.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+  /** Where you are, in the window's toolbar: a step up from body text. */
+  val toolbar = TextStyle(color = Ink.muted, fontSize = 15.sp)
   val body = TextStyle(color = Ink.text, fontSize = 13.sp)
   val muted = TextStyle(color = Ink.muted, fontSize = 13.sp)
   val label = TextStyle(color = Color(0xFF8B909A), fontSize = 11.sp, fontWeight = FontWeight.Medium)

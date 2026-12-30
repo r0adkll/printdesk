@@ -101,12 +101,12 @@ fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Mod
   ) {
     chrome.crumbs.forEachIndexed { index, crumb ->
       val last = index == chrome.crumbs.lastIndex
-      if (index > 0) Text("›", style = Type.body.copy(color = Ink.subtle))
+      if (index > 0) Text("›", style = Type.toolbar.copy(color = Ink.subtle))
       if (last) {
-        Text(crumb, style = Type.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+        Text(crumb, style = Type.toolbar.copy(color = Ink.text, fontWeight = FontWeight.SemiBold), maxLines = 1)
       } else {
         // An earlier part of the path goes back to it.
-        Text(crumb, Modifier.clip(RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClickLabel = "Back to $crumb") { navigator?.pop() }, style = Type.muted, maxLines = 1)
+        Text(crumb, Modifier.clip(RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClickLabel = "Back to $crumb") { navigator?.pop() }, style = Type.toolbar, maxLines = 1)
       }
     }
     Spacer(Modifier.weight(1f))
