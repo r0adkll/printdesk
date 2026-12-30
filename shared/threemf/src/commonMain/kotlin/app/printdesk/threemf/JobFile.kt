@@ -179,5 +179,5 @@ object JobFile {
    * Keys the slicer reads from the settings document that describe the plates, not a preset:
    * where each plate's prime tower stands and which build plate the file was set up for.
    */
-  val LAYOUT_KEYS = setOf("wipe_tower_x", "wipe_tower_y", "curr_bed_type")
+  val LAYOUT_KEYS = setOf("wipe_tower_x", "wipe_tower_y", "curr_bed_type", "flush_multiplier")
 }

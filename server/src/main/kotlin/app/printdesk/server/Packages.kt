@@ -9,9 +9,14 @@ import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.threemf.Carrier
 import app.printdesk.threemf.JobFile
 import app.printdesk.threemf.PartRef
+import app.printdesk.threemf.PurgeVolumes
 import app.printdesk.threemf.ZipIo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 
 /** Turns a resolved job into the file and presets a slicer is run with (D13, D50). */
@@ -60,23 +65,25 @@ class Packages(
     val template = ZipIo.read(files.get(version.templateFile) ?: error("template ${version.templateFile} is missing from the file store"))
 
     var archive = JobFile.withCarrier(template, Json.encodeToString(JsonObject.serializer(), carrier).encodeToByteArray(), layout)
-    archive = JobFile.withPurge(archive, List(filaments.size) { from -> List(filaments.size) { to -> if (from == to) 0 else PLACEHOLDER_PURGE_MM3 } }, 1.0)
+    // Purge volumes are calculated from the colours the way the slicer's own button does (D60).
+    // The multiplier is whatever the imported file had: someone chose it for this model.
+    val nozzleVolume = firstNumber(carrier["nozzle_volume"])?.toInt() ?: PurgeVolumes.DEFAULT_NOZZLE_MM3
+    val multiplier = firstNumber(layout["flush_multiplier"])?.takeIf { it > 0 } ?: 1.0
+    archive = JobFile.withPurge(archive, PurgeVolumes.matrix(filaments.map { it.color.hex }, nozzleVolume), multiplier)
     archive = JobFile.withPlateFilamentCount(archive, filaments.size)
     archive = JobFile.withEverySlot(archive, 1)
     val (withSlots, unmatched) = JobFile.withPartSlots(archive, job.parts.associate { PartRef(it.objectId, it.partId) to position.getValue(it.slotId) })
     check(unmatched.isEmpty()) { "the template no longer has parts $unmatched of job '${job.name}'" }
 
-    val warnings = buildList {
-      if (filaments.size > 1) add("purge volumes are a fixed $PLACEHOLDER_PURGE_MM3 mm3 per colour change until Printdesk computes them")
-    }
-    return JobPackage(job.id, job.name, files.put(ZipIo.write(withSlots)), job.plateIndex, printer, machine, process, filaments, warnings)
+    return JobPackage(job.id, job.name, files.put(ZipIo.write(withSlots)), job.plateIndex, printer, machine, process, filaments, emptyList())
   }
 
   private fun flattened(ref: PresetRef): JsonObject =
     settings.presetVersion(ref.presetId, ref.version)?.flattened ?: error("preset ${ref.name} v${ref.version} is missing")
 
-  private companion object {
-    /** Stands in until purge volumes are computed from the colours (D31, OQ2). Generous, to avoid colour bleed. */
-    const val PLACEHOLDER_PURGE_MM3 = 500
+  private fun firstNumber(value: JsonElement?): Double? = when (value) {
+    is JsonArray -> (value.firstOrNull() as? JsonPrimitive)?.doubleOrNull
+    is JsonPrimitive -> value.doubleOrNull
+    else -> null
   }
 }
