@@ -1,5 +1,7 @@
 package app.printdesk.desktop.app
 
+import kotlin.test.assertTrue
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -148,9 +150,49 @@ class AppTest {
     return { PresetLibrary(PresetSync(user, system, "ACME 01.00")) }
   }
 
-  private fun services(server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null) = Services(
+  /** Stands in for the server's materials and colors, with its rules about names and shades. */
+  private class FakeMaterials(private val presets: FakePresets) : app.printdesk.desktop.MaterialServer {
+    val colors = mutableListOf<app.printdesk.model.Color>()
+    val materials = mutableListOf<app.printdesk.model.Material>()
+    private var made = 0
+    override fun colors() = colors.toList()
+    override fun saveColor(id: String?, color: app.printdesk.model.SaveColor): app.printdesk.model.Color {
+      if (!Regex("#[0-9A-Fa-f]{6}").matches(color.hex)) throw app.printdesk.desktop.ServerRefusal(422, "'${color.hex}' is not a color like #1B1B1D")
+      if (colors.any { it.id != id && it.name.equals(color.name, ignoreCase = true) }) throw app.printdesk.desktop.ServerRefusal(422, "there is already a color named '${color.name}'")
+      val saved = app.printdesk.model.Color(id ?: "color-${++made}", color.name, color.hex.uppercase(), color.materialId)
+      val at = colors.indexOfFirst { it.id == saved.id }
+      if (at >= 0) colors[at] = saved else colors += saved
+      return saved
+    }
+    override fun deleteColor(id: String) { colors.removeAll { it.id == id } }
+    override fun materials() = materials.toList()
+    override fun saveMaterial(id: String?, material: app.printdesk.model.SaveMaterial): app.printdesk.model.Material {
+      val saved = app.printdesk.model.Material(id ?: "material-${++made}", material.name, material.type, material.presets)
+      val at = materials.indexOfFirst { it.id == saved.id }
+      if (at >= 0) materials[at] = saved else materials += saved
+      return saved
+    }
+    override fun deleteMaterial(id: String) {
+      colors.firstOrNull { it.materialId == id }?.let { throw app.printdesk.desktop.ServerRefusal(409, "color '${it.name}' is made of it; give it another material first") }
+      materials.removeAll { it.id == id }
+    }
+    override fun printers() = presets.printers.toList()
+    override fun presets() = presets.presets()
+  }
+
+  private val bambu = listOf(
+    app.printdesk.desktop.CatalogLine("PLA Basic", listOf(app.printdesk.desktop.CatalogColor("Jade White", "#FFFFFF"), app.printdesk.desktop.CatalogColor("Black", "#000000"), app.printdesk.desktop.CatalogColor("Orange", "#FF6A13")), twoTone = 1),
+    app.printdesk.desktop.CatalogLine("PLA Matte", listOf(app.printdesk.desktop.CatalogColor("Charcoal", "#000000")), twoTone = 0),
+  )
+
+  private fun services(
+    server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null,
+    materials: FakeMaterials = FakeMaterials(presets), catalog: () -> List<app.printdesk.desktop.CatalogLine> = { bambu },
+  ) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
+    materialsFor = { materials },
+    catalog = catalog,
     library = library ?: slicer(),
     slicer = SlicerEngine { job, _, workDir ->
       if (failSlice) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
@@ -507,6 +549,174 @@ class AppTest {
     onNodeWithText("Review 1 change…").assertIsEnabled() // still owed
   }
 
+  private fun ComposeUiTest.openMaterials(services: Services) {
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Materials").performClick()
+    waitForIdle()
+  }
+
+  @Test
+  fun `with no materials yet, Bambu's colors are offered, and one press adds a whole line`() = runComposeUiTest {
+    val presets = FakePresets()
+    val materials = FakeMaterials(presets)
+    openMaterials(services(FakeServer(), presets = presets, materials = materials))
+
+    onNodeWithText("Add Bambu colors").assertExists()
+    onNodeWithText("Adding makes a material named Bambu PLA Basic, of type PLA.").assertExists()
+    onNodeWithText("1 two-tone spool of this line is left out: a color here is one shade.").assertExists()
+    onNodeWithContentDescription("Ticked: Jade White").assertExists()
+    shot("15-materials-catalog")
+
+    // Untick one, and the count follows.
+    onNodeWithText("Add 3 colors").assertIsEnabled()
+    onNodeWithContentDescription("Ticked: Orange").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Not ticked: Orange").assertExists()
+    onNodeWithText("Add 2 colors").performClick()
+    waitForIdle()
+
+    assertEquals(listOf("Bambu PLA Basic" to "PLA"), materials.materials.map { it.name to it.type })
+    assertEquals(listOf("Jade White" to "#FFFFFF", "Black" to "#000000"), materials.colors.map { it.name to it.hex })
+    assertTrue(materials.colors.all { it.materialId == materials.materials.single().id })
+    onNodeWithText("Added 2 colors to Bambu PLA Basic.").assertExists()
+    // What is there now says so and cannot be added twice; the one left out can still follow.
+    onNodeWithContentDescription("Already added: Black").assertExists()
+    onNodeWithText("These go into your material Bambu PLA Basic, which has 2 colors of this line already.").assertExists()
+    onNodeWithText("Nothing to add").assertIsNotEnabled()
+    onNodeWithContentDescription("Not ticked: Orange").performClick()
+    waitForIdle()
+    onNodeWithText("Add 1 color").assertIsEnabled()
+    onNodeWithContentDescription("Show Bambu PLA Basic").assertExists()
+    shot("16-materials-catalog-added")
+
+    // Another line is a choice away.
+    onNodeWithContentDescription("Filament line").performClick()
+    waitForIdle()
+    onNodeWithText("PLA Matte · 1").performClick()
+    waitForIdle()
+    onNodeWithText("Adding makes a material named Bambu PLA Matte, of type PLA.").assertExists()
+    onNodeWithContentDescription("Ticked: Charcoal").assertExists()
+  }
+
+  @Test
+  fun `a material's colors are added, changed and deleted by hand, and a refusal loses nothing typed`() = runComposeUiTest {
+    val presets = FakePresets()
+    val materials = FakeMaterials(presets)
+    materials.materials += app.printdesk.model.Material("m1", "Overture PLA Pro", "PLA")
+    materials.colors += app.printdesk.model.Color("c1", "Forest Green", "#2E5D3A", "m1")
+    openMaterials(services(FakeServer(), presets = presets, materials = materials))
+
+    // With a material there, the screen opens on it.
+    onNodeWithText("COLORS · 1").assertExists()
+    onNodeWithText("Forest Green").assertExists()
+    onNodeWithText("No printers yet. Add one under Presets, and each material can then say which profile it prints with there.").assertExists()
+
+    onNodeWithContentDescription("New color name").performTextInput("Signal Red")
+    onNodeWithContentDescription("New color shade").performTextInput("red")
+    waitForIdle()
+    onNodeWithText("Add color").performClick()
+    waitForIdle()
+    onNodeWithText("Not done: '#red' is not a color like #1B1B1D").assertExists()
+    onNodeWithText("Signal Red").assertExists() // still in the field
+
+    onNodeWithContentDescription("New color shade").performTextClearance()
+    onNodeWithContentDescription("New color shade").performTextInput("c1272d") // the hash sign is optional
+    waitForIdle()
+    onNodeWithText("Add color").performClick()
+    waitForIdle()
+    assertEquals(listOf("Forest Green" to "#2E5D3A", "Signal Red" to "#C1272D"), materials.colors.map { it.name to it.hex })
+    onNodeWithText("Added Signal Red.").assertExists()
+    onNodeWithText("COLORS · 2").assertExists()
+    shot("17-materials-colors")
+
+    onNodeWithContentDescription("Edit Forest Green").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Name of Forest Green").performTextClearance()
+    onNodeWithContentDescription("Name of Forest Green").performTextInput("Pine")
+    waitForIdle()
+    onNodeWithContentDescription("Save Forest Green").performClick()
+    waitForIdle()
+    assertEquals("Pine" to "#2E5D3A", materials.colors.first { it.id == "c1" }.let { it.name to it.hex })
+
+    // Deleting takes a second press.
+    onNodeWithContentDescription("Delete Pine").performClick()
+    waitForIdle()
+    assertEquals(2, materials.colors.size)
+    onNodeWithText("Really delete?").performClick()
+    waitForIdle()
+    assertEquals(listOf("Signal Red"), materials.colors.map { it.name })
+    onNodeWithText("Deleted Pine.").assertExists()
+  }
+
+  @Test
+  fun `a new material is made by hand, and says which profile each printer prints it with`() = runComposeUiTest {
+    val presets = FakePresets()
+    val library = slicer()()
+    presets.save(library.prepare(library.machines().first { it.name == "Box 0.4 nozzle" }))
+    presets.printers += Printer("printer-1", "Workshop Box", "Box", "MACHINE/Box 0.4 nozzle")
+    presets.save(library.prepare(library.custom().first { it.name == "PLA tuned" }))
+    val materials = FakeMaterials(presets)
+    openMaterials(services(FakeServer(), presets = presets, materials = materials))
+
+    onNodeWithText("+ New material").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("New material name").performTextInput("Overture PLA Pro")
+    onNodeWithContentDescription("New material type").performTextInput("PLA")
+    waitForIdle()
+    onNodeWithText("Create material").performClick()
+    waitForIdle()
+
+    // The screen turns to the new material, which no printer can print yet.
+    onNodeWithText("Added Overture PLA Pro.").assertExists()
+    onNodeWithText("COLORS · 0").assertExists()
+    onNodeWithText("no profile for Workshop Box").assertExists()
+    onNodeWithContentDescription("Profile for Workshop Box").performClick()
+    waitForIdle()
+    onNodeWithText("PLA tuned").performClick()
+    waitForIdle()
+
+    assertEquals(mapOf("printer-1" to "FILAMENT/PLA tuned"), materials.materials.single().presets)
+    onNodeWithText("no profile for Workshop Box").assertDoesNotExist()
+    onNodeWithText("0 colors").assertExists()
+    shot("18-materials-profile")
+
+    // A material with nothing made of it can go, after a second press.
+    onNodeWithText("Delete material").performClick()
+    waitForIdle()
+    onNodeWithText("Really delete?").performClick()
+    waitForIdle()
+    assertTrue(materials.materials.isEmpty())
+  }
+
+  @Test
+  fun `without the slicer there are no Bambu colors, and materials still work`() = runComposeUiTest {
+    val presets = FakePresets()
+    val materials = FakeMaterials(presets)
+    openMaterials(services(FakeServer(), presets = presets, materials = materials, catalog = { throw SlicerNotFound("Bambu Studio's list of filament colors was not found in /Applications/BambuStudio.app.") }))
+
+    onNodeWithText("Bambu Studio's list of filament colors was not found in /Applications/BambuStudio.app.").assertExists()
+    onNodeWithText("+ New material").performClick()
+    waitForIdle()
+    onNodeWithText("Create material").assertExists()
+  }
+
+  /** Runs only when asked: draws the catalog with the installed slicer's real color list, sending nothing anywhere. */
+  @Test
+  fun `the materials screen with the real slicer's colors, when asked for`() = runComposeUiTest {
+    if (System.getenv("PRINTDESK_REAL_HOME") == null) return@runComposeUiTest
+    val presets = FakePresets()
+    val services = services(FakeServer(), presets = presets, catalog = { app.printdesk.desktop.bambuCatalog() })
+    openMaterials(services)
+    shot("real-4-catalog")
+    services.commands.tryEmit(Command.Primary) // the toolbar's "Add N colors"
+    waitForIdle()
+    shot("real-5-catalog-added")
+    onNodeWithContentDescription("Show Bambu PLA Basic").performClick()
+    waitForIdle()
+    shot("real-6-material")
+  }
+
   /** Runs only when pointed at a real home folder: draws the screen with the slicer's real presets, sending nothing anywhere. */
   @Test
   fun `the presets screen with the real slicer's presets, when asked for`() = runComposeUiTest {
@@ -565,7 +775,7 @@ class AppTest {
     val graph = dev.zacsweers.metro.createGraph<AppGraph>()
 
     assertEquals(graph.services, graph.services) // one instance, not one per ask
-    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen, app.printdesk.desktop.app.screens.QueueScreen)) {
+    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen, app.printdesk.desktop.app.screens.QueueScreen, app.printdesk.desktop.app.screens.MaterialsScreen)) {
       assertNotNull(graph.circuit.presenter(screen, com.slack.circuit.runtime.Navigator.NoOp), "presenter for $screen")
       assertNotNull(graph.circuit.ui(screen), "ui for $screen")
     }

@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.printdesk.desktop.app.screens.MaterialsScreen
 import app.printdesk.desktop.app.screens.PresetsScreen
 import app.printdesk.desktop.app.screens.ProjectScreen
 import app.printdesk.desktop.app.screens.ProjectsScreen
@@ -125,6 +126,7 @@ fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier
       val waiting = services.queue.count { !it.sent }
       Place("Projects", null, current == ProjectsScreen) { navigator.resetRoot(ProjectsScreen) }
       Place("Queue", if (services.queue.isEmpty()) null else if (waiting > 0) "$waiting waiting" else "all sent", current == QueueScreen) { navigator.resetRoot(QueueScreen) }
+      Place("Materials", null, current == MaterialsScreen) { navigator.resetRoot(MaterialsScreen) }
       Place("Presets", null, current == PresetsScreen) { navigator.resetRoot(PresetsScreen) }
     }
     if (services.recent.isNotEmpty()) {

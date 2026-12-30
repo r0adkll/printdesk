@@ -360,7 +360,7 @@ fun PresetsUi(state: PresetsScreen.State, modifier: Modifier = Modifier) {
 
 /** One choice in the left-hand list: a printer, or the presets that belong to none. */
 @Composable
-private fun Pick(title: String, detail: String?, standing: Pair<String, Color>, selected: Boolean, onClick: () -> Unit) {
+internal fun Pick(title: String, detail: String?, standing: Pair<String, Color>, selected: Boolean, onClick: () -> Unit) {
   val shape = RoundedCornerShape(8.dp)
   Column(
     Modifier.fillMaxWidth().clip(shape).background(if (selected) Ink.accent.copy(alpha = 0.07f) else Color.Transparent)

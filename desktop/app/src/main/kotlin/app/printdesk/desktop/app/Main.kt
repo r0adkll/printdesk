@@ -8,7 +8,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import app.printdesk.desktop.app.screens.MaterialsPresenter
+import app.printdesk.desktop.app.screens.MaterialsScreen
+import app.printdesk.desktop.app.screens.MaterialsUi
 import app.printdesk.desktop.app.screens.QueuePresenter
+import app.printdesk.desktop.bambuCatalog
 import app.printdesk.desktop.app.screens.QueueScreen
 import app.printdesk.desktop.app.screens.QueueUi
 import kotlinx.coroutines.withContext
@@ -78,6 +82,8 @@ interface AppGraph {
     return Services(
       apiFor = { HttpPrintdeskApi(it.server, it.token) },
       presetsFor = { HttpPrintdeskApi(it.server, it.token) },
+      materialsFor = { HttpPrintdeskApi(it.server, it.token) },
+      catalog = { bambuCatalog() },
       library = { bambuStudioLibrary(home) },
       slicer = slicer,
       driver = driver,
@@ -101,6 +107,7 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       is ProjectScreen -> ProjectPresenter(screen, navigator, services)
       PresetsScreen -> PresetsPresenter(navigator, services)
       QueueScreen -> QueuePresenter(navigator, services)
+      MaterialsScreen -> MaterialsPresenter(navigator, services)
       else -> null
     }
   })
@@ -111,6 +118,7 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       is ProjectScreen -> ui<ProjectScreen.State> { state, modifier -> ProjectUi(state, modifier) }
       PresetsScreen -> ui<PresetsScreen.State> { state, modifier -> PresetsUi(state, modifier) }
       QueueScreen -> ui<QueueScreen.State> { state, modifier -> QueueUi(state, modifier) }
+      MaterialsScreen -> ui<MaterialsScreen.State> { state, modifier -> MaterialsUi(state, modifier) }
       else -> null
     }
   })

@@ -1,6 +1,10 @@
 package app.printdesk.desktop
 
 import app.printdesk.model.ApiError
+import app.printdesk.model.Color
+import app.printdesk.model.Material
+import app.printdesk.model.SaveColor
+import app.printdesk.model.SaveMaterial
 import app.printdesk.model.JobPackage
 import app.printdesk.model.PresetRef
 import app.printdesk.model.Preset
@@ -38,7 +42,7 @@ interface PrintdeskApi {
   fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null
 }
 
-class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer {
+class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer {
   private val base = server.trimEnd('/') + "/api/v1"
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
   private val json = Json { ignoreUnknownKeys = true }
@@ -65,9 +69,20 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun printers() = get("/printers", ListSerializer(Printer.serializer()))
   override fun addPrinter(printer: SavePrinter) = send("/printers", SavePrinter.serializer(), printer, Printer.serializer())
 
-  private fun <B, T> send(path: String, bodySerializer: KSerializer<B>, body: B, serializer: KSerializer<T>): T {
-    val request = request(path).header("Content-Type", "application/json")
-      .POST(HttpRequest.BodyPublishers.ofString(json.encodeToString(bodySerializer, body))).build()
+  override fun colors() = get("/colors", ListSerializer(Color.serializer()))
+  override fun saveColor(id: String?, color: SaveColor) = send(id?.let { "/colors/$it" } ?: "/colors", SaveColor.serializer(), color, Color.serializer(), put = id != null)
+  override fun deleteColor(id: String) = delete("/colors/$id")
+  override fun materials() = get("/materials", ListSerializer(Material.serializer()))
+  override fun saveMaterial(id: String?, material: SaveMaterial) = send(id?.let { "/materials/$it" } ?: "/materials", SaveMaterial.serializer(), material, Material.serializer(), put = id != null)
+  override fun deleteMaterial(id: String) = delete("/materials/$id")
+
+  private fun delete(path: String) {
+    send(request(path).DELETE().build(), HttpResponse.BodyHandlers.ofString())
+  }
+
+  private fun <B, T> send(path: String, bodySerializer: KSerializer<B>, body: B, serializer: KSerializer<T>, put: Boolean = false): T {
+    val text = HttpRequest.BodyPublishers.ofString(json.encodeToString(bodySerializer, body))
+    val request = request(path).header("Content-Type", "application/json").let { if (put) it.PUT(text) else it.POST(text) }.build()
     return json.decodeFromString(serializer, send(request, HttpResponse.BodyHandlers.ofString()))
   }
 
