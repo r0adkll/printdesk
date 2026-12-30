@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
 
 /** Everything sliced since the app opened, waiting to be handed to a printer or already handed over. */
 data object QueueScreen : Screen {
-  data class State(val jobs: List<QueuedJob>, val driverName: String, val error: String?, val eventSink: (Event) -> Unit) : CircuitUiState
+  data class State(val jobs: List<QueuedJob>, val sending: QueuedJob?, val driverName: String, val error: String?, val eventSink: (Event) -> Unit) : CircuitUiState
 
   sealed interface Event : CircuitUiEvent {
     data class Send(val job: QueuedJob) : Event
@@ -58,6 +58,7 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
   @Composable
   override fun present(): QueueScreen.State {
     var error by remember { mutableStateOf<String?>(null) }
+    var sending by remember { mutableStateOf<QueuedJob?>(null) }
     val scope = rememberCoroutineScope()
     val clear = { services.queue.removeAll { it.sent }; Unit }
 
@@ -78,15 +79,19 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
       }
     }
 
-    return QueueScreen.State(services.queue.toList(), services.driver.name, error) { event ->
+    return QueueScreen.State(services.queue.toList(), sending, services.driver.name, error) { event ->
       when (event) {
         QueueScreen.Event.ClearSent -> clear()
-        is QueueScreen.Event.Send -> scope.launch {
-          error = null
-          try {
-            withContext(services.io) { services.send(event.job) }
-          } catch (e: Exception) {
-            error = "${services.driver.name} could not be opened: ${e.message ?: e::class.simpleName}"
+        is QueueScreen.Event.Send -> if (sending == null) {
+          sending = event.job
+          scope.launch {
+            error = null
+            try {
+              withContext(services.io) { services.send(event.job) }
+            } catch (e: Exception) {
+              error = "${services.driver.name} could not be opened: ${e.message ?: e::class.simpleName}"
+            }
+            sending = null
           }
         }
       }
@@ -127,7 +132,11 @@ fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
           }
           Row(Modifier.width(220.dp), horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             if (item.sent) Text("Sent", style = Type.body.copy(color = Ink.ok))
-            Button(if (item.sent) "Open again" else "Open in ${state.driverName}", { state.eventSink(QueueScreen.Event.Send(item)) }, kind = if (item.sent) ButtonKind.Quiet else ButtonKind.Primary)
+            if (state.sending === item) {
+              Button("Opening ${state.driverName}…", {}, enabled = false)
+            } else {
+              Button(if (item.sent) "Open again" else "Open in ${state.driverName}", { state.eventSink(QueueScreen.Event.Send(item)) }, kind = if (item.sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
+            }
           }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
