@@ -620,3 +620,30 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     has no such switch yet.
   - Not done: the server keeping sliced results by hash (the other half
     of D13), and clearing old slices from the cache folder.
+- **D71. Materials and colors are edited in the desktop app, and Bambu's
+  colors are added a line at a time** (2026-12-30, owner's request: the
+  shop offers many colors, and typing them in one by one is slow).
+  - A Materials place in the sidebar. Materials are a list on the left;
+    a material shows its name and type, the profile each printer prints
+    it with, and its colors, each of which can be renamed, reshaded or
+    deleted. Deleting takes a second press.
+  - "Add Bambu colors" reads the list of filament colors that Bambu Studio
+    ships with (`filaments_color_codes.json` in the app). Nothing is typed
+    in or kept in this repository, so the list is as current as the
+    slicer, and covers every Bambu line, not only PLA Basic and PLA Matte,
+    which are listed first.
+  - Adding a line makes a material named "Bambu PLA Basic" of type "PLA"
+    if there is none, and adds the ticked colors to it. Colors it already
+    has are shown as added and skipped.
+  - Each printer gets the line's own profile when the server has one: a
+    filament preset named "Bambu PLA Basic @..." that fits the printer.
+    Where it has none, the screen says so and points at Presets. A profile
+    chosen by hand is never replaced.
+  - Color names are unique on the server. When another material already
+    has the name, the line is added: "Black (PETG Basic)".
+  - Two-tone spools are left out and counted, because a color here is one
+    shade.
+  - Other makers' materials and colors are added by hand on the same
+    screen.
+  - Not done: moving a color to another material, and editing recipes,
+    both of which the web app does.

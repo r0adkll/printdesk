@@ -160,6 +160,18 @@ fun Notice(lines: List<String>, tone: Tone, modifier: Modifier = Modifier) {
   }
 }
 
+/** A tick box's box. The row it sits in is what gets clicked. */
+@Composable
+fun Tick(on: Boolean, modifier: Modifier = Modifier) {
+  val box = RoundedCornerShape(5.dp)
+  Box(
+    modifier.size(18.dp).clip(box).background(if (on) Ink.accent else Color.Transparent).border(1.5.dp, if (on) Ink.accent else Ink.subtle, box),
+    contentAlignment = androidx.compose.ui.Alignment.Center,
+  ) {
+    if (on) Text("✓", style = Type.label.copy(color = Ink.onAccent, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+  }
+}
+
 @Composable
 fun Swatch(hex: String, modifier: Modifier = Modifier) {
   val color = hex.removePrefix("#").toLongOrNull(16)?.let { Color(0xFF000000 or it) } ?: Ink.subtle
