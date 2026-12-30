@@ -1,0 +1,274 @@
+package app.printdesk.server
+
+import app.printdesk.model.AddVersion
+import app.printdesk.model.AddedVersion
+import app.printdesk.model.ApiError
+import app.printdesk.model.ApiToken
+import app.printdesk.model.Color
+import app.printdesk.model.Colorway
+import app.printdesk.model.ConfirmImport
+import app.printdesk.model.CreateToken
+import app.printdesk.model.CreatedToken
+import app.printdesk.model.ImportDraft
+import app.printdesk.model.JobPackage
+import app.printdesk.model.Material
+import app.printdesk.model.Me
+import app.printdesk.model.Preset
+import app.printdesk.model.PresetVersion
+import app.printdesk.model.Printer
+import app.printdesk.model.Project
+import app.printdesk.model.Recipe
+import app.printdesk.model.Resolution
+import app.printdesk.model.ResolveRequest
+import app.printdesk.model.SaveColor
+import app.printdesk.model.SaveColorway
+import app.printdesk.model.SaveJobRecipes
+import app.printdesk.model.SaveMaterial
+import app.printdesk.model.SaveOptions
+import app.printdesk.model.SavePreset
+import app.printdesk.model.SavePrinter
+import app.printdesk.model.SaveRecipe
+import app.printdesk.model.SavedPreset
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.SerialKind
+import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+
+/**
+ * The API described as an OpenAPI 3.1 document (D19). Types come from the same serializers the
+ * routes use, so a field cannot be described one way and sent another. The list of operations is
+ * kept by hand; a test fails when it and the routes disagree, and when `docs/openapi.json` is stale.
+ */
+object OpenApi {
+
+  class Operation(
+    val method: String,
+    val path: String,
+    val summary: String,
+    val body: KSerializer<*>? = null,
+    val response: KSerializer<*>? = null,
+    /** The status of a normal answer. */
+    val status: Int = 200,
+    /** Other statuses this operation can answer with, beyond the ones implied by its shape. */
+    val alsoAnswers: Map<Int, String> = emptyMap(),
+    val binaryBody: Boolean = false,
+    val binaryResponse: Boolean = false,
+    val query: List<String> = emptyList(),
+    /** A second normal answer, such as 200 beside 201. */
+    val alsoOk: Int? = null,
+  )
+
+  private fun <T> list(serializer: KSerializer<T>) = ListSerializer(serializer)
+  private const val P = "/api/v1"
+
+  val operations: List<Operation> = listOf(
+    Operation("GET", "$P/openapi.json", "This document"),
+    Operation("GET", "$P/me", "Who the server thinks is calling", response = Me.serializer()),
+
+    Operation("GET", "$P/tokens", "List API tokens, without their secrets", response = list(ApiToken.serializer())),
+    Operation("POST", "$P/tokens", "Make an API token; the secret is returned only here", CreateToken.serializer(), CreatedToken.serializer(), 201, mapOf(403 to "Only a signed-in person can manage tokens")),
+    Operation("DELETE", "$P/tokens/{id}", "Revoke an API token", status = 204, alsoAnswers = mapOf(403 to "Only a signed-in person can manage tokens")),
+
+    Operation("POST", "$P/imports", "Upload a slicer file and get a draft to review", response = ImportDraft.serializer(), status = 201, alsoAnswers = mapOf(400 to "The file's name is missing", 413 to "The file is too large", 422 to "The file is not a slicer project"), binaryBody = true, query = listOf("name")),
+    Operation("GET", "$P/imports", "List import drafts, newest first", response = list(ImportDraft.serializer())),
+    Operation("GET", "$P/imports/{id}", "One import draft", response = ImportDraft.serializer()),
+    Operation("POST", "$P/imports/{id}/confirm", "Turn a draft into a new project", ConfirmImport.serializer(), Project.serializer(), 201, mapOf(409 to "The draft was already confirmed")),
+
+    Operation("GET", "$P/projects", "List projects", response = list(Project.serializer())),
+    Operation("GET", "$P/projects/{id}", "One project with its versions, options, colorways and recipes", response = Project.serializer()),
+    Operation("POST", "$P/projects/{id}/versions", "Confirm a draft as the project's next version", AddVersion.serializer(), AddedVersion.serializer(), 201, mapOf(409 to "The draft was already confirmed")),
+    Operation("PUT", "$P/projects/{id}/options", "Replace the project's options", SaveOptions.serializer(), Project.serializer()),
+    Operation("PUT", "$P/projects/{id}/recipes", "Replace which recipe each job prints with", SaveJobRecipes.serializer(), Project.serializer()),
+    Operation("POST", "$P/projects/{id}/colorways", "Save a colorway", SaveColorway.serializer(), Colorway.serializer(), 201),
+    Operation("PUT", "$P/projects/{id}/colorways/{colorway}", "Change a colorway", SaveColorway.serializer(), Colorway.serializer()),
+    Operation("DELETE", "$P/projects/{id}/colorways/{colorway}", "Delete a colorway", status = 204),
+    Operation("POST", "$P/projects/{id}/resolve", "What a set of choices would print, and what is missing", ResolveRequest.serializer(), Resolution.serializer()),
+    Operation("POST", "$P/projects/{id}/jobs/{job}/package", "Build the job file and name the presets to slice it with", ResolveRequest.serializer(), JobPackage.serializer()),
+
+    Operation("GET", "$P/colors", "List colors", response = list(Color.serializer())),
+    Operation("POST", "$P/colors", "Add a color", SaveColor.serializer(), Color.serializer(), 201),
+    Operation("PUT", "$P/colors/{id}", "Change a color", SaveColor.serializer(), Color.serializer()),
+
+    Operation("GET", "$P/presets", "List presets", response = list(Preset.serializer())),
+    Operation("POST", "$P/presets", "Store a preset pulled from a slicer; unchanged settings add no version", SavePreset.serializer(), SavedPreset.serializer(), 201, alsoOk = 200),
+    Operation("GET", "$P/presets/{id}/versions/{number}", "One version of a preset, with its settings", response = PresetVersion.serializer()),
+
+    Operation("GET", "$P/printers", "List printers", response = list(Printer.serializer())),
+    Operation("POST", "$P/printers", "Add a printer", SavePrinter.serializer(), Printer.serializer(), 201),
+    Operation("PUT", "$P/printers/{id}", "Change a printer", SavePrinter.serializer(), Printer.serializer()),
+
+    Operation("GET", "$P/materials", "List materials", response = list(Material.serializer())),
+    Operation("POST", "$P/materials", "Add a material", SaveMaterial.serializer(), Material.serializer(), 201),
+    Operation("PUT", "$P/materials/{id}", "Change a material", SaveMaterial.serializer(), Material.serializer()),
+
+    Operation("GET", "$P/recipes", "List recipes", response = list(Recipe.serializer())),
+    Operation("POST", "$P/recipes", "Add a recipe", SaveRecipe.serializer(), Recipe.serializer(), 201),
+    Operation("PUT", "$P/recipes/{id}", "Change a recipe", SaveRecipe.serializer(), Recipe.serializer()),
+
+    Operation("GET", "$P/files/{hash}", "A stored file by its content hash", binaryResponse = true),
+  )
+
+  private val pretty = Json { prettyPrint = true; prettyPrintIndent = "  " }
+
+  /** The document as text, formatted the same way every time so it can be compared with the stored copy. */
+  fun text(): String = pretty.encodeToString(JsonObject.serializer(), document()) + "\n"
+
+  fun document(): JsonObject {
+    val schemas = sortedMapOf<String, JsonObject>()
+    val error = ref(ApiError.serializer().descriptor, schemas)
+    fun errorAnswer(description: String) = buildJsonObject {
+      put("description", description)
+      putJsonObject("content") { putJsonObject("application/json") { put("schema", error) } }
+    }
+
+    val paths = sortedMapOf<String, MutableMap<String, JsonObject>>()
+    for (op in operations) {
+      val pathParameters = Regex("\\{([^}]+)}").findAll(op.path).map { it.groupValues[1] }.toList()
+      val item = buildJsonObject {
+        put("operationId", operationId(op))
+        put("summary", op.summary)
+        if (pathParameters.isNotEmpty() || op.query.isNotEmpty()) {
+          putJsonArray("parameters") {
+            for (name in pathParameters) add(parameter(name, "path"))
+            for (name in op.query) add(parameter(name, "query"))
+          }
+        }
+        if (op.body != null || op.binaryBody) {
+          putJsonObject("requestBody") {
+            put("required", true)
+            putJsonObject("content") {
+              if (op.binaryBody) {
+                putJsonObject("application/octet-stream") { put("schema", binary) }
+              } else {
+                putJsonObject("application/json") { put("schema", ref(op.body!!.descriptor, schemas)) }
+              }
+            }
+          }
+        }
+        putJsonObject("responses") {
+          val answers = sortedMapOf<Int, JsonObject>()
+          val ok = buildJsonObject {
+            put("description", "OK")
+            when {
+              op.binaryResponse -> putJsonObject("content") { putJsonObject("application/octet-stream") { put("schema", binary) } }
+              op.response != null -> putJsonObject("content") { putJsonObject("application/json") { put("schema", ref(op.response.descriptor, schemas)) } }
+              op.status != 204 -> putJsonObject("content") { putJsonObject("application/json") { put("schema", JsonObject(emptyMap())) } }
+            }
+          }
+          answers[op.status] = ok
+          op.alsoOk?.let { answers[it] = ok }
+          answers[401] = errorAnswer("No session and no API token")
+          if (pathParameters.isNotEmpty()) answers[404] = errorAnswer("No such thing")
+          if (op.body != null) {
+            answers[400] = errorAnswer("The body could not be read")
+            answers[422] = errorAnswer("The request does not make sense here; the error says why")
+          }
+          for ((status, description) in op.alsoAnswers) answers[status] = errorAnswer(description)
+          for ((status, answer) in answers) put(status.toString(), answer)
+        }
+      }
+      paths.getOrPut(op.path) { sortedMapOf() }[op.method.lowercase()] = item
+    }
+
+    return buildJsonObject {
+      put("openapi", "3.1.0")
+      putJsonObject("info") {
+        put("title", "Printdesk")
+        put("version", "1")
+        put("description", "Every operation needs a browser session cookie or an API token sent as a bearer token.")
+      }
+      // Relative, so the document is right wherever the server is reached.
+      putJsonArray("servers") { add(buildJsonObject { put("url", "/") }) }
+      putJsonArray("security") {
+        add(buildJsonObject { put("token", JsonArray(emptyList())) })
+        add(buildJsonObject { put("session", JsonArray(emptyList())) })
+      }
+      putJsonObject("paths") { for ((path, methods) in paths) put(path, JsonObject(methods)) }
+      putJsonObject("components") {
+        putJsonObject("securitySchemes") {
+          putJsonObject("token") { put("type", "http"); put("scheme", "bearer") }
+          putJsonObject("session") { put("type", "apiKey"); put("in", "cookie"); put("name", "printdesk_session") }
+        }
+        putJsonObject("schemas") { for ((name, schema) in schemas) put(name, schema) }
+      }
+    }
+  }
+
+  /** A stable name for generated clients: `GET /api/v1/projects/{id}` is `getProjectsById`. */
+  private fun operationId(op: Operation): String = op.method.lowercase() + op.path.removePrefix(P).split('/').filter { it.isNotEmpty() }
+    .joinToString("") { segment ->
+      val parameter = segment.startsWith("{")
+      val words = segment.trim('{', '}').split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
+      (if (parameter) "By" else "") + words.joinToString("") { it.replaceFirstChar(Char::uppercase) }
+    }
+
+  private val binary = buildJsonObject { put("type", "string"); put("format", "binary") }
+
+  private fun parameter(name: String, where: String) = buildJsonObject {
+    put("name", name)
+    put("in", where)
+    put("required", true)
+    putJsonObject("schema") { put("type", "string") }
+  }
+
+  /** The schema for [descriptor]; named types are added to [schemas] and referred to. */
+  @OptIn(ExperimentalSerializationApi::class)
+  private fun ref(descriptor: SerialDescriptor, schemas: MutableMap<String, JsonObject>): JsonObject {
+    val schema = nonNull(descriptor, schemas)
+    if (!descriptor.isNullable) return schema
+    return buildJsonObject { put("anyOf", buildJsonArray { add(schema); add(buildJsonObject { put("type", "null") }) }) }
+  }
+
+  @OptIn(ExperimentalSerializationApi::class)
+  private fun nonNull(descriptor: SerialDescriptor, schemas: MutableMap<String, JsonObject>): JsonObject {
+    val serialName = descriptor.serialName.removeSuffix("?")
+    if (serialName == "kotlinx.serialization.json.JsonObject") {
+      return buildJsonObject { put("type", "object"); put("additionalProperties", true) }
+    }
+    return when (descriptor.kind) {
+      PrimitiveKind.STRING, PrimitiveKind.CHAR -> buildJsonObject { put("type", "string") }
+      PrimitiveKind.BOOLEAN -> buildJsonObject { put("type", "boolean") }
+      PrimitiveKind.INT, PrimitiveKind.SHORT, PrimitiveKind.BYTE -> buildJsonObject { put("type", "integer"); put("format", "int32") }
+      PrimitiveKind.LONG -> buildJsonObject { put("type", "integer"); put("format", "int64") }
+      PrimitiveKind.FLOAT, PrimitiveKind.DOUBLE -> buildJsonObject { put("type", "number") }
+      StructureKind.LIST -> buildJsonObject { put("type", "array"); put("items", ref(descriptor.getElementDescriptor(0), schemas)) }
+      StructureKind.MAP -> buildJsonObject { put("type", "object"); put("additionalProperties", ref(descriptor.getElementDescriptor(1), schemas)) }
+      SerialKind.ENUM -> named(serialName, schemas) {
+        buildJsonObject { put("type", "string"); put("enum", JsonArray((0 until descriptor.elementsCount).map { JsonPrimitive(descriptor.getElementName(it)) })) }
+      }
+      StructureKind.CLASS, StructureKind.OBJECT -> named(serialName, schemas) {
+        buildJsonObject {
+          put("type", "object")
+          putJsonObject("properties") {
+            for (i in 0 until descriptor.elementsCount) put(descriptor.getElementName(i), ref(descriptor.getElementDescriptor(i), schemas))
+          }
+          // Everything is required: the server always sends every field, and that is what readers
+          // of this document generate types for. When sending, a field with a default may be left out.
+          put("required", JsonArray((0 until descriptor.elementsCount).map { JsonPrimitive(descriptor.getElementName(it)) }))
+        }
+      }
+      else -> JsonObject(emptyMap())
+    }
+  }
+
+  private fun named(serialName: String, schemas: MutableMap<String, JsonObject>, build: () -> JsonObject): JsonObject {
+    val name = serialName.substringAfterLast('.')
+    if (name !in schemas) {
+      schemas[name] = JsonObject(emptyMap()) // placeholder, so a type that contains itself does not loop
+      schemas[name] = build()
+    }
+    return buildJsonObject { put("\$ref", "#/components/schemas/$name") }
+  }
+}

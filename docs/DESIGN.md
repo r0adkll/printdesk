@@ -329,3 +329,19 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Not built: choosing an older version to print, freezing a version when a
     run first uses it (there are no runs yet), and suggesting the previous
     names when reviewing the draft.
+- **D52. How the API is described** (2026-12-29, implements D19).
+  - `docs/openapi.json` is an OpenAPI 3.1 document, also served at
+    `GET /api/v1/openapi.json`. The web app generates its types from the
+    stored copy, so it builds without a running server.
+  - Types are generated from the same serializers the routes use. The list
+    of operations is kept by hand in `OpenApi.kt`. Two tests keep it honest:
+    one compares the list with the routes the server really has, in both
+    directions; the other fails when the stored copy is stale and says how
+    to regenerate it (`printdesk openapi > docs/openapi.json`).
+  - Every field is marked required, because the server always sends every
+    field and that is what generated readers need. When sending, a field
+    that has a default may still be left out.
+  - Ktor's own OpenAPI support was not used: describing the routes a second
+    time in its DSL would drift the same way, without the test.
+  - `Resolution.ready` is now a sent field instead of something each client
+    works out.

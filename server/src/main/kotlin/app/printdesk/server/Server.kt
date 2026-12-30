@@ -261,6 +261,8 @@ fun Application.printdesk(graph: ServerGraph) {
 
     authenticate("token", "session") {
       route("/api/v1") {
+        get("/openapi.json") { call.respondText(OpenApi.text(), ContentType.Application.Json) }
+
         get("/me") {
           val caller = call.caller()
           call.respond(Me(caller.name, caller.via.name.lowercase()))

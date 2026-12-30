@@ -38,8 +38,10 @@ fun main(args: Array<String>) {
         graph.close()
       }
     }
+    // Regenerates the stored copy: printdesk openapi > docs/openapi.json
+    "openapi" -> print(OpenApi.text())
     else -> {
-      System.err.println("unknown command '${args.first()}'. Run with no arguments to serve, or 'create-token <name>' or 'snapshot'.")
+      System.err.println("unknown command '${args.first()}'. Run with no arguments to serve, 'create-token <name>', 'snapshot' or 'openapi'.")
       exitProcess(2)
     }
   }

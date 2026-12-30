@@ -37,6 +37,10 @@ Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
   `PRINTDESK_DATA_DIR=<dir> server/build/install/printdesk/bin/printdesk create-token dev`,
   then upload with
   `curl -H "Authorization: Bearer <token>" -X POST --data-binary @file.3mf "localhost:18080/api/v1/imports?name=file.3mf"`.
+- After adding or changing a route or an API type, add it to
+  `OpenApi.operations` and regenerate the stored document:
+  `./gradlew :server:installDist && server/build/install/printdesk/bin/printdesk openapi > docs/openapi.json`.
+  Tests fail until both are done.
 - `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
   module has no JVM-only code in `commonMain`.
 - `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:

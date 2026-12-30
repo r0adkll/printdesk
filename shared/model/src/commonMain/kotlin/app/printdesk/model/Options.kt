@@ -64,10 +64,9 @@ data class Resolution(
   val problems: List<String>,
   /** Gaps in print settings, such as a job with no recipe or a material with no profile for the printer. */
   val settingsProblems: List<String> = emptyList(),
-) {
-  /** True when nothing is missing and every job can be sliced. */
-  val ready: Boolean get() = problems.isEmpty() && settingsProblems.isEmpty()
-}
+  /** True when nothing is missing and every job can be sliced. Sent, so every client reads the same answer. */
+  val ready: Boolean = problems.isEmpty() && settingsProblems.isEmpty(),
+)
 
 @Serializable
 data class ResolvedJob(
