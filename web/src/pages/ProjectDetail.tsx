@@ -1,22 +1,37 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams } from "react-router";
 import { CircleCheck } from "lucide-react";
 import { api, jobPicture } from "@/lib/api";
-import { Card, Notice, PageHeader, Picture } from "@/components/ui";
+import { Card, Notice, PageHeader, Picture, SectionTitle, Select, Swatch } from "@/components/ui";
+import { OptionsEditor } from "@/components/OptionsEditor";
+import { Colorways } from "@/components/Colorways";
+
+const DEFAULTS = "";
 
 export function ProjectDetail() {
   const { id = "" } = useParams();
   // Set by the import page when a new version left something that no longer lines up.
   const toFix = (useLocation().state as { toFix?: string[] } | null)?.toFix ?? [];
+  const queryClient = useQueryClient();
+  const [colorway, setColorway] = useState(DEFAULTS);
   const project = useQuery({ queryKey: ["project", id], queryFn: () => api.project(id) });
-  const check = useQuery({ queryKey: ["project", id, "resolve"], queryFn: () => api.resolve(id) });
+  const colors = useQuery({ queryKey: ["colors"], queryFn: api.colors });
+  const check = useQuery({
+    queryKey: ["project", id, "resolve", colorway],
+    queryFn: () => api.resolve(id, colorway === DEFAULTS ? {} : { colorway }),
+  });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["project", id] });
 
   if (project.error) return <Notice tone="danger">{project.error.message}</Notice>;
-  if (!project.data) return null;
+  if (!project.data || !colors.data) return null;
 
   const version = project.data.versions[project.data.versions.length - 1];
   const slotName = new Map(version.slots.map((slot) => [slot.id, slot.name]));
   const missing = check.data ? [...check.data.problems, ...check.data.settingsProblems] : [];
+  // A colorway that was just deleted is no longer a valid thing to check.
+  const chosen = project.data.colorways.some((saved) => saved.id === colorway) ? colorway : DEFAULTS;
+  if (chosen !== colorway) setColorway(chosen);
 
   return (
     <>
@@ -32,23 +47,61 @@ export function ProjectDetail() {
       )}
 
       <section aria-labelledby="ready" className="mb-7">
-        <h2 id="ready" className="mb-2 font-display text-base font-semibold">Ready to print?</h2>
-        {check.data?.ready && (
-          <Notice tone="ok">
-            <span className="inline-flex items-center gap-2"><CircleCheck className="size-4" /> Everything this project needs is set up.</span>
-          </Notice>
-        )}
-        {missing.length > 0 && (
-          <Card className="p-4">
-            <p className="text-muted">Not yet. Still to set up:</p>
-            <ul className="mt-2 list-disc space-y-0.5 pl-5">{missing.map((line) => <li key={line}>{line}</li>)}</ul>
-            <p className="mt-3 text-sm text-subtle">Colors, materials and recipes are not editable here yet; they can be set through the API.</p>
-          </Card>
-        )}
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
+          <SectionTitle id="ready" detail="What would print, and anything still missing.">Ready to print?</SectionTitle>
+          <label className="mb-2 flex items-center gap-2 text-sm text-muted">
+            Check
+            <Select value={chosen} onChange={(e) => setColorway(e.target.value)}>
+              <option value={DEFAULTS}>the defaults</option>
+              {project.data.colorways.map((saved) => <option key={saved.id} value={saved.id}>{saved.name}</option>)}
+            </Select>
+          </label>
+        </div>
+        <Card className="p-4">
+          {check.error && <Notice tone="danger">{check.error.message}</Notice>}
+          {check.data && (
+            <>
+              <div className="flex flex-wrap gap-x-8 gap-y-3">
+                <div>
+                  <div className="mb-1 text-xs font-medium text-subtle">Jobs that print</div>
+                  <ul className="text-sm">{check.data.jobs.map((job) => <li key={job.jobId}>{job.name}</li>)}</ul>
+                  {check.data.jobs.length === 0 && <span className="text-sm text-muted">None</span>}
+                </div>
+                <div>
+                  <div className="mb-1 text-xs font-medium text-subtle">Slots</div>
+                  <ul className="space-y-0.5 text-sm">
+                    {check.data.slots.map((slot) => (
+                      <li key={slot.slotId} className="flex items-center gap-2">
+                        <Swatch colour={slot.color?.hex} className="size-3.5" />
+                        {slot.name}
+                        <span className="text-muted">{slot.color?.name ?? "no color"}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <div className="mt-4">
+                {check.data.ready ? (
+                  <Notice tone="ok"><span className="inline-flex items-center gap-2"><CircleCheck className="size-4" /> Everything this needs is set up.</span></Notice>
+                ) : (
+                  <>
+                    <p className="text-muted">Not ready yet. Still to set up:</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-5">{missing.map((line) => <li key={line}>{line}</li>)}</ul>
+                    <p className="mt-3 text-sm text-subtle">Materials, recipes and printers are not editable here yet; they can be set through the API.</p>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+        </Card>
       </section>
 
+      {/* Remounted for a new version, whose slots and jobs may differ. */}
+      <OptionsEditor key={version.id} project={project.data} version={version} colors={colors.data} onSaved={refresh} />
+      <Colorways project={project.data} colors={colors.data} onChanged={refresh} />
+
       <section aria-labelledby="jobs" className="mb-7">
-        <h2 id="jobs" className="mb-2 font-display text-base font-semibold">Jobs</h2>
+        <SectionTitle id="jobs">Jobs</SectionTitle>
         <ul className="grid gap-4 md:grid-cols-2">
           {version.jobs.map((job) => (
             <li key={job.id}>
@@ -68,15 +121,6 @@ export function ProjectDetail() {
                 </div>
               </Card>
             </li>
-          ))}
-        </ul>
-      </section>
-
-      <section aria-labelledby="slots">
-        <h2 id="slots" className="mb-2 font-display text-base font-semibold">Slots</h2>
-        <ul className="flex flex-wrap gap-2">
-          {version.slots.map((slot) => (
-            <li key={slot.id} className="rounded-lg border border-border bg-raised px-3 py-1.5 text-sm">{slot.name}</li>
           ))}
         </ul>
       </section>

@@ -7,7 +7,8 @@ desktop app that slices and dispatches to Bambu Lab printers.
 **Status: milestone 1 in progress.** The shared modules and a server with
 imports, projects, sign-in and API tokens exist with tests. There is a
 Dockerfile and CI (`docs/DEPLOY.md`); it has not been deployed. The web app
-(`web/`) has sign-in, projects and the import flow. There is no desktop app yet. Read in this order:
+(`web/`) has sign-in, the import flow, projects with their options and
+colorways, and colors. There is no desktop app yet. Read in this order:
 `docs/GLOSSARY.md`, `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`.
 
 ## Rules

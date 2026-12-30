@@ -15,6 +15,13 @@ export type SlotChoice = Schemas["SlotChoice"];
 export type JobChoice = Schemas["JobChoice"];
 export type Resolution = Schemas["Resolution"];
 export type AddedVersion = Schemas["AddedVersion"];
+export type Color = Schemas["Color"];
+export type Material = Schemas["Material"];
+export type ProjectOption = Schemas["ProjectOption"];
+export type ShapeChoice = Schemas["ShapeChoice"];
+export type Colorway = Schemas["Colorway"];
+export type ResolveRequest = Partial<Schemas["ResolveRequest"]>;
+export type SaveColor = Schemas["SaveColor"];
 
 /** The server said no. `message` is its own explanation, written to be shown as it is. */
 export class ApiFailure extends Error {
@@ -62,7 +69,18 @@ export const api = {
 
   projects: () => json<Project[]>("GET", `${v1}/projects`),
   project: (id: string) => json<Project>("GET", `${v1}/projects/${id}`),
-  resolve: (projectId: string) => json<Resolution>("POST", `${v1}/projects/${projectId}/resolve`, {}),
+  resolve: (projectId: string, request: ResolveRequest = {}) => json<Resolution>("POST", `${v1}/projects/${projectId}/resolve`, request),
+  saveOptions: (projectId: string, options: ProjectOption[]) => json<Project>("PUT", `${v1}/projects/${projectId}/options`, { options }),
+  createColorway: (projectId: string, name: string, choices: Record<string, string>) =>
+    json<Colorway>("POST", `${v1}/projects/${projectId}/colorways`, { name, choices }),
+  updateColorway: (projectId: string, id: string, name: string, choices: Record<string, string>) =>
+    json<Colorway>("PUT", `${v1}/projects/${projectId}/colorways/${id}`, { name, choices }),
+  deleteColorway: (projectId: string, id: string) => json<void>("DELETE", `${v1}/projects/${projectId}/colorways/${id}`),
+
+  colors: () => json<Color[]>("GET", `${v1}/colors`),
+  createColor: (color: SaveColor) => json<Color>("POST", `${v1}/colors`, color),
+  updateColor: (id: string, color: SaveColor) => json<Color>("PUT", `${v1}/colors/${id}`, color),
+  materials: () => json<Material[]>("GET", `${v1}/materials`),
   addVersion: (projectId: string, draftId: string, slots: SlotChoice[], jobs: JobChoice[]) =>
     json<AddedVersion>("POST", `${v1}/projects/${projectId}/versions`, { draftId, slots, jobs }),
 
