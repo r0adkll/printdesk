@@ -73,6 +73,8 @@ data class ProjectScreen(val projectId: String) : Screen {
     val run: Run,
     /** Jobs already handed over in this visit. */
     val sent: Set<String>,
+    /** The job being handed over right now, which can take some seconds when the printer app has to start. */
+    val sending: String?,
     val driverName: String,
     val error: String?,
     val eventSink: (Event) -> Unit,
@@ -97,13 +99,14 @@ data class ProjectScreen(val projectId: String) : Screen {
 class ProjectPresenter(private val screen: ProjectScreen, private val navigator: Navigator, private val services: Services) : Presenter<ProjectScreen.State> {
   @Composable
   override fun present(): ProjectScreen.State {
-    val session = services.session ?: return ProjectScreen.State(null, null, null, null, ProjectScreen.Run.Idle, emptySet(), services.driver.name, "Not connected.") {}
+    val session = services.session ?: return ProjectScreen.State(null, null, null, null, ProjectScreen.Run.Idle, emptySet(), null, services.driver.name, "Not connected.") {}
     var project by remember { mutableStateOf<Project?>(null) }
     var colorway by remember { mutableStateOf<String?>(null) }
     var resolution by remember { mutableStateOf<Resolution?>(null) }
     var picture by remember { mutableStateOf<Picture?>(null) }
     var run by remember { mutableStateOf<ProjectScreen.Run>(ProjectScreen.Run.Idle) }
     var sent by remember { mutableStateOf(emptySet<String>()) }
+    var sending by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var load by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -151,7 +154,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
-    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, services.driver.name, error) { event ->
+    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error) { event ->
       when (event) {
         is ProjectScreen.Event.Colorway -> colorway = event.id
         ProjectScreen.Event.Back -> navigator.pop()
@@ -162,6 +165,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
             val chosen = current.colorways.firstOrNull { it.id == colorway }
             run = ProjectScreen.Run.Slicing("Getting ready…")
             sent = emptySet()
+            // The printer app takes a while to be ready for a file; let it start while the slicer works.
+            scope.launch { withContext(services.io) { runCatching { services.driver.prepare() } } }
             scope.launch {
               run = try {
                 val jobs = withContext(services.io) { services.dispatcher(session).prepare(current, chosen) { run = ProjectScreen.Run.Slicing(it) } }
@@ -177,7 +182,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         }
         is ProjectScreen.Event.Send -> {
           val job = (run as? ProjectScreen.Run.Sliced)?.jobs?.firstOrNull { it.job.jobId == event.jobId }
-          if (job != null) {
+          if (job != null && sending == null) {
+            sending = event.jobId
             scope.launch {
               try {
                 val queued = services.queue.firstOrNull { it.sliced === job }
@@ -186,6 +192,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
               } catch (e: Exception) {
                 error = "${services.driver.name} could not be opened: ${e.message ?: e::class.simpleName}"
               }
+              sending = null
             }
           }
         }
@@ -259,7 +266,11 @@ private fun JobsTable(state: ProjectScreen.State) {
         Box(Modifier.width(ACTION_WIDTH), contentAlignment = Alignment.CenterEnd) {
           if (done != null) {
             val sent = job.jobId in state.sent
-            Button(if (sent) "Open again" else "Open in ${state.driverName}", { state.eventSink(ProjectScreen.Event.Send(job.jobId)) }, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary)
+            if (state.sending == job.jobId) {
+              Button("Opening ${state.driverName}…", {}, enabled = false)
+            } else {
+              Button(if (sent) "Open again" else "Open in ${state.driverName}", { state.eventSink(ProjectScreen.Event.Send(job.jobId)) }, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
+            }
           }
         }
       }

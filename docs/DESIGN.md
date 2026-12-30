@@ -570,9 +570,12 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Seen by the owner with Bambu Connect 2.4.0-beta.10: a file link that
     also starts Bambu Connect opens it empty; the same link sent while it
     is running loads the file.
-  - So when Bambu Connect is not running, the hand-off starts it, waits
-    until it is running (up to 20 seconds), gives it 4 more seconds to be
-    ready, and only then opens the link. The 4 seconds is a guess that has
-    worked once; too short and the file is dropped silently.
+  - So when Bambu Connect is not running, the hand-off starts it and
+    opens the link no sooner than 8 seconds after starting it. Measured
+    with the owner watching: about 5 seconds after launch the file is
+    dropped silently, 7 and 10 seconds load it. Its processes go idle
+    within 4 seconds, so nothing visible from outside says "ready".
+  - The app starts Bambu Connect when slicing starts, so the wait usually
+    passes while the slicer runs. While a send waits, its button says so.
   - Still unknown: whether the loaded file shows its filaments and lets
     the right printer be chosen, and whether it prints (OQ4).

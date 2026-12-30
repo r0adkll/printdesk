@@ -11,6 +11,9 @@ interface DispatchDriver {
   /** Human name for messages, such as "Bambu Connect". */
   val name: String
   fun send(job: SlicedJob)
+
+  /** Called when a send is likely soon, such as when slicing starts, so the driver can get ready meanwhile. */
+  fun prepare() {}
 }
 
 /**
@@ -18,8 +21,10 @@ interface DispatchDriver {
  * software. Bambu Connect opens with the file loaded; choosing the printer and AMS slots, and
  * pressing print, happen there. Nothing can do those steps for the user.
  *
- * Bambu Connect drops the file when the link is also what starts it (seen with 2.4.0-beta.10: it
- * opened empty), so when it is not running it is started first and given time to settle.
+ * Bambu Connect drops the file when it has only just started (measured on 2.4.0-beta.10: a link
+ * sent about 5 seconds after launch is lost, one sent after 7 is loaded), so a link is never
+ * opened sooner than [READY_AFTER_MS] after this app started it. [prepare] starts it early, so
+ * the wait usually passes while the slicer runs.
  */
 class BambuConnectHandoff(private val mac: Mac = RealMac) : DispatchDriver {
   override val name = "Bambu Connect"
@@ -30,19 +35,35 @@ class BambuConnectHandoff(private val mac: Mac = RealMac) : DispatchDriver {
     fun start()
     fun open(url: String)
     fun pause(millis: Long)
+    fun now(): Long
   }
 
-  override fun send(job: SlicedJob) {
+  /** When this app last started Bambu Connect, or null if it never had to. */
+  private var startedAt: Long? = null
+
+  @Synchronized
+  override fun prepare() {
     if (!mac.isRunning()) {
       mac.start()
+      startedAt = mac.now()
+    }
+  }
+
+  @Synchronized
+  override fun send(job: SlicedJob) {
+    prepare()
+    startedAt?.let { started ->
       var waited = 0L
       while (!mac.isRunning() && waited < START_TIMEOUT_MS) {
         mac.pause(POLL_MS)
         waited += POLL_MS
       }
-      if (!mac.isRunning()) throw IllegalStateException("Bambu Connect did not start. Is it installed in Applications?")
-      // Running is not yet ready: its window and link handling come up a little later.
-      mac.pause(SETTLE_MS)
+      if (!mac.isRunning()) {
+        startedAt = null
+        throw IllegalStateException("Bambu Connect did not start. Is it installed in Applications?")
+      }
+      val remaining = READY_AFTER_MS - (mac.now() - started)
+      if (remaining > 0) mac.pause(remaining)
     }
     mac.open(urlFor(job.file))
   }
@@ -53,12 +74,14 @@ class BambuConnectHandoff(private val mac: Mac = RealMac) : DispatchDriver {
     override fun start() { run("open", "-a", "Bambu Connect") }
     override fun open(url: String) { run("open", url) }
     override fun pause(millis: Long) = Thread.sleep(millis)
+    override fun now() = System.currentTimeMillis()
   }
 
   companion object {
     const val START_TIMEOUT_MS = 20_000L
     const val POLL_MS = 500L
-    const val SETTLE_MS = 4_000L
+    /** 7 seconds worked and 5 did not; one more for margin. */
+    const val READY_AFTER_MS = 8_000L
 
     fun urlFor(file: File): String {
       fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")

@@ -173,18 +173,20 @@ class DispatchTest {
     assertEquals("these choices print no job named 'Lid'; they print: Case / lid, Inserts", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Pocket Case", jobs = listOf("Lid"))) }.message)
   }
 
-  /** A Mac where Bambu Connect takes [startsAfter] checks to appear, or never does. */
-  private class FakeMac(var running: Boolean, val startsAfter: Int? = 2) : BambuConnectHandoff.Mac {
+  /** A Mac with a clock that only moves when the code pauses, where Bambu Connect takes a second to appear, or never does. */
+  private class FakeMac(var running: Boolean, val everStarts: Boolean = true) : BambuConnectHandoff.Mac {
     val did = mutableListOf<String>()
-    private var checks = 0
-    private var started = false
+    var clock = 0L
+    private var startedAt: Long? = null
     override fun isRunning(): Boolean {
-      if (started && startsAfter != null && ++checks > startsAfter) running = true
+      if (everStarts && startedAt?.let { clock - it >= 1_000 } == true) running = true
       return running
     }
-    override fun start() { did += "start"; started = true }
-    override fun open(url: String) { did += "open $url" }
-    override fun pause(millis: Long) { did += "pause $millis" }
+    override fun start() { did += "start"; startedAt = clock }
+    override fun open(url: String) { did += "open at $clock" ; opened += url }
+    override fun pause(millis: Long) { clock += millis }
+    override fun now() = clock
+    val opened = mutableListOf<String>()
   }
 
   private val handedOver = SlicedJob(casePackage, File("/tmp/Printdesk jobs/Case & lid.gcode.3mf"), 1, listOf(1.0, 1.0), false)
@@ -196,28 +198,50 @@ class DispatchTest {
 
     BambuConnectHandoff(mac).send(handedOver)
 
-    assertEquals(listOf("open $link"), mac.did)
+    assertEquals(listOf("open at 0"), mac.did)
+    assertEquals(listOf(link), mac.opened)
   }
 
   @Test
-  fun `when Bambu Connect is closed, it is started and left to settle before the link, or it drops the file`() {
+  fun `when Bambu Connect is closed, it is started and the link waits until it can take a file`() {
     val mac = FakeMac(running = false)
 
     BambuConnectHandoff(mac).send(handedOver)
 
-    // Waits in half-second steps until it is running, then a longer pause for it to be ready.
-    assertEquals(listOf("start", "pause 500", "pause 500", "pause 4000", "open $link"), mac.did)
+    assertEquals(listOf("start", "open at 8000"), mac.did)
+  }
+
+  @Test
+  fun `started early while slicing, only what is left of the wait is spent at send, and later sends do not wait`() {
+    val mac = FakeMac(running = false)
+    val handoff = BambuConnectHandoff(mac)
+
+    handoff.prepare()
+    mac.clock += 6_000 // the slicer ran
+    handoff.send(handedOver)
+    handoff.send(handedOver)
+
+    assertEquals(listOf("start", "open at 8000", "open at 8000"), mac.did)
+  }
+
+  @Test
+  fun `preparing does nothing when Bambu Connect is open`() {
+    val mac = FakeMac(running = true)
+
+    BambuConnectHandoff(mac).prepare()
+
+    assertEquals(emptyList(), mac.did)
   }
 
   @Test
   fun `when Bambu Connect never starts, sending fails with what to check and no link is opened`() {
-    val mac = FakeMac(running = false, startsAfter = null)
+    val mac = FakeMac(running = false, everStarts = false)
 
     val failure = assertFailsWith<IllegalStateException> { BambuConnectHandoff(mac).send(handedOver) }
 
     assertEquals("Bambu Connect did not start. Is it installed in Applications?", failure.message)
-    assertEquals(40, mac.did.count { it == "pause 500" })
-    assertTrue(mac.did.none { it.startsWith("open") })
+    assertEquals(listOf("start"), mac.did)
+    assertEquals(20_000, mac.clock)
   }
 
   /** Runs only when given a real sliced file: starts or reuses the real Bambu Connect on this Mac. */
