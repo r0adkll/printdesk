@@ -132,7 +132,8 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class Colorway(val id: String?) : Event
     /** Answer one option for this run only. */
     data class Choose(val option: String, val value: String) : Event
-    data object Slice : Event
+    /** [fresh] slices each job anew, whatever was sliced before. */
+    data class Slice(val fresh: Boolean = false) : Event
     data class Send(val jobId: String) : Event
     data object Reload : Event
     data object Back : Event
@@ -303,7 +304,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         is ProjectScreen.Event.Colorway -> { colorway = event.id; picks = emptyMap() }
         ProjectScreen.Event.Back -> navigator.pop()
         ProjectScreen.Event.Reload -> load++
-        ProjectScreen.Event.Slice -> {
+        is ProjectScreen.Event.Slice -> {
           val current = project
           if (current != null && run !is ProjectScreen.Run.Slicing) {
             val chosen = current.colorways.firstOrNull { it.id == colorway }
@@ -314,7 +315,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
             scope.launch {
               run = try {
                 val own = picks
-                val jobs = withContext(services.io) { services.dispatcher(session).prepare(current, chosen, choices = own) { run = ProjectScreen.Run.Slicing(it) } }
+                val jobs = withContext(services.io) { services.dispatcher(session, event.fresh).prepare(current, chosen, choices = own) { run = ProjectScreen.Run.Slicing(it) } }
                 // The queue says what was asked for: the colorway, then this run's own answers.
                 val asked = listOfNotNull(chosen?.name) + own.map { (option, value) -> setup?.colors?.firstOrNull { it.id == value && current.options.any { o -> o.name == option && o.kind == OptionKind.COLOR } }?.name ?: value }
                 services.enqueue(current, asked.joinToString(" · ").ifEmpty { null }, jobs)
@@ -366,7 +367,7 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
       else -> "Slice ${count(resolution.jobs.size, "job")}"
     },
     enabled = resolution?.ready == true && slicing == null && resolution.jobs.isNotEmpty(),
-    onAction = { state.eventSink(ProjectScreen.Event.Slice) },
+    onAction = { state.eventSink(ProjectScreen.Event.Slice()) },
   )
   if (project == null) {
     Column(modifier.fillMaxSize().padding(Space.l)) {
@@ -438,6 +439,12 @@ private fun JobsTable(state: ProjectScreen.State) {
       // A note about the row gets the row's whole width, under it.
       if (done?.reused == true) Text("Sliced earlier, and nothing it depends on has changed since.", Modifier.padding(bottom = 7.dp), style = Type.muted)
       if (done?.rearranged == true) Text("Parts were placed again to fit this printer.", Modifier.padding(bottom = 7.dp), style = Type.body.copy(color = Ink.warn))
+    }
+    if (sliced.isNotEmpty()) {
+      Row(Modifier.padding(top = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Button("Slice again", { state.eventSink(ProjectScreen.Event.Slice(fresh = true)) }, enabled = state.sending == null)
+        Text("Makes each job anew, whatever was sliced before.", style = Type.muted, maxLines = 1)
+      }
     }
   }
 }

@@ -10,8 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import app.printdesk.desktop.SliceUsage
+import app.printdesk.desktop.clearSlices
+import app.printdesk.desktop.sliceUsage
+import app.printdesk.desktop.app.ui.Card
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,11 +52,26 @@ import kotlinx.coroutines.withContext
 
 /** Everything sliced since the app opened, waiting to be handed to a printer or already handed over. */
 data object QueueScreen : Screen {
-  data class State(val jobs: List<QueuedJob>, val sending: QueuedJob?, val driverName: String, val error: String?, val eventSink: (Event) -> Unit) : CircuitUiState
+  data class State(
+    val jobs: List<QueuedJob>,
+    val sending: QueuedJob?,
+    val driverName: String,
+    val error: String?,
+    /** Earlier slices on disk that no queued job uses. */
+    val old: SliceUsage = SliceUsage(0, 0),
+    /** What the last tidy-up did. */
+    val note: String? = null,
+    val eventSink: (Event) -> Unit,
+  ) : CircuitUiState
 
   sealed interface Event : CircuitUiEvent {
     data class Send(val job: QueuedJob) : Event
     data object ClearSent : Event
+    /** Takes jobs out of the queue. Their sliced files stay, to be reused or cleared with the old slices. */
+    data class Remove(val jobs: List<QueuedJob>) : Event
+    data class Reveal(val job: QueuedJob) : Event
+    data class OpenProject(val projectId: String) : Event
+    data object ClearOldSlices : Event
   }
 }
 
@@ -58,9 +79,16 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
   @Composable
   override fun present(): QueueScreen.State {
     var error by remember { mutableStateOf<String?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf<QueuedJob?>(null) }
+    var old by remember { mutableStateOf(SliceUsage(0, 0)) }
+    var measured by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
-    val clear = { services.queue.removeAll { it.sent }; Unit }
+    val jobs = services.queue.toList()
+    val kept = { services.queue.map { it.sliced.file } }
+
+    // What is old depends on what is queued: a queued job's file is never old.
+    LaunchedEffect(jobs.size, measured) { old = withContext(services.io) { runCatching { sliceUsage(services.workRoot, kept()) }.getOrDefault(SliceUsage(0, 0)) } }
 
     LaunchedEffect(Unit) {
       services.commands.collect { command ->
@@ -68,7 +96,7 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
           Command.Back -> navigator.resetRoot(ProjectsScreen)
           Command.Presets -> navigator.resetRoot(PresetsScreen)
           Command.Primary -> services.chrome.act()
-          Command.Reload -> Unit
+          Command.Reload -> measured++
           Command.Disconnect -> {
             services.store.forget()
             services.session = null
@@ -79,9 +107,22 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
       }
     }
 
-    return QueueScreen.State(services.queue.toList(), sending, services.driver.name, error) { event ->
+    return QueueScreen.State(jobs, sending, services.driver.name, error, old, note) { event ->
       when (event) {
-        QueueScreen.Event.ClearSent -> clear()
+        QueueScreen.Event.ClearSent -> { services.queue.removeAll { it.sent }; note = null }
+        is QueueScreen.Event.Remove -> { services.queue.removeAll { it in event.jobs }; note = null }
+        is QueueScreen.Event.Reveal -> services.reveal(event.job.sliced.file)
+        is QueueScreen.Event.OpenProject -> navigator.goTo(ProjectScreen(event.projectId))
+        QueueScreen.Event.ClearOldSlices -> scope.launch {
+          error = null
+          try {
+            val gone = withContext(services.io) { clearSlices(services.workRoot, kept()) }
+            note = "Cleared ${count(gone.folders, "old slice")}, ${megabytes(gone.bytes)}."
+          } catch (e: Exception) {
+            error = "The old slices could not be cleared: ${e.message ?: e::class.simpleName}"
+          }
+          measured++
+        }
         is QueueScreen.Event.Send -> if (sending == null) {
           sending = event.job
           scope.launch {
@@ -99,47 +140,88 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
   }
 }
 
+private fun megabytes(bytes: Long) = if (bytes < 1_000_000) "${(bytes + 999) / 1000} KB" else "%.1f MB".format(java.util.Locale.ROOT, bytes / 1_000_000.0)
+private fun grams(value: Double) = "%.1f g".format(java.util.Locale.ROOT, value)
+
+/**
+ * The queue: sliced jobs waiting to be handed over, a run at a time, with what to load for each
+ * and the means to send, show, or take them out. The slices no job uses are counted at the foot.
+ */
 @Composable
 fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
   val sent = state.jobs.count { it.sent }
-  Toolbar("Queue", action = if (sent > 0) "Clear ${count(sent, "sent job")}" else null, onAction = { state.eventSink(QueueScreen.Event.ClearSent) })
+  val sink = state.eventSink
+  Toolbar("Queue", note = if (state.jobs.isEmpty()) null else "${state.jobs.size - sent} to send", action = if (sent > 0) "Clear ${count(sent, "sent job")}" else null, onAction = { sink(QueueScreen.Event.ClearSent) })
   Column(modifier.fillMaxSize()) {
-    state.error?.let { Notice(listOf(it), Tone.Bad, Modifier.padding(Space.l)) }
-    if (state.jobs.isEmpty()) {
-      Notice(listOf("Nothing sliced yet. Open a project and slice it; its jobs wait here until you send them."), Tone.Plain, Modifier.padding(Space.l))
-      return@Column
-    }
-    Row(Modifier.fillMaxWidth().background(Ink.sunken).padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-      Text("JOB", Modifier.weight(1f), style = Type.label)
-      Text("PRINTER", Modifier.width(110.dp), style = Type.label)
-      Text("TIME", Modifier.width(80.dp), style = Type.label)
-      Text("FILAMENTS", Modifier.width(150.dp), style = Type.label)
-      Box(Modifier.width(220.dp))
-    }
-    Divider()
-    LazyColumn {
-      items(state.jobs) { item ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-          Column(Modifier.weight(1f)) {
-            Text("${item.project} · ${item.sliced.job.jobName}", style = Type.heading, maxLines = 1)
-            Text(item.colorway ?: "The defaults", style = Type.muted, maxLines = 1)
-          }
-          Text(item.sliced.job.printer.name, Modifier.width(110.dp), maxLines = 1)
-          Text(duration(item.sliced.printSeconds), Modifier.width(80.dp), style = Type.mono)
-          Row(Modifier.width(150.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            item.sliced.job.filaments.sortedBy { it.position }.forEach { Swatch(it.color.hex) }
-            Text("%.1f g".format(java.util.Locale.ROOT, item.sliced.grams.sum()), Modifier.padding(start = 4.dp), style = Type.mono.copy(color = Ink.muted))
-          }
-          Row(Modifier.width(220.dp), horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-            if (item.sent) Text("Sent", style = Type.body.copy(color = Ink.ok))
-            if (state.sending === item) {
-              Button("Opening ${state.driverName}…", {}, enabled = false)
-            } else {
-              Button(if (item.sent) "Open again" else "Open in ${state.driverName}", { state.eventSink(QueueScreen.Event.Send(item)) }, kind = if (item.sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.l)) {
+      state.error?.let { Notice(listOf(it), Tone.Bad) }
+      if (state.jobs.isEmpty()) Notice(listOf("Nothing sliced yet. Open a project and slice it; its jobs wait here until you send them."), Tone.Plain)
+      // A run: the jobs of one project sliced with the same choices.
+      for ((run, items) in state.jobs.groupBy { it.projectId to it.colorway }) {
+        val first = items.first()
+        Card(Modifier.fillMaxWidth()) {
+          Row(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            Column(Modifier.weight(1f)) {
+              Text(first.project, style = Type.heading, maxLines = 1)
+              Text(first.colorway ?: "The defaults", style = Type.muted, maxLines = 1)
             }
+            Text("${count(items.size, "job")} · ${duration(items.sumOf { it.sliced.printSeconds })} · ${grams(items.sumOf { it.sliced.grams.sum() })}", style = Type.mono.copy(color = Ink.muted), maxLines = 1)
+            Button("Open project", { sink(QueueScreen.Event.OpenProject(run.first)) }, Modifier.semantics { contentDescription = "Open project ${first.project}" })
+            Button("Remove run", { sink(QueueScreen.Event.Remove(items)) }, Modifier.semantics { contentDescription = "Remove the run ${first.project}, ${first.colorway ?: "the defaults"}" })
+          }
+          for (item in items) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.border))
+            QueueRow(item, state)
           }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
+      }
+    }
+    Divider()
+    // The foot: what the queue comes to, and the slices on disk that nothing here uses.
+    Row(Modifier.fillMaxWidth().background(Ink.sunken).padding(horizontal = Space.l, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+      Text(
+        if (state.jobs.isEmpty()) "No jobs queued" else "${count(state.jobs.size, "job")} · ${duration(state.jobs.sumOf { it.sliced.printSeconds })} of printing · ${grams(state.jobs.sumOf { it.sliced.grams.sum() })}",
+        Modifier.weight(1f), style = Type.muted, maxLines = 1,
+      )
+      Text(state.note ?: if (state.old.folders == 0) "No old slices on disk" else "${count(state.old.folders, "old slice")} on disk, ${megabytes(state.old.bytes)}", style = Type.muted, maxLines = 1)
+      Button("Clear old slices", { sink(QueueScreen.Event.ClearOldSlices) }, enabled = state.old.folders > 0)
+    }
+  }
+}
+
+/** One job: what it is, what to load for it, and what can be done with it. */
+@Composable
+private fun QueueRow(item: QueuedJob, state: QueueScreen.State) {
+  val sink = state.eventSink
+  val job = item.sliced.job
+  Row(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    Column(Modifier.width(200.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text(job.jobName, Modifier.weight(1f, fill = false), style = Type.heading, maxLines = 1)
+        if (item.sent) Text("Sent", style = Type.label.copy(color = Ink.ok))
+      }
+      Text("${job.printer.name} · ${duration(item.sliced.printSeconds)}", style = Type.muted, maxLines = 1)
+      if (item.sliced.rearranged) Text("Parts were placed again to fit.", style = Type.label.copy(color = Ink.warn), maxLines = 1)
+    }
+    // What to load, in the printer's order.
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+      job.filaments.sortedBy { it.position }.forEachIndexed { index, filament ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+          Text("${filament.position}", Modifier.width(12.dp), style = Type.mono.copy(color = Ink.muted))
+          Swatch(filament.color.hex)
+          Text(filament.color.name, maxLines = 1)
+          Text("${filament.material} · ${filament.slot}", Modifier.weight(1f), style = Type.muted, maxLines = 1)
+          Text(grams(item.sliced.grams.getOrElse(index) { 0.0 }), style = Type.mono.copy(color = Ink.muted))
+        }
+      }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+      Button("Show file", { sink(QueueScreen.Event.Reveal(item)) }, Modifier.semantics { contentDescription = "Show the file of ${job.jobName}" })
+      Button("Remove", { sink(QueueScreen.Event.Remove(listOf(item))) }, Modifier.semantics { contentDescription = "Remove ${job.jobName}" }, enabled = state.sending !== item)
+      if (state.sending === item) {
+        Button("Opening ${state.driverName}…", {}, enabled = false)
+      } else {
+        Button(if (item.sent) "Open again" else "Open in ${state.driverName}", { sink(QueueScreen.Event.Send(item)) }, kind = if (item.sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
       }
     }
   }

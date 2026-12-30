@@ -825,3 +825,19 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     the chosen ones as chips; the rest are found in the dialog.
   - The grid where a slot's colors are left out gets a search box once
     it shows more than eight colors.
+- **D82. The queue is managed a run at a time, and slices can be made
+  anew or cleared** (2026-12-30, owner asked for a way to manage the jobs
+  and a review of the queue page).
+  - The queue groups jobs into runs: one project sliced with the same
+    choices. A run shows its jobs, time and filament, opens its project,
+    and can be removed whole.
+  - A job shows what to load, in the printer's order, so the queue can be
+    read at the printer. It can be sent, shown in the file manager, or
+    removed on its own.
+  - Removing takes a job out of the queue only; its file stays for
+    reuse (D70).
+  - The foot of the page totals the queue and counts the earlier slices
+    on disk that no queued job uses. "Clear old slices" deletes those
+    folders and nothing else under the work folder.
+  - A sliced project has "Slice again", which slices every job anew
+    whatever is on disk: the app's form of `print --fresh`.
