@@ -202,6 +202,10 @@ object OpenApi {
         put("title", "Printdesk")
         put("version", "1")
         put("description", "Every operation needs a browser session cookie or an API token sent as a bearer token.")
+        putJsonObject("license") {
+          put("name", "AGPL-3.0-only")
+          put("identifier", "AGPL-3.0-only")
+        }
       }
       // Relative, so the document is right wherever the server is reached.
       putJsonArray("servers") { add(buildJsonObject { put("url", "/") }) }

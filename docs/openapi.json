@@ -3,7 +3,11 @@
   "info": {
     "title": "Printdesk",
     "version": "1",
-    "description": "Every operation needs a browser session cookie or an API token sent as a bearer token."
+    "description": "Every operation needs a browser session cookie or an API token sent as a bearer token.",
+    "license": {
+      "name": "AGPL-3.0-only",
+      "identifier": "AGPL-3.0-only"
+    }
   },
   "servers": [
     {
