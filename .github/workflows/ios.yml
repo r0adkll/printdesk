@@ -5,14 +5,19 @@ name: iOS
 on:
   push:
     branches: [main]
-    paths: &paths
+    paths:
       - "shared/**"
       - "gradle/**"
       - "*.gradle.kts"
       - "gradle.properties"
       - ".github/workflows/ios.yml"
   pull_request:
-    paths: *paths
+    paths:
+      - "shared/**"
+      - "gradle/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/ios.yml"
 
 permissions:
   contents: read
