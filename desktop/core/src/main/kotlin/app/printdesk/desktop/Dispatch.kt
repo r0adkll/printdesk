@@ -124,13 +124,16 @@ class Dispatcher(
   fun prepare(request: RunRequest, onProgress: (String) -> Unit = {}): List<SlicedJob> {
     val project = find(api.projects(), request.project)
     val colorway = request.colorway?.let { find(project, it) }
-    return prepare(project, colorway, request.jobs, onProgress)
+    return prepare(project, colorway, request.jobs, onProgress = onProgress)
   }
 
-  /** The same for a project and colorway already in hand; [jobs] empty means every job the choices print. */
-  fun prepare(project: Project, colorway: Colorway?, jobs: List<String> = emptyList(), onProgress: (String) -> Unit = {}): List<SlicedJob> {
+  /**
+   * The same for a project and colorway already in hand; [jobs] empty means every job the choices
+   * print. [choices] are this run's own answers, by option name, over the colorway's and the defaults.
+   */
+  fun prepare(project: Project, colorway: Colorway?, jobs: List<String> = emptyList(), choices: Map<String, String> = emptyMap(), onProgress: (String) -> Unit = {}): List<SlicedJob> {
     val request = RunRequest(project.name, colorway?.name, jobs)
-    val resolve = ResolveRequest(colorway = colorway?.id)
+    val resolve = ResolveRequest(colorway = colorway?.id, choices = choices)
 
     val resolution = api.resolve(project.id, resolve)
     val wanted = if (request.jobs.isEmpty()) {
