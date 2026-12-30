@@ -28,6 +28,43 @@ jobs:
           path: "**/build/reports/tests"
           if-no-files-found: ignore
 
+  # Decides whether the iOS compile is worth a macOS runner, which can take a long time to arrive.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      shared: ${{ steps.diff.outputs.shared }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ -z "$BASE" ]; then
+            echo "shared=true" >> "$GITHUB_OUTPUT"   # a push to main or a tag: always check
+          elif git diff --name-only "origin/$BASE...HEAD" | grep -qE '^(shared/|gradle/|[^/]+\.gradle\.kts$|gradle\.properties$|\.github/workflows/ci\.yml$)'; then
+            echo "shared=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "shared=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The shared modules must keep compiling for iOS (D24); nothing else checks that. Skipped, which
+  # counts as passing, when nothing they are built from changed. The job keeps the name `ios`
+  # because the rules on main require a check of that name.
+  ios:
+    needs: [changes]
+    if: needs.changes.outputs.shared == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon --console=plain compileKotlinIosSimulatorArm64
+
   web:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: web } }

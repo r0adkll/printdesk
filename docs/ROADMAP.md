@@ -122,8 +122,9 @@ Progress (2026-12-29):
   made-up slicer files and presets, never real ones. Seven tests; CI runs
   them. They found a bug, now fixed: two recipes chosen in quick
   succession could leave only the second.
-- The iOS compile moved to its own workflow that runs only when the shared
-  modules or the build setup change.
+- The iOS compile now runs only when the shared modules or the build setup
+  change, and is skipped otherwise. It keeps the job name `ios`, which the
+  rules on `main` require.
 - Next in milestone 2: tokens page; deleting colors, materials, recipes
   and printers.
 - Still open from milestone 1: purge volumes computed from colours (D31,
