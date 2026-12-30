@@ -15,6 +15,7 @@ import app.printdesk.model.Material
 import app.printdesk.model.Me
 import app.printdesk.model.Preset
 import app.printdesk.model.PresetVersion
+import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Printer
 import app.printdesk.model.Project
 import app.printdesk.model.Recipe
@@ -100,6 +101,8 @@ object OpenApi {
     Operation("PUT", "$P/projects/{id}/colorways/{colorway}", "Change a colorway", SaveColorway.serializer(), Colorway.serializer()),
     Operation("DELETE", "$P/projects/{id}/colorways/{colorway}", "Delete a colorway", status = 204),
     Operation("GET", "$P/projects/{id}/jobs/{job}/thumbnail", "The slicer's picture of the plate a job prints (PNG)", binaryResponse = true),
+    Operation("POST", "$P/projects/{id}/preview", "A picture of the project in the colours of some choices (PNG)", PreviewRequest.serializer(), binaryResponse = true),
+    Operation("POST", "$P/projects/{id}/jobs/{job}/preview", "A picture of one job in the colours of some choices (PNG)", PreviewRequest.serializer(), binaryResponse = true),
     Operation("POST", "$P/projects/{id}/resolve", "What a set of choices would print, and what is missing", ResolveRequest.serializer(), Resolution.serializer()),
     Operation("POST", "$P/projects/{id}/jobs/{job}/package", "Build the job file and name the presets to slice it with", ResolveRequest.serializer(), JobPackage.serializer()),
 

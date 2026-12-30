@@ -114,6 +114,13 @@ export const api = {
   confirm: (draftId: string, projectName: string, slots: SlotChoice[], jobs: JobChoice[]) =>
     json<Project>("POST", `${v1}/imports/${draftId}/confirm`, { projectName, slots, jobs }),
 
+  /**
+   * A picture of a project, or of one of its jobs, drawn by the server in the colours of some
+   * choices. A local address an <img> can show; the caller revokes it.
+   */
+  preview: async (projectId: string, jobId: string | null, request: { colorway?: string | null; choices?: Record<string, string>; face?: "top" | "bottom" }) =>
+    URL.createObjectURL(await (await send("POST", `${v1}/projects/${projectId}${jobId ? `/jobs/${jobId}` : ""}/preview`, JSON.stringify(request), "application/json")).blob()),
+
   /** A picture behind sign-in, as a local address an <img> can show. The caller revokes it. */
   image: async (path: string) => URL.createObjectURL(await (await send("GET", path)).blob()),
 };

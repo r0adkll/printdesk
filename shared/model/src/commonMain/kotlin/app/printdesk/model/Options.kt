@@ -82,3 +82,12 @@ data class ResolvedJob(
 
 @Serializable
 data class ResolvedSlot(val slotId: String, val name: String, val color: Color?)
+
+/** Ask for a picture of a job, or of the project, in the colours some choices give. */
+@Serializable
+data class PreviewRequest(
+  /** "top" or "bottom"; left out, the side that shows more slots is used. */
+  val face: String? = null,
+  val colorway: String? = null,
+  val choices: Map<String, String> = emptyMap(),
+)

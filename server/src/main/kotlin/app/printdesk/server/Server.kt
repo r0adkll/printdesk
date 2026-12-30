@@ -7,6 +7,7 @@ import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.CreateToken
 import app.printdesk.model.Me
+import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Project
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.SaveColor
@@ -120,6 +121,7 @@ class ServerGraph(
   val settings = Settings(db, clock).also { projects.settings = it }
   val options = Options(db, clock, settings).also { projects.options = it }
   val packages = Packages(db, files, options, settings)
+  val previews = Previews(files, options)
   val snapshots = Snapshots(driver, config.dataDir, clock)
   private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -452,6 +454,29 @@ fun Application.printdesk(graph: ServerGraph) {
         post("/projects/{id}/resolve") {
           val project = call.project(graph) ?: return@post
           call.respond(graph.options.resolve(project, call.receive<ResolveRequest>()))
+        }
+
+        // Pictures drawn from the geometry in the colours of some choices; see Previews.
+        post("/projects/{id}/preview") {
+          val project = call.project(graph) ?: return@post
+          val request = call.receive<PreviewRequest>()
+          val png = graph.previews.renderProject(project, ResolveRequest(request.colorway, request.choices))
+            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("this project has no geometry to draw"))
+          call.respondBytes(png, ContentType.Image.PNG)
+        }
+
+        post("/projects/{id}/jobs/{job}/preview") {
+          val project = call.project(graph) ?: return@post
+          val request = call.receive<PreviewRequest>()
+          val face = when (request.face?.lowercase()) {
+            null -> null
+            "top" -> Face.TOP
+            "bottom" -> Face.BOTTOM
+            else -> return@post call.respond(HttpStatusCode.UnprocessableEntity, ApiError("face must be 'top' or 'bottom'"))
+          }
+          val png = graph.previews.render(project, call.parameters["job"].orEmpty(), face, ResolveRequest(request.colorway, request.choices))
+            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("there is nothing to draw for that job"))
+          call.respondBytes(png, ContentType.Image.PNG)
         }
 
         // What the desktop app asks for before slicing: the job file and which presets to load with it.

@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { FileUp } from "lucide-react";
-import { api, jobPicture } from "@/lib/api";
-import { Card, Notice, PageHeader, Picture } from "@/components/ui";
+import { api } from "@/lib/api";
+import { Card, Notice, PageHeader, Preview } from "@/components/ui";
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -35,7 +35,7 @@ export function Projects() {
           return (
             <li key={project.id}>
               <Link to={`/projects/${project.id}`} className="block rounded-xl border border-border bg-raised transition-colors hover:border-subtle">
-                <Picture path={jobPicture(project.id, version.jobs[0].id)} alt={project.name} className="aspect-[4/3] rounded-b-none" />
+                <Preview projectId={project.id} stamp={version.id} alt={project.name} className="aspect-[4/3] rounded-b-none p-3" />
                 <div className="p-3.5">
                   <div className="truncate font-medium">{project.name}</div>
                   <div className="mt-0.5 text-sm text-muted">

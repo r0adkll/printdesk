@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { CircleCheck } from "lucide-react";
-import { api, jobPicture } from "@/lib/api";
-import { Card, Notice, PageHeader, Picture, SectionTitle, Select, Swatch } from "@/components/ui";
+import { api } from "@/lib/api";
+import { Card, Notice, PageHeader, Preview, SectionTitle, Select, Swatch } from "@/components/ui";
 import { OptionsEditor } from "@/components/OptionsEditor";
 import { Colorways } from "@/components/Colorways";
 
@@ -52,6 +52,8 @@ export function ProjectDetail() {
   // A colorway that was just deleted is no longer a valid thing to check.
   const chosen = project.data.colorways.some((saved) => saved.id === colorway) ? colorway : DEFAULTS;
   if (chosen !== colorway) setColorway(chosen);
+  // Changes whenever a picture of this project might: its geometry, options, colorways or any color's shade.
+  const stamp = JSON.stringify([version.id, project.data.options, project.data.colorways, colors.data.map((color) => color.hex)]);
 
   return (
     <>
@@ -82,6 +84,7 @@ export function ProjectDetail() {
           {check.data && (
             <>
               <div className="flex flex-wrap gap-x-8 gap-y-3">
+                <Preview projectId={project.data.id} colorway={chosen === DEFAULTS ? null : chosen} stamp={stamp} alt={`${project.data.name} in these colors`} className="size-40 shrink-0" />
                 <div>
                   <div className="mb-1 text-xs font-medium text-subtle">Jobs that print</div>
                   <ul className="space-y-1 text-sm">
@@ -129,7 +132,7 @@ export function ProjectDetail() {
 
       {/* Remounted for a new version, whose slots and jobs may differ. */}
       <OptionsEditor key={version.id} project={project.data} version={version} colors={colors.data} onSaved={refresh} />
-      <Colorways project={project.data} colors={colors.data} onChanged={refresh} />
+      <Colorways project={project.data} colors={colors.data} stamp={stamp} onChanged={refresh} />
 
       <section aria-labelledby="jobs" className="mb-7">
         <SectionTitle id="jobs" detail="Each job prints with a recipe: its process settings on each printer.">Jobs</SectionTitle>
@@ -139,7 +142,7 @@ export function ProjectDetail() {
           {version.jobs.map((job) => (
             <li key={job.id}>
               <Card className="flex gap-4 p-3.5">
-                <Picture path={jobPicture(project.data.id, job.id)} alt={job.name} className="size-28 shrink-0" />
+                <Preview projectId={project.data.id} jobId={job.id} colorway={chosen === DEFAULTS ? null : chosen} stamp={stamp} alt={job.name} className="size-28 shrink-0" />
                 <div className="min-w-0">
                   <div className="font-medium">{job.name}</div>
                   <div className="text-sm text-subtle">Plate {job.plateIndex}</div>

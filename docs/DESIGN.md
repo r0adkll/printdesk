@@ -387,3 +387,20 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     material and recipe had for it, since those mean nothing without it.
     Projects may stop being ready; the web app says so before deleting.
   - Presets and projects cannot be deleted yet.
+- **D56. How previews are drawn** (2026-12-29, refines D35).
+  - The server draws each job from the part geometry in its template:
+    straight on, from above or from underneath, lit from one side. It keeps,
+    per pixel, which slot is in front and how bright, so colouring it for
+    any colorway is a quick pass. Drawings are kept in memory, not stored.
+  - The server does the colouring and returns a PNG
+    (`POST /projects/{id}/preview` and `.../jobs/{job}/preview`), instead of
+    sending layers for clients to tint as D35 said: one implementation
+    serves web, desktop and mobile.
+  - With no face asked for, the side that shows more slots is used; a
+    project's picture is its job that shows the most. Face-down prints
+    therefore show their fronts without anyone choosing. Choosing the face
+    by hand (D35's import-wizard step) is not built.
+  - Where a small part sits flush in a larger one, such as a logo inlaid in
+    a lid, the small part shows.
+  - The import review still shows the slicer's own pictures: there is no
+    project to colour yet.

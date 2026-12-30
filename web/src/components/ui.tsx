@@ -109,13 +109,24 @@ export function Swatch({ colour, className }: { colour?: string | null; classNam
 
 /** A picture that sits behind sign-in. Shows a quiet placeholder when there is none. */
 export function Picture({ path, alt, className }: { path: string; alt: string; className?: string }) {
+  return <Loaded load={() => api.image(path)} watch={path} alt={alt} className={className} />;
+}
+
+/**
+ * A project, or one job of it, drawn in the colours of a colorway (the defaults when none is
+ * given). [stamp] changes whenever the picture might: pass something made from the options.
+ */
+export function Preview({ projectId, jobId = null, colorway = null, stamp = "", alt, className }: { projectId: string; jobId?: string | null; colorway?: string | null; stamp?: string; alt: string; className?: string }) {
+  return <Loaded load={() => api.preview(projectId, jobId, { colorway })} watch={`${projectId}/${jobId}/${colorway}/${stamp}`} alt={alt} className={className} />;
+}
+
+function Loaded({ load, watch, alt, className }: { load: () => Promise<string>; watch: string; alt: string; className?: string }) {
   const [state, setState] = useState<{ url?: string; missing?: boolean }>({});
   useEffect(() => {
     let url: string | undefined;
     let cancelled = false;
-    setState({});
-    api
-      .image(path)
+    // The old picture stays up while the new one loads, so recolouring does not flicker.
+    load()
       .then((made) => {
         url = made;
         if (cancelled) URL.revokeObjectURL(made);
@@ -126,7 +137,8 @@ export function Picture({ path, alt, className }: { path: string; alt: string; c
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [path]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `watch` stands for everything `load` depends on
+  }, [watch]);
 
   return (
     <div className={clsx("flex items-center justify-center overflow-hidden rounded-lg bg-bg", className)}>

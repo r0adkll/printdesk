@@ -132,8 +132,14 @@ Progress (2026-12-29):
   makes and revokes tokens. 146 server tests, 9 browser tests. Making a
   token in the browser needs a provider sign-in, so that path is covered
   by server tests only.
+- Deletes and tokens merged (pull request 10).
+- Previews (D56): the server draws projects and jobs from their geometry
+  in the colours of any colorway; the web app shows them on the projects
+  list, the project page and each colorway. 152 server tests. Drawn for
+  the real Chromatic project: the underside view shows the lid's stripes,
+  and each picture takes well under a second.
 - Milestone 2 is feature-complete for a first deploy. Left: bare-mesh
-  import (D3) and server-drawn previews (D35).
+  import (D3).
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process
