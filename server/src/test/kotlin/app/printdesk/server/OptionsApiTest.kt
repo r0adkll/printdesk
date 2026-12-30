@@ -221,7 +221,7 @@ class OptionsApiTest {
 
     assertEquals(listOf("Black", null, null), resolution.slots.map { it.color?.name })
     assertEquals(
-      listOf("slot 'Logo' has no color: add a color option for it", "slot 'Insert' has no color: add a color option for it"),
+      listOf("slot 'Logo' has no color: choose the material it is printed in", "slot 'Insert' has no color: choose the material it is printed in"),
       resolution.problems,
     )
   }

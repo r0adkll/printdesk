@@ -280,7 +280,7 @@ class Options(
     val usedSlotIds = jobs.flatMap { job -> job.parts.map { it.slotId } }.toSet()
     val slots = version.slots.filter { it.id in usedSlotIds }.map { slot ->
       val color = colorBySlot[slot.name]
-      if (color == null) problems += "slot '${slot.name}' has no color: add a color option for it"
+      if (color == null) problems += "slot '${slot.name}' has no color: choose the material it is printed in"
       ResolvedSlot(slot.id, slot.name, color)
     }
     if (jobs.isEmpty()) problems += "these choices include no jobs"
@@ -315,7 +315,7 @@ class Options(
         }
       }
       val filled = options.filter { it.kind == OptionKind.COLOR }.map { it.slot }.toSet()
-      for (slot in version.slots) if (slot.name !in filled) add("slot '${slot.name}' has no color option")
+      for (slot in version.slots) if (slot.name !in filled) add("slot '${slot.name}' has no material")
       for (job in recipes.keys - jobNames) add("a recipe is assigned to job '$job', which this version does not have")
       for (job in jobNames - recipes.keys) add("job '$job' has no recipe")
     }

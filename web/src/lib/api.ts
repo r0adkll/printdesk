@@ -150,3 +150,7 @@ export const colorLabel = (color: Color | undefined, materials: Material[]) => {
   const material = materials.find((each) => each.id === color.materialId);
   return material ? `${color.name} · ${material.name}` : color.name;
 };
+
+/** The colors a color option offers: its materials' colors less the ones left out, and the ones named one by one (D76). The server's rule, kept in step with it. */
+export const offeredBy = (option: ProjectOption, colors: Color[]) =>
+  colors.filter((color) => (!!color.materialId && option.materials.includes(color.materialId) && !option.excludedColors.includes(color.id)) || option.allowedColors.includes(color.id));
