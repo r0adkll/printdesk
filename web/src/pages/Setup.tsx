@@ -251,7 +251,8 @@ export function Presets() {
       {presets.error && <Notice tone="danger">{presets.error.message}</Notice>}
       <div className="mb-5">
         <Notice tone="warn">
-          Presets are not edited here. They are tuned in the slicer and copied in, and each change is kept as a new version. Until the desktop app does the copying, they are sent to the server's API.
+          Presets are not edited here. They are tuned in the slicer and copied in, and each change is kept as a new version. To copy them, run{" "}
+          <code className="font-mono">printdesk-cli presets push</code> on the computer that has the slicer.
         </Notice>
       </div>
       {presets.data?.length === 0 && <p className="text-muted">No presets have been copied in yet.</p>}

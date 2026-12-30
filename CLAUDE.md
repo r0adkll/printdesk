@@ -47,6 +47,9 @@ Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
   `PRINTDESK_API`, default `http://localhost:8080`). `npm run build` type
   checks against `docs/openapi.json` and writes `web/dist`, which the server
   bundles on its next build.
+- Preset sync: `./gradlew :cli:installDist`, then
+  `cli/build/install/printdesk-cli/bin/printdesk-cli presets list`. It only
+  reads the slicer's folders. Tests: `./gradlew :cli:test`.
 - `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
   module has no JVM-only code in `commonMain`.
 - `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:

@@ -109,9 +109,14 @@ Progress (2026-12-29):
 - Found while slicing: a job laid out for one printer may need
   `--arrange` when sent to another (the inserts plate on the P1S does).
   The package does not say so yet; the desktop app will need to know.
-- Next in milestone 2: a tool that copies presets from Bambu Studio to
-  the server (the only way presets arrive until the desktop app exists);
-  tokens page; web tests in the repo.
+- Setup pages merged (pull request 7).
+- Preset sync (D54): `printdesk-cli presets list` and `presets push`. 11
+  tests. Run against the real Bambu Studio folders and a local server: 32
+  of 34 presets sent (the two refused inherit from a built-in preset that
+  Bambu Studio no longer ships), a second run sent nothing new, and the
+  eight presets flattened by hand in the spike match what the tool sent.
+- Next in milestone 2: tokens page; web tests in the repo; deleting
+  colors, materials, recipes and printers.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

@@ -360,3 +360,20 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     the slicer saved in the file. Server-drawn previews (D35) come later.
   - Importing a new version starts from the project's current slot and job
     names, matched by filament number and plate number.
+- **D54. Presets are copied by a command-line tool until the desktop app
+  exists** (2026-12-29, implements D29).
+  - `printdesk-cli presets push` runs on the computer that has the slicer.
+    It reads Bambu Studio's preset folders, never writes to them, and never
+    reads Bambu Studio's configuration file. It flattens each preset against
+    the installed system presets and sends both forms to the server.
+  - It sends every preset of the user's own (`--all`), presets named one by
+    one, or both. Named presets may be built-in ones: a stock machine
+    preset is not in the user's folder but is still needed.
+  - The recorded system base is the version of the installed preset bundle
+    (the `BBL.json` beside the presets), not the application's version.
+  - A preset whose parent no longer exists is reported and skipped; the
+    rest are still sent, and the tool exits with 1.
+  - The token comes from the `PRINTDESK_TOKEN` environment variable, so it
+    does not land in shell history.
+  - The copying logic (`PresetSync`) is separate from the command line so
+    the desktop app can use it unchanged.

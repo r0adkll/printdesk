@@ -24,4 +24,5 @@ include(
   ":shared:threemf",
   ":shared:presets",
   ":server",
+  ":cli",
 )
