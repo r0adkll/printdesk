@@ -565,3 +565,14 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Not done from the drawing: search and a command palette, per-project
     color marks in the sidebar, and sortable columns. Type and color are
     unchanged; only the layout moved.
+- **D68. The hand-off starts Bambu Connect before sending** (2026-12-30,
+  answers part of OQ3).
+  - Seen by the owner with Bambu Connect 2.4.0-beta.10: a file link that
+    also starts Bambu Connect opens it empty; the same link sent while it
+    is running loads the file.
+  - So when Bambu Connect is not running, the hand-off starts it, waits
+    until it is running (up to 20 seconds), gives it 4 more seconds to be
+    ready, and only then opens the link. The 4 seconds is a guess that has
+    worked once; too short and the file is dropped silently.
+  - Still unknown: whether the loaded file shows its filaments and lets
+    the right printer be chosen, and whether it prints (OQ4).
