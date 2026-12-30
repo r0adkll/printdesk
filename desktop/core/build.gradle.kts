@@ -12,6 +12,7 @@ kotlin {
 
 dependencies {
   api(projects.shared.model)
+  api(projects.shared.presets)
   implementation(libs.kotlinx.serialization.json)
 
   testImplementation(kotlin("test"))

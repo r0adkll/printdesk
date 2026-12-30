@@ -3,7 +3,12 @@ package app.printdesk.desktop
 import app.printdesk.model.ApiError
 import app.printdesk.model.JobPackage
 import app.printdesk.model.PresetRef
+import app.printdesk.model.Preset
 import app.printdesk.model.PresetVersion
+import app.printdesk.model.Printer
+import app.printdesk.model.SavePreset
+import app.printdesk.model.SavePrinter
+import app.printdesk.model.SavedPreset
 import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Project
 import app.printdesk.model.Resolution
@@ -33,7 +38,7 @@ interface PrintdeskApi {
   fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null
 }
 
-class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi {
+class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer {
   private val base = server.trimEnd('/') + "/api/v1"
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
   private val json = Json { ignoreUnknownKeys = true }
@@ -52,6 +57,18 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
     } catch (e: ServerRefusal) {
       if (e.status == 404) null else throw e
     }
+  }
+
+  override fun presets() = get("/presets", ListSerializer(Preset.serializer()))
+  override fun version(presetId: String, number: Int) = get("/presets/$presetId/versions/$number", PresetVersion.serializer())
+  override fun save(preset: SavePreset) = send("/presets", SavePreset.serializer(), preset, SavedPreset.serializer())
+  override fun printers() = get("/printers", ListSerializer(Printer.serializer()))
+  override fun addPrinter(printer: SavePrinter) = send("/printers", SavePrinter.serializer(), printer, Printer.serializer())
+
+  private fun <B, T> send(path: String, bodySerializer: KSerializer<B>, body: B, serializer: KSerializer<T>): T {
+    val request = request(path).header("Content-Type", "application/json")
+      .POST(HttpRequest.BodyPublishers.ofString(json.encodeToString(bodySerializer, body))).build()
+    return json.decodeFromString(serializer, send(request, HttpResponse.BodyHandlers.ofString()))
   }
 
   private fun request(path: String) = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(60)).header("Authorization", "Bearer $token")

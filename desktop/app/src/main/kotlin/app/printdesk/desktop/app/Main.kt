@@ -19,10 +19,14 @@ import app.printdesk.desktop.BambuConnectHandoff
 import app.printdesk.desktop.BambuStudioCli
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.HttpPrintdeskApi
+import app.printdesk.desktop.bambuStudioLibrary
 import app.printdesk.desktop.SlicerEngine
 import app.printdesk.desktop.app.screens.ConnectPresenter
 import app.printdesk.desktop.app.screens.ConnectScreen
 import app.printdesk.desktop.app.screens.ConnectUi
+import app.printdesk.desktop.app.screens.PresetsPresenter
+import app.printdesk.desktop.app.screens.PresetsScreen
+import app.printdesk.desktop.app.screens.PresetsUi
 import app.printdesk.desktop.app.screens.ProjectPresenter
 import app.printdesk.desktop.app.screens.ProjectScreen
 import app.printdesk.desktop.app.screens.ProjectUi
@@ -63,6 +67,8 @@ interface AppGraph {
     val home = File(System.getProperty("user.home"))
     return Services(
       apiFor = { HttpPrintdeskApi(it.server, it.token) },
+      presetsFor = { HttpPrintdeskApi(it.server, it.token) },
+      library = { bambuStudioLibrary(home) },
       slicer = slicer,
       driver = driver,
       // -Dprintdesk.connectionFile points a development run at its own file.
@@ -83,6 +89,7 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       ConnectScreen -> ConnectPresenter(navigator, services)
       ProjectsScreen -> ProjectsPresenter(navigator, services)
       is ProjectScreen -> ProjectPresenter(screen, navigator, services)
+      PresetsScreen -> PresetsPresenter(navigator, services)
       else -> null
     }
   })
@@ -91,6 +98,7 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       ConnectScreen -> ui<ConnectScreen.State> { state, modifier -> ConnectUi(state, modifier) }
       ProjectsScreen -> ui<ProjectsScreen.State> { state, modifier -> ProjectsUi(state, modifier) }
       is ProjectScreen -> ui<ProjectScreen.State> { state, modifier -> ProjectUi(state, modifier) }
+      PresetsScreen -> ui<PresetsScreen.State> { state, modifier -> PresetsUi(state, modifier) }
       else -> null
     }
   })
@@ -103,7 +111,7 @@ fun App(circuit: Circuit, services: Services) {
   val start = remember {
     val saved = services.store.load()
     if (saved != null) {
-      services.session = Session(saved, services.apiFor(saved))
+      services.session = services.open(saved)
       ProjectsScreen
     } else {
       ConnectScreen
@@ -138,6 +146,7 @@ private fun FrameWindowScope.AppMenu(services: Services) {
     }
     Menu("View") {
       Item("Reload", enabled = connected, shortcut = KeyShortcut(Key.R, meta = true), onClick = { services.commands.tryEmit(Command.Reload) })
+      Item("Presets", enabled = connected, shortcut = KeyShortcut(Key.P, meta = true, shift = true), onClick = { services.commands.tryEmit(Command.Presets) })
       Item("Back to Projects", enabled = connected, shortcut = KeyShortcut(Key.LeftBracket, meta = true), onClick = { services.commands.tryEmit(Command.Back) })
     }
   }

@@ -56,6 +56,7 @@ data object ProjectsScreen : Screen {
   sealed interface Event : CircuitUiEvent {
     data class Open(val projectId: String) : Event
     data object Reload : Event
+    data object Presets : Event
     data object Disconnect : Event
   }
 }
@@ -85,6 +86,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
     val sink: (ProjectsScreen.Event) -> Unit = { event ->
       when (event) {
         is ProjectsScreen.Event.Open -> navigator.goTo(ProjectScreen(event.projectId))
+        ProjectsScreen.Event.Presets -> navigator.goTo(PresetsScreen)
         ProjectsScreen.Event.Reload -> load++
         ProjectsScreen.Event.Disconnect -> {
           services.store.forget()
@@ -98,6 +100,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
         when (command) {
           Command.Reload -> sink(ProjectsScreen.Event.Reload)
           Command.Disconnect -> sink(ProjectsScreen.Event.Disconnect)
+          Command.Presets -> navigator.goTo(PresetsScreen)
           Command.Back -> Unit
         }
       }
@@ -114,6 +117,7 @@ fun ProjectsUi(state: ProjectsScreen.State, modifier: Modifier = Modifier) {
         Text("Projects", style = Type.title)
         Text(state.server, style = Type.muted)
       }
+      Button("Presets", { state.eventSink(ProjectsScreen.Event.Presets) })
       Button("Reload", { state.eventSink(ProjectsScreen.Event.Reload) })
       Button("Disconnect", { state.eventSink(ProjectsScreen.Event.Disconnect) })
     }

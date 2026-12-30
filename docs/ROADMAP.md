@@ -163,8 +163,13 @@ Milestone 3 progress:
 - Menu bar, shortcuts and a packaged build (D63).
 - Restore from a snapshot rehearsed on a development machine: works
   (see DEPLOY.md). Projects can be deleted (D64).
-- Next: a first deploy, then the desktop app against it and a real print
-  (OQ3, OQ4). These need the owner.
+- First deploy done by the owner (2026-12-30): the server answers on the
+  home network, and presets were pushed with the command-line tool.
+- Presets screen in the desktop app (D66): printers first, built-in
+  presets included.
+- Next: the owner sets up a project on the real server and slices it from
+  the desktop app; the Bambu Connect hand-off still opens with no file
+  (OQ3) and nothing has been printed (OQ4).
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

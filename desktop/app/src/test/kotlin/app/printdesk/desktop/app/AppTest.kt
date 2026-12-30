@@ -13,6 +13,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.printdesk.desktop.DispatchDriver
+import app.printdesk.desktop.PresetLibrary
+import app.printdesk.desktop.PresetServer
+import app.printdesk.desktop.PresetSync
+import app.printdesk.desktop.SlicerNotFound
+import app.printdesk.model.Preset
+import app.printdesk.model.PresetVersion
+import app.printdesk.model.SavePreset
+import app.printdesk.model.SavePrinter
+import app.printdesk.model.SavedPreset
 import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.SliceFailed
@@ -103,8 +112,46 @@ class AppTest {
     override fun send(job: SlicedJob) { jobs += job.job.jobName }
   }
 
-  private fun services(server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false) = Services(
+  /** Stands in for the server's presets and printers. */
+  private class FakePresets : PresetServer {
+    val saved = LinkedHashMap<String, MutableList<SavePreset>>()
+    val printers = mutableListOf<Printer>()
+    var refuse: String? = null
+    override fun presets() = saved.map { (id, versions) -> Preset(id, versions.last().kind, versions.last().name, "bambu", versions.size, "ACME 01.00", 0) }
+    override fun version(presetId: String, number: Int) = saved.getValue(presetId)[number - 1].let { PresetVersion(number, it.systemBase, 0, it.document, it.flattened) }
+    override fun save(preset: SavePreset): SavedPreset {
+      if (preset.name == refuse) throw ServerRefusal(422, "the server would not take it")
+      val id = "${preset.kind}/${preset.name}"
+      val versions = saved.getOrPut(id) { mutableListOf() }
+      val changed = versions.lastOrNull()?.let { it.flattened != preset.flattened || it.document != preset.document } ?: true
+      if (changed) versions += preset
+      return SavedPreset(presets().first { it.id == id }, changed)
+    }
+    override fun printers() = printers.toList()
+    override fun addPrinter(printer: SavePrinter) = Printer("printer-${printers.size + 1}", printer.name, printer.model, printer.machinePreset).also { printers += it }
+  }
+
+  /** A made-up slicer install: one machine, its print settings, built-in filaments and some of the user's own. */
+  private fun slicer(): () -> PresetLibrary {
+    val user = File(root, "slicer/user")
+    val system = File(root, "slicer/system/ACME")
+    fun write(base: File, path: String, json: String) = File(base, "$path.json").apply { parentFile.mkdirs(); writeText(json) }
+    write(system, "machine/Box 0.4 nozzle", """{"name":"Box 0.4 nozzle","instantiation":"true","printer_model":"Box","nozzle_volume":["107"]}""")
+    write(system, "machine/Tower 0.4 nozzle", """{"name":"Tower 0.4 nozzle","instantiation":"true","printer_model":"Tower"}""")
+    write(system, "process/0.20mm Standard @Box", """{"name":"0.20mm Standard @Box","instantiation":"true","layer_height":"0.2","compatible_printers":["Box 0.4 nozzle"]}""")
+    write(system, "filament/PLA Basic @Box", """{"name":"PLA Basic @Box","instantiation":"true","nozzle_temperature":["220"],"compatible_printers":["Box 0.4 nozzle"]}""")
+    write(system, "filament/PETG HF @Box", """{"name":"PETG HF @Box","instantiation":"true","nozzle_temperature":["245"],"compatible_printers":["Box 0.4 nozzle"]}""")
+    write(system, "filament/Brand/Brand TPU @Box", """{"name":"Brand TPU @Box","instantiation":"true","compatible_printers":["Box 0.4 nozzle"]}""")
+    write(user, "filament/PLA tuned", """{"name":"PLA tuned","inherits":"PLA Basic @Box","nozzle_temperature":["215"]}""")
+    write(user, "filament/Tower PLA", """{"name":"Tower PLA","nozzle_temperature":["210"],"compatible_printers":["Tower 0.4 nozzle"]}""")
+    write(user, "process/Orphan", """{"name":"Orphan","inherits":"A preset that is gone"}""")
+    return { PresetLibrary(PresetSync(user, system, "ACME 01.00")) }
+  }
+
+  private fun services(server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
+    presetsFor = { presets },
+    library = library ?: slicer(),
     slicer = SlicerEngine { job, _, workDir ->
       if (failSlice) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
       SlicedJob(job, File(workDir, "${job.jobName}.gcode.3mf"), if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
@@ -253,6 +300,113 @@ class AppTest {
     onNodeWithText("Case and lid could not be sliced for P2S: it does not fit").assertExists()
   }
 
+  private fun ComposeUiTest.openPresets(services: Services) {
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithText("Presets").performClick()
+    waitForIdle()
+  }
+
+  @Test
+  fun `presets start with adding a printer, which sends its preset and makes the printer`() = runComposeUiTest {
+    val presets = FakePresets()
+    openPresets(services(FakeServer(), presets = presets))
+
+    onNodeWithText("Start with a printer").assertExists()
+    // Before any printer, the user's own presets are still offered.
+    onNodeWithText("Your other presets").assertExists()
+    shot("9-presets-empty")
+
+    onNodeWithContentDescription("Add a printer").performClick()
+    waitForIdle()
+    onNodeWithText("Box 0.4 nozzle").performClick()
+    waitForIdle()
+
+    assertEquals(listOf(Printer("printer-1", "Box 0.4 nozzle", "Box", "MACHINE/Box 0.4 nozzle")), presets.printers)
+    onNodeWithText("Added Box 0.4 nozzle as a printer. Its print settings are listed below, ready to send.").assertExists()
+    onNodeWithText("PRINTER AND PRINT SETTINGS").assertExists()
+    onNodeWithContentDescription("Included: 0.20mm Standard @Box").assertExists()
+    onNodeWithContentDescription("Included: PLA tuned").assertExists()
+    onNodeWithContentDescription("Left out: PETG HF @Box").assertExists()
+    // Print settings, the two readable presets of the user's; not the machine (just sent), built-in filaments or the unreadable one.
+    onNodeWithText("Send 3 presets").assertIsEnabled()
+    shot("10-presets-printer-added")
+  }
+
+  @Test
+  fun `sending takes what is always sent plus the ticked built-in filaments, and then nothing is left`() = runComposeUiTest {
+    val presets = FakePresets()
+    openPresets(services(FakeServer(), presets = presets))
+    onNodeWithContentDescription("Add a printer").performClick()
+    waitForIdle()
+    onNodeWithText("Box 0.4 nozzle").performClick()
+    waitForIdle()
+
+    onNodeWithText("PETG HF @Box").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Included: PETG HF @Box").assertExists()
+    onNodeWithText("Send 4 presets").performClick()
+    waitForIdle()
+
+    assertEquals(
+      setOf("Box 0.4 nozzle", "0.20mm Standard @Box", "PLA tuned", "PETG HF @Box", "Tower PLA"),
+      presets.presets().map { it.name }.toSet(),
+    )
+    onNodeWithText("Sent 4 presets.").assertExists()
+    onNodeWithText("Nothing to send").assertIsNotEnabled()
+    // The ticked built-in stays ticked because the server has it; the others stay out.
+    onNodeWithContentDescription("Included: PETG HF @Box").assertExists()
+    onNodeWithContentDescription("Left out: PLA Basic @Box").assertExists()
+    // The preset whose parent is gone says why, and is not counted.
+    onNodeWithText("cannot be sent", substring = true).assertExists()
+    shot("11-presets-sent")
+  }
+
+  @Test
+  fun `a preset tuned in the slicer since the last send shows what changed`() = runComposeUiTest {
+    val presets = FakePresets()
+    val library = slicer()
+    val first = library()
+    presets.save(first.prepare(first.machines().first { it.name == "Box 0.4 nozzle" }))
+    presets.printers += Printer("printer-1", "Workshop Box", "Box", "MACHINE/Box 0.4 nozzle")
+    presets.save(first.prepare(first.custom().first { it.name == "PLA tuned" }))
+    File(root, "slicer/user/filament/PLA tuned.json").writeText("""{"name":"PLA tuned","inherits":"PLA Basic @Box","nozzle_temperature":["225"]}""")
+
+    openPresets(services(FakeServer(), presets = presets, library = library))
+
+    onNodeWithText("Workshop Box").assertExists()
+    onNodeWithText("changed · nozzle_temperature: 215 → 225").assertExists()
+    shot("12-presets-changed")
+  }
+
+  @Test
+  fun `the filament search narrows the list, and a refused preset is reported without stopping the rest`() = runComposeUiTest {
+    val presets = FakePresets().apply { refuse = "PLA tuned" }
+    openPresets(services(FakeServer(), presets = presets))
+    onNodeWithContentDescription("Add a printer").performClick()
+    waitForIdle()
+    onNodeWithText("Box 0.4 nozzle").performClick()
+    waitForIdle()
+
+    onNodeWithContentDescription("Find a filament").performTextInput("tpu brand")
+    waitForIdle()
+    onNodeWithText("Brand TPU @Box").assertExists()
+    onNodeWithText("PETG HF @Box").assertDoesNotExist()
+
+    onNodeWithText("Send 3 presets").performClick()
+    waitForIdle()
+    onNodeWithText("Sent 2 presets.").assertExists()
+    onNodeWithText("PLA tuned was not sent: the server would not take it").assertExists()
+    onNodeWithText("Send 1 preset").assertIsEnabled() // still owed
+  }
+
+  @Test
+  fun `without a slicer the presets screen says so`() = runComposeUiTest {
+    openPresets(services(FakeServer(), library = { throw SlicerNotFound("Bambu Studio was not found at /Applications/BambuStudio.app.") }))
+
+    onNodeWithText("Bambu Studio was not found at /Applications/BambuStudio.app.").assertExists()
+  }
+
   @Test
   fun `menu commands reach the screen in front`() = runComposeUiTest {
     val services = services(FakeServer())
@@ -278,7 +432,7 @@ class AppTest {
     val graph = dev.zacsweers.metro.createGraph<AppGraph>()
 
     assertEquals(graph.services, graph.services) // one instance, not one per ask
-    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"))) {
+    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen)) {
       assertNotNull(graph.circuit.presenter(screen, com.slack.circuit.runtime.Navigator.NoOp), "presenter for $screen")
       assertNotNull(graph.circuit.ui(screen), "ui for $screen")
     }
