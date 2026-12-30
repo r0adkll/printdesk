@@ -48,10 +48,10 @@ class Options(
     if (name.isEmpty()) throw InvalidException("a color needs a name")
     val hex = request.hex.trim().uppercase()
     if (!HEX.matches(hex)) throw InvalidException("'${request.hex}' is not a color like #1B1B1D")
-    db.optionsQueries.colorByName(name).executeAsOneOrNull()?.takeIf { it.id != id }
-      ?.let { throw InvalidException("there is already a color named '$name'") }
-    if (request.materialId != null && settings.material(request.materialId!!) == null) {
-      throw InvalidException("color '$name' names a material that does not exist")
+    val material = request.materialId?.let { settings.material(it) ?: throw InvalidException("color '$name' names a material that does not exist") }
+    // A name is taken only within its material: two makers can each sell a "Black".
+    db.optionsQueries.colorByName(name).executeAsList().firstOrNull { it.id != id && it.material_id == request.materialId }?.let {
+      throw InvalidException(if (material == null) "there is already a color named '$name'" else "${material.name} already has a color named '$name'")
     }
     val colorId = id ?: newId()
     if (id == null) {

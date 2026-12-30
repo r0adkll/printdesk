@@ -147,20 +147,36 @@ class CatalogApiTest {
   }
 
   @Test
-  fun `a maker's name already in the line is not said twice, and a taken color name gets the line added`() = withServer(catalog = { dump }) {
+  fun `a maker's name already in the line is not said twice, and two materials can each have a Black`() = withServer(catalog = { dump }) {
     fetched()
     assertEquals("Overture PLA Pro", plan("l-over").materialName)
-    add("l-basic", "Black")
+    val basic = add("l-basic", "Black")
 
     val petg = plan("l-petg")
 
-    assertEquals("Black (PETG HF)", petg.colors.single().nameHere)
-    assertNull(petg.colors.single().colorId)
-    assertEquals(listOf("Black (PETG HF)"), add("l-petg", "Black").added.map { it.name })
-    assertEquals(listOf("Black", "Black (PETG HF)"), colors().map { it.name }.sorted())
-    // And next time it is recognised as this line's own.
-    assertEquals("Black (PETG HF)", plan("l-petg").colors.single().nameHere)
+    assertEquals("Black", petg.colors.single().nameHere)
+    assertNull(petg.colors.single().colorId) // the other material's Black is not this one's
+    val added = add("l-petg", "Black")
+    assertEquals(emptyList(), added.failures)
+    assertEquals(listOf("Black" to basic.material.id, "Black" to added.material.id).toSet(), colors().map { it.name to it.materialId!! }.toSet())
     assertTrue(plan("l-petg").colors.single().colorId != null)
+    // Within one material the name is still taken, and the refusal names the material.
+    val again = post("/colors", SaveColor.serializer(), SaveColor("black", "#111111", added.material.id))
+    assertEquals(HttpStatusCode.UnprocessableEntity, again.status)
+    assertEquals("Bambu PETG HF already has a color named 'black'", again.read(ApiError.serializer()).error)
+  }
+
+  @Test
+  fun `a color added when names had to differ everywhere still counts as the line's own`() = withServer(catalog = { dump }) {
+    fetched()
+    val material = add("l-petg").material
+    post("/colors", SaveColor.serializer(), SaveColor("Black (PETG HF)", "#101010", material.id))
+
+    val color = plan("l-petg").colors.single()
+
+    assertEquals("Black (PETG HF)", color.nameHere)
+    assertTrue(color.colorId != null)
+    assertEquals(emptyList(), add("l-petg", "Black").added)
   }
 
   @Test
@@ -187,21 +203,6 @@ class CatalogApiTest {
     }
     assertEquals(emptyList(), plan("l-basic").printersWithoutProfile)
     assertEquals(mapOf(p2s.id to basicForP2s.id, garage.id to tuned.id), add("l-basic", "Orange").material.presets)
-  }
-
-  @Test
-  fun `a color the server refuses is reported and the rest still go`() = withServer(catalog = { dump }) {
-    fetched()
-    val plan = plan("l-basic")
-    assertEquals("Jade White", plan.colors[1].nameHere)
-    // Someone adds colors by both names the line could use, between the look and the add.
-    post("/colors", SaveColor.serializer(), SaveColor("Jade White", "#FAFAFA"))
-    post("/colors", SaveColor.serializer(), SaveColor("Jade White (PLA Basic)", "#FAFAFA"))
-
-    val added = add("l-basic", "Black", "Jade White")
-
-    assertEquals(listOf("Black"), added.added.map { it.name })
-    assertEquals(listOf("Jade White (PLA Basic) was not added: there is already a color named 'Jade White (PLA Basic)'"), added.failures)
   }
 
   @Test

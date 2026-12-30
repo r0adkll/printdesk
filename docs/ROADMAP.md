@@ -172,6 +172,8 @@ Milestone 3 progress:
 - An earlier slice is reused when nothing has changed (D70).
 - The server keeps a copy of the Open Filament Database to browse and
   add colors from (D72).
+- The desktop app browses that catalog by maker and kind of plastic
+  (D74), and two materials can share a color name (D73).
 - Materials and colors are edited in the desktop app, with Bambu's own
   colors added a line at a time from the slicer's list (D71).
 - The Bambu Connect hand-off loads the file, once Bambu Connect has been

@@ -164,8 +164,7 @@ class Catalog(
    * What adding a line means against what the server has.
    * - The material is found by its name.
    * - A color is already there when the material has one by the maker's name.
-   * - Color names are unique here. When another material already has a "Black", this line's
-   *   becomes "Black (PETG Basic)".
+   * - A color keeps the maker's name. Names only have to differ within a material.
    * - Each printer gets the line's own profile when the server has one: a filament preset named
    *   after the material, "Bambu PLA Basic @...", that says it fits the printer. A profile already
    *   chosen is kept.
@@ -173,12 +172,11 @@ class Catalog(
   private fun planOf(line: Line): Plan {
     val name = materialName(line)
     val material = settings.materials().firstOrNull { it.name.equals(name, ignoreCase = true) }
-    val byName = options.colors().associateBy { it.name.lowercase() }
+    val own = options.colors().filter { material != null && it.materialId == material.id }.associateBy { it.name.lowercase() }
     val entries = line.shades.map { shade ->
-      val long = "${shade.name} (${line.name})"
-      val plain = byName[shade.name.lowercase()]
-      val existing = listOfNotNull(plain, byName[long.lowercase()]).firstOrNull { material != null && it.materialId == material.id }
-      shade to CatalogLineColor(shade.name, shade.hex, existing?.name ?: if (plain == null) shade.name else long, existing?.id, shade.discontinued)
+      // Colors added while names had to be unique everywhere carry the line: "Black (PETG HF)".
+      val existing = own[shade.name.lowercase()] ?: own["${shade.name} (${line.name})".lowercase()]
+      shade to CatalogLineColor(shade.name, shade.hex, existing?.name ?: shade.name, existing?.id, shade.discontinued)
     }
     val presets = settings.presets()
     val machines = presets.filter { it.kind == PresetKind.MACHINE }.associate { it.id to it.name }

@@ -115,7 +115,7 @@ fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Mo
 fun <T> Select(label: String, options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier) {
   var open by remember { mutableStateOf(false) }
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-    Text(label, style = Type.label)
+    if (label.isNotEmpty()) Text(label, style = Type.label)
     UnstyledDropdownMenu(
       expanded = open,
       onExpandedChange = { open = it },

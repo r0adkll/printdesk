@@ -1,6 +1,7 @@
 CREATE TABLE color (
   id TEXT NOT NULL PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  -- Unique within a material, which the server checks; two materials can each have a "Black".
+  name TEXT NOT NULL COLLATE NOCASE,
   hex TEXT NOT NULL,
   material_id TEXT REFERENCES material(id),
   created_at INTEGER NOT NULL
