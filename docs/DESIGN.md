@@ -179,7 +179,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
 
 ## Open questions
 
-- **OQ1. Which desktop UI toolkit?** Candidates: JetBrains Jewel in standalone
+- **OQ1. Which desktop UI toolkit?** *Settled by D59.* Candidates: JetBrains Jewel in standalone
   mode (desktop controls in the IntelliJ style), a Fluent or Cupertino style
   Compose library, or an own design system on Compose Foundation following the
   canvas design. Leaning: own design system on Compose Foundation for the
@@ -187,7 +187,8 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   tooltips, text fields) from Jewel if a spike shows its standalone mode is
   stable on current Compose Multiplatform. Decide with a one-day spike at the
   start of milestone 3. Not verified: Jewel's current standalone status.
-- **OQ2. Purge calculation source and licence** (D31): locate the calculation
+- **OQ2. Purge calculation source and licence** (D31): *licence settled by
+  D58; the port is still to do.* locate the calculation
   in Bambu Studio's source, reimplement, and compare against values Studio
   writes for known color pairs (the Analogue Pocket file has black to gray 486,
   gray to black 170 at multiplier 1.7).
@@ -424,3 +425,15 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Not verified: `--send` was not run, so what Bambu Connect shows for
     these files is still unconfirmed (OQ3), and nothing sliced this way has
     been printed (OQ4).
+- **D58. The licence is AGPL-3.0** (2026-12-29, owner's decision). Settles
+  the licence half of OQ2: code may now be ported from Bambu Studio and
+  Orca Slicer, which are AGPL-3.0, with its origin noted in the file.
+  Anyone who runs a changed Printdesk as a service for others must offer
+  them its source.
+- **D59. The desktop app gets its own design system** (2026-12-29, owner's
+  decision). Settles OQ1: built on Compose Foundation, with Compose
+  Unstyled for the behaviour of stock controls, carrying over the web
+  app's look. Not Material, not Jewel (IDE look, tied to IntelliJ builds,
+  needs the JetBrains Runtime). Not verified: that Compose Unstyled covers
+  the controls the app needs on the current Compose Multiplatform; the
+  first desktop work checks this.

@@ -150,8 +150,12 @@ Milestone 3 progress:
   three seconds: the case for the P2S (3h 53m, four filaments) and the
   TPU inserts for the P1S (7h 11m, 88.6 g, parts placed again to fit).
   Nothing was sent to Bambu Connect.
-- Next: the desktop window itself, which waits on the UI toolkit choice
-  (OQ1).
+- Dispatch core merged (pull request 12). The hand-off was run once: Bambu
+  Connect opened; what it showed awaits the owner's report (OQ3).
+- Licence chosen: AGPL-3.0 (D58). Desktop toolkit chosen: own design
+  system on Compose Foundation with Compose Unstyled (D59).
+- Next: port the purge calculation (OQ2), bare-mesh import (D3), then the
+  desktop window.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process
