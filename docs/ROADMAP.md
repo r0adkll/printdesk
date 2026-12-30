@@ -76,9 +76,14 @@ Progress (2026-12-29):
 - Project versions (D51): `POST /projects/{id}/versions` adds the next
   version from an import draft and lists what no longer lines up. 121
   tests.
+- Project versions merged (pull request 3).
+- OpenAPI (D52): `docs/openapi.json`, generated from the model and checked
+  against the real routes by tests. 126 tests. TypeScript types generate
+  from it with openapi-typescript 7, and Redocly's linter passes it with
+  one warning (no licence named yet).
 - Still open in this milestone: purge volumes computed from colours (D31,
   waits on OQ2); Metro
-  wiring in place of the hand-built graph (D39); OpenAPI output (D19); a home in the model for project-level process
+  wiring in place of the hand-built graph (D39); a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh
   import (D3); a first deploy and sign-in against the real provider.
 
