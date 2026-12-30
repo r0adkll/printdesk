@@ -701,3 +701,27 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     catalog and one way of adding.
   - A server that has not fetched the catalog offers a button to; one
     from before the catalog says the server needs updating.
+- **D75. The web app has one Materials page for materials and their
+  colors** (2026-12-30, owner's request: the separate Colors and Materials
+  pages were poor to use). It follows the desktop's arrangement and uses
+  the width a browser has.
+  - Materials are a list on the left, each with a strip of its colors and
+    a warning when a printer has no preset for it. "Colors with no
+    material" is always the last entry.
+  - On the right: the material's name, type and the preset for each
+    printer, then its colors as a grid of swatches. Clicking one opens it
+    for its name, shade and material; adding one is always at hand. A grid
+    of more than eight can be searched.
+  - "Add from the catalog" is the same browser as the desktop's (D74):
+    kinds of plastic across the top, makers with a search, a maker's
+    lines, and the line's colors as swatches to tick. The server's
+    attribution for the catalog is shown under it.
+  - The page is wider than the others. The Colors page is gone; its old
+    address lands on the colors with no material.
+  - Wherever a project chooses a color, the material's name is shown with
+    it (D73).
+  - The browser tests' server reads its catalog from a small made-up
+    file, so they never use the network.
+  - Not done: on a project, every color is still offered for every slot
+    in one row of chips, which will not scale to a shop's worth of
+    colors.

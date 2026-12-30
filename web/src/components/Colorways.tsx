@@ -1,17 +1,17 @@
 import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { api } from "@/lib/api";
-import type { Color, Colorway, Project, ProjectOption } from "@/lib/api";
+import { api, colorLabel } from "@/lib/api";
+import type { Color, Colorway, Material, Project, ProjectOption } from "@/lib/api";
 import { Button, Card, Input, Notice, Preview, SectionTitle, Select, Swatch } from "@/components/ui";
 
 const defaultsOf = (options: ProjectOption[]) => Object.fromEntries(options.map((option) => [option.name, (option.kind === "COLOR" ? option.defaultColor : option.defaultChoice) ?? ""]));
 
-function ColorwayForm({ project, colors, colorway, onDone }: { project: Project; colors: Color[]; colorway?: Colorway; onDone: (changed: boolean) => Promise<unknown> }) {
+function ColorwayForm({ project, colors, materials, colorway, onDone }: { project: Project; colors: Color[]; materials: Material[]; colorway?: Colorway; onDone: (changed: boolean) => Promise<unknown> }) {
   const [name, setName] = useState(colorway?.name ?? "");
   const [choices, setChoices] = useState<Record<string, string>>({ ...defaultsOf(project.options), ...colorway?.choices });
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const colorName = (id: string) => colors.find((color) => color.id === id)?.name ?? "A color that no longer exists";
+  const colorName = (id: string) => colorLabel(colors.find((color) => color.id === id), materials);
 
   const save = async () => {
     setBusy(true);
@@ -50,7 +50,7 @@ function ColorwayForm({ project, colors, colorway, onDone }: { project: Project;
   );
 }
 
-export function Colorways({ project, colors, stamp, onChanged }: { project: Project; colors: Color[]; stamp: string; onChanged: () => Promise<unknown> }) {
+export function Colorways({ project, colors, materials, stamp, onChanged }: { project: Project; colors: Color[]; materials: Material[]; stamp: string; onChanged: () => Promise<unknown> }) {
   // The id being edited, "new" for the add form, or null.
   const [editing, setEditing] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -74,7 +74,7 @@ export function Colorways({ project, colors, stamp, onChanged }: { project: Proj
         <ul className="divide-y divide-border">
           {project.colorways.map((colorway) =>
             editing === colorway.id ? (
-              <li key={colorway.id}><ColorwayForm project={project} colors={colors} colorway={colorway} onDone={done} /></li>
+              <li key={colorway.id}><ColorwayForm project={project} colors={colors} materials={materials} colorway={colorway} onDone={done} /></li>
             ) : (
               <li key={colorway.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <Preview projectId={project.id} colorway={colorway.id} stamp={stamp} alt={`${project.name} in ${colorway.name}`} className="size-12 shrink-0" />
@@ -92,7 +92,7 @@ export function Colorways({ project, colors, stamp, onChanged }: { project: Proj
               </li>
             ),
           )}
-          {editing === "new" && <li><ColorwayForm project={project} colors={colors} onDone={done} /></li>}
+          {editing === "new" && <li><ColorwayForm project={project} colors={colors} materials={materials} onDone={done} /></li>}
         </ul>
         {project.options.length > 0 && editing === null && (
           <div className="border-t border-border px-2 py-1.5 first:border-t-0">

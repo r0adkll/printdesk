@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { Plus, Trash2 } from "lucide-react";
 import clsx from "clsx";
-import { api } from "@/lib/api";
-import type { Color, Project, ProjectOption, ProjectVersion } from "@/lib/api";
+import { api, colorLabel } from "@/lib/api";
+import type { Color, Material, Project, ProjectOption, ProjectVersion } from "@/lib/api";
 import { Button, Card, Input, Notice, SectionTitle, Select, Swatch } from "@/components/ui";
 
 const emptyShape = (): ProjectOption => ({ name: "", kind: "SHAPE", slot: null, allowedColors: [], defaultColor: null, choices: [{ name: "", jobs: [] }], defaultChoice: null });
@@ -12,7 +12,7 @@ const emptyShape = (): ProjectOption => ({ name: "", kind: "SHAPE", slot: null, 
  * Edits all of a project's options and saves them together, as the server stores them. Color
  * options are shown one per slot; a slot with no colors ticked simply has no option.
  */
-export function OptionsEditor({ project, version, colors, onSaved }: { project: Project; version: ProjectVersion; colors: Color[]; onSaved: () => Promise<unknown> }) {
+export function OptionsEditor({ project, version, colors, materials, onSaved }: { project: Project; version: ProjectVersion; colors: Color[]; materials: Material[]; onSaved: () => Promise<unknown> }) {
   const [options, setOptions] = useState<ProjectOption[]>(project.options);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -20,6 +20,7 @@ export function OptionsEditor({ project, version, colors, onSaved }: { project: 
   const dirty = JSON.stringify(options) !== JSON.stringify(project.options);
 
   const change = (next: ProjectOption[]) => { setOptions(next); setSaved(false); };
+  const materialName = (color: Color) => materials.find((material) => material.id === color.materialId)?.name;
   const colorOption = (slot: string) => options.find((option) => option.kind === "COLOR" && option.slot === slot);
   const shapes = options.map((option, index) => ({ option, index })).filter(({ option }) => option.kind === "SHAPE");
   const replace = (index: number, option: ProjectOption) => change(options.map((current, i) => (i === index ? option : current)));
@@ -59,7 +60,7 @@ export function OptionsEditor({ project, version, colors, onSaved }: { project: 
       <Card className="mb-4">
         <div className="border-b border-border px-4 py-2.5 text-sm font-medium">Colors offered for each slot</div>
         {colors.length === 0 && (
-          <p className="px-4 py-3 text-muted">There are no colors yet. <Link to="/colors" className="text-fg underline">Add some</Link>, then choose which each slot offers.</p>
+          <p className="px-4 py-3 text-muted">There are no colors yet. <Link to="/materials" className="text-fg underline">Add some</Link>, then choose which each slot offers.</p>
         )}
         {colors.length > 0 && (
           <ul className="divide-y divide-border">
@@ -73,7 +74,7 @@ export function OptionsEditor({ project, version, colors, onSaved }: { project: 
                       <label className="flex items-center gap-2 text-sm text-muted">
                         Default
                         <Select value={option.defaultColor ?? ""} onChange={(e) => replace(options.indexOf(option), { ...option, defaultColor: e.target.value })} aria-label={`Default color for ${slot.name}`}>
-                          {option.allowedColors.map((id) => <option key={id} value={id}>{colors.find((color) => color.id === id)?.name ?? "A color that no longer exists"}</option>)}
+                          {option.allowedColors.map((id) => <option key={id} value={id}>{colorLabel(colors.find((color) => color.id === id), materials)}</option>)}
                         </Select>
                       </label>
                     )}
@@ -91,6 +92,7 @@ export function OptionsEditor({ project, version, colors, onSaved }: { project: 
                         >
                           <Swatch colour={color.hex} className="size-3.5" />
                           {color.name}
+                          {materialName(color) && <span className="text-xs text-subtle">{materialName(color)}</span>}
                         </button>
                       );
                     })}

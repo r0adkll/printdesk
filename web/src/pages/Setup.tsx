@@ -1,10 +1,10 @@
-// The things projects are printed with: presets (from the slicer), printers, materials and recipes.
+// The things projects are printed with: presets (from the slicer), printers and recipes. Materials have their own page.
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api } from "@/lib/api";
-import type { Material, Preset, PresetKind, Printer, Recipe } from "@/lib/api";
+import type { Preset, PresetKind, Printer, Recipe } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select } from "@/components/ui";
 
 const NONE = "";
@@ -38,7 +38,7 @@ function PresetSelect({ presets, kind, value, onChange, label, machine }: { pres
 }
 
 /** Wraps one editable thing: its fields, a save button that is live only when something changed, and the server's refusal. */
-function EditCard({ isNew, changed, valid, onSave, remove, children }: {
+export function EditCard({ isNew, changed, valid, onSave, remove, children }: {
   isNew: boolean; changed: boolean; valid: boolean; onSave: () => Promise<unknown>; children: ReactNode;
   /** Present on things that exist: how to delete this one, and what goes with it. */
   remove?: { what: string; consequence?: string; run: () => Promise<unknown> };
@@ -75,7 +75,7 @@ function EditCard({ isNew, changed, valid, onSave, remove, children }: {
 }
 
 /** One preset per printer, as materials and recipes both have. */
-function PerPrinter({ printers, presets, kind, value, onChange, what }: { printers: Printer[]; presets: Preset[]; kind: PresetKind; value: Record<string, string>; onChange: (next: Record<string, string>) => void; what: string }) {
+export function PerPrinter({ printers, presets, kind, value, onChange, what }: { printers: Printer[]; presets: Preset[]; kind: PresetKind; value: Record<string, string>; onChange: (next: Record<string, string>) => void; what: string }) {
   if (printers.length === 0) {
     return <p className="text-sm text-muted">Add a <Link to="/printers" className="text-fg underline">printer</Link> to choose its {what}.</p>;
   }
@@ -103,15 +103,15 @@ function PerPrinter({ printers, presets, kind, value, onChange, what }: { printe
   );
 }
 
-const same = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+export const same = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
-function useSetup() {
+export function useSetup() {
   const presets = useQuery({ queryKey: ["presets"], queryFn: api.presets });
   const printers = useQuery({ queryKey: ["printers"], queryFn: api.printers });
   return { presets: presets.data, printers: printers.data, error: presets.error ?? printers.error };
 }
 
-function NoPresets({ presets, kind, what }: { presets: Preset[]; kind: PresetKind; what: string }) {
+export function NoPresets({ presets, kind, what }: { presets: Preset[]; kind: PresetKind; what: string }) {
   if (ofKind(presets, kind).length > 0) return null;
   return (
     <div className="mb-4">
@@ -163,58 +163,6 @@ export function Printers() {
             <div>
               <SectionTitle>Add a printer</SectionTitle>
               <PrinterCard presets={presets} onSaved={refresh} />
-            </div>
-          </div>
-        </>
-      )}
-    </>
-  );
-}
-
-// Materials
-
-function MaterialCard({ material, presets, printers, onSaved }: { material?: Material; presets: Preset[]; printers: Printer[]; onSaved: () => Promise<unknown> }) {
-  const [name, setName] = useState(material?.name ?? "");
-  const [type, setType] = useState(material?.type ?? "");
-  const [assigned, setAssigned] = useState<Record<string, string>>(material?.presets ?? {});
-  const changed = !material || name !== material.name || type !== material.type || !same(assigned, material.presets);
-  const label = material?.name ?? "new material";
-  const save = async () => {
-    await api.saveMaterial(material?.id ?? null, { name, type, presets: assigned });
-    await onSaved();
-    if (!material) { setName(""); setType(""); setAssigned({}); }
-  };
-  return (
-    <EditCard
-      isNew={!material} changed={changed} valid={name.trim() !== "" && type.trim() !== ""} onSave={save}
-      remove={material && { what: material.name, run: async () => { await api.remove("materials", material.id); await onSaved(); } }}
-    >
-      <div className="grid gap-3 sm:grid-cols-3">
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted sm:col-span-2">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Bambu PLA Matte" aria-label={`Name of ${label}`} /></label>
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted">Type<Input value={type} onChange={(e) => setType(e.target.value)} placeholder="PLA" aria-label={`Type of ${label}`} /></label>
-      </div>
-      <PerPrinter printers={printers} presets={presets} kind="FILAMENT" value={assigned} onChange={setAssigned} what={`Filament preset for ${label}`} />
-    </EditCard>
-  );
-}
-
-export function Materials() {
-  const { presets, printers, error } = useSetup();
-  const materials = useQuery({ queryKey: ["materials"], queryFn: api.materials });
-  const queryClient = useQueryClient();
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["materials"] });
-  return (
-    <>
-      <PageHeader title="Materials" detail="The filaments you stock, each with its tuned filament preset for every printer it runs on." />
-      {(error ?? materials.error) && <Notice tone="danger">{(error ?? materials.error)!.message}</Notice>}
-      {presets && printers && materials.data && (
-        <>
-          <NoPresets presets={presets} kind="FILAMENT" what="filament" />
-          <div className="flex flex-col gap-4">
-            {materials.data.map((material) => <MaterialCard key={material.id} material={material} presets={presets} printers={printers} onSaved={refresh} />)}
-            <div>
-              <SectionTitle>Add a material</SectionTitle>
-              <MaterialCard presets={presets} printers={printers} onSaved={refresh} />
             </div>
           </div>
         </>

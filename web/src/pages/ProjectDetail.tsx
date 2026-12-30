@@ -18,6 +18,7 @@ export function ProjectDetail() {
   const project = useQuery({ queryKey: ["project", id], queryFn: () => api.project(id) });
   const colors = useQuery({ queryKey: ["colors"], queryFn: api.colors });
   const recipes = useQuery({ queryKey: ["recipes"], queryFn: api.recipes });
+  const materials = useQuery({ queryKey: ["materials"], queryFn: api.materials });
   const [recipeRefusal, setRecipeRefusal] = useState<string | null>(null);
   const [deleteRefusal, setDeleteRefusal] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -38,7 +39,7 @@ export function ProjectDetail() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["project", id] });
 
   if (project.error) return <Notice tone="danger">{project.error.message}</Notice>;
-  if (!project.data || !colors.data || !recipes.data) return null;
+  if (!project.data || !colors.data || !recipes.data || !materials.data) return null;
 
   // The server replaces every job's recipe at once, so each change starts from what the server
   // holds now, and changes made in quick succession are applied one after another.
@@ -130,7 +131,7 @@ export function ProjectDetail() {
                     <p className="text-muted">Not ready yet. Still to set up:</p>
                     <ul className="mt-1 list-disc space-y-0.5 pl-5">{missing.map((line) => <li key={line}>{line}</li>)}</ul>
                     <p className="mt-3 text-sm text-subtle">
-                      Recipes are chosen per job below. <Link to="/colors" className="underline">Colors</Link>, <Link to="/materials" className="underline">materials</Link>,{" "}
+                      Recipes are chosen per job below. <Link to="/materials" className="underline">Colors and materials</Link>,{" "}
                       <Link to="/recipes" className="underline">recipes</Link> and <Link to="/printers" className="underline">printers</Link> are under Setup.
                     </p>
                   </>
@@ -142,8 +143,8 @@ export function ProjectDetail() {
       </section>
 
       {/* Remounted for a new version, whose slots and jobs may differ. */}
-      <OptionsEditor key={version.id} project={project.data} version={version} colors={colors.data} onSaved={refresh} />
-      <Colorways project={project.data} colors={colors.data} stamp={stamp} onChanged={refresh} />
+      <OptionsEditor key={version.id} project={project.data} version={version} colors={colors.data} materials={materials.data} onSaved={refresh} />
+      <Colorways project={project.data} colors={colors.data} materials={materials.data} stamp={stamp} onChanged={refresh} />
 
       <section aria-labelledby="jobs" className="mb-7">
         <SectionTitle id="jobs" detail="Each job prints with a recipe: its process settings on each printer.">Jobs</SectionTitle>

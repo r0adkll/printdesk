@@ -1,8 +1,8 @@
 import clsx from "clsx";
 import type { ReactNode } from "react";
-import { NavLink } from "react-router";
+import { NavLink, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Boxes, FileUp, KeyRound, Layers, LogOut, Palette, Printer, SlidersHorizontal, Spool } from "lucide-react";
+import { Boxes, FileUp, KeyRound, Layers, LogOut, Printer, SlidersHorizontal, Spool } from "lucide-react";
 import { api, forgetToken } from "@/lib/api";
 import type { Me } from "@/lib/api";
 
@@ -12,7 +12,6 @@ const links = [
 ];
 // What projects are printed with. Kept apart: these are set up once and changed rarely.
 const setup = [
-  { to: "/colors", label: "Colors", icon: Palette },
   { to: "/materials", label: "Materials", icon: Spool },
   { to: "/recipes", label: "Recipes", icon: Layers },
   { to: "/printers", label: "Printers", icon: Printer },
@@ -36,6 +35,8 @@ function Item({ to, label, icon: Icon }: (typeof links)[number]) {
 
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const queryClient = useQueryClient();
+  // Materials has lists side by side and a grid of swatches, so it takes the room a wide window has.
+  const wide = useLocation().pathname.startsWith("/materials");
   const signOut = async () => {
     forgetToken();
     await api.signOut().catch(() => undefined);
@@ -65,7 +66,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
         </div>
       </aside>
       <main className="min-w-0 flex-1 px-8 py-7">
-        <div className="mx-auto max-w-5xl">{children}</div>
+        <div className={clsx("mx-auto", wide ? "max-w-[92rem]" : "max-w-5xl")}>{children}</div>
       </main>
     </div>
   );

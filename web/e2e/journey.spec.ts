@@ -65,7 +65,9 @@ test("importing a slicer file: review, name what matters, create the project", a
 });
 
 test("colors: add, refuse a duplicate and a bad shade, rename", async ({ page }) => {
+  // The old address still works: it lands on the colors that have no material, which is all of them so far.
   await signedIn(page, "/colors");
+  await expect(page.getByRole("heading", { name: "Colors with no material" })).toBeVisible();
   const add = async (name: string, hex: string) => {
     await page.getByLabel("Name of new color").fill(name);
     await page.getByLabel("Hex value of new color").fill(hex);
@@ -153,10 +155,11 @@ test("setup: printers, materials and recipes take the project to ready", async (
 
   await nav("Materials");
   for (const [name, type, printer, filament] of [["PLA", "PLA", "P2S", "PLA tuned"], ["TPU", "TPU", "P1S", "TPU tuned"]]) {
+    await page.getByRole("button", { name: "New material" }).click();
     await page.getByLabel("Name of new material").fill(name);
     await page.getByLabel("Type of new material").fill(type);
     await page.getByLabel(`Filament preset for new material on ${printer}`).selectOption({ label: filament });
-    await page.getByRole("button", { name: "Add" }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.getByLabel(`Name of ${name}`)).toBeVisible();
   }
 
@@ -168,13 +171,19 @@ test("setup: printers, materials and recipes take the project to ready", async (
     await expect(page.getByLabel(`Name of ${name}`)).toBeVisible();
   }
 
-  await nav("Colors");
+  // Each color is given its material; it then leaves the ones that have none and joins the material's own.
+  await nav("Materials");
+  const loose = page.getByRole("button", { name: "Colors with no material" });
+  await loose.click();
   for (const [color, material] of [["Black", "PLA"], ["Purple", "PLA"], ["Gold", "PLA"], ["Hot Pink", "TPU"]]) {
+    await page.getByRole("button", { name: `Edit ${color}` }).click();
     await page.getByLabel(`Material of ${color}`).selectOption({ label: material });
-    const save = page.getByLabel(`Name of ${color}`).locator("xpath=ancestor::form").getByRole("button", { name: "Save" });
-    await save.click();
-    await expect(save).toBeDisabled();
+    await page.getByLabel(`Name of ${color}`).locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("button", { name: `Edit ${color}` })).toHaveCount(0);
   }
+  await expect(loose).toContainText("0 colors");
+  await page.getByRole("button", { name: "Material PLA" }).click();
+  await expect(page.getByRole("region", { name: "Colors of PLA" }).getByRole("button", { name: /^Edit / })).toHaveCount(3);
 
   await nav("Projects");
   await page.getByRole("link", { name: /Pocket Case/ }).click();
@@ -203,13 +212,15 @@ test("a new version starts from the project's names and keeps its options", asyn
 });
 
 test("deleting: refused while something depends on it, with the reason; done once nothing does", async ({ page }) => {
-  await signedIn(page, "/colors");
+  await signedIn(page, "/materials");
   const remove = async (what: string) => {
     await page.getByRole("button", { name: `Delete ${what}` }).click();
     await page.getByRole("button", { name: `Really delete ${what}?` }).click();
   };
 
   // Gold is offered by the project's Logo option.
+  await page.getByRole("button", { name: "Material PLA" }).click();
+  await page.getByRole("button", { name: "Edit Gold" }).click();
   await remove("Gold");
   await expect(page.getByRole("alert")).toHaveText("'Gold' is offered by 'Logo color' in Pocket Case; take it out of that option first");
 
@@ -222,7 +233,7 @@ test("deleting: refused while something depends on it, with the reason; done onc
   await expect(page.getByLabel("Name of Scrap")).toHaveCount(0);
 
   const nav = (name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
-  await nav("Materials");
+  await page.getByRole("button", { name: "Material TPU" }).click();
   await remove("TPU");
   await expect(page.getByRole("alert")).toHaveText("color 'Hot Pink' is made of 'TPU'; give it another material first");
 
@@ -235,6 +246,8 @@ test("deleting: refused while something depends on it, with the reason; done onc
   await remove("P1S");
   await expect(page.getByLabel("Name of P1S")).toHaveCount(0);
   await nav("Materials");
+  await page.getByRole("button", { name: "Material TPU" }).click();
+  await expect(page.getByLabel("Name of TPU")).toBeVisible();
   await expect(page.getByLabel("Filament preset for TPU on P1S")).toHaveCount(0);
   await nav("Projects");
   await page.getByRole("link", { name: /Pocket Case/ }).click();
@@ -262,4 +275,35 @@ test("a project is deleted from its own page, after a second press", async ({ pa
 
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
   await expect(page.getByText("No projects yet.")).toBeVisible();
+});
+
+test("the catalog: browse makers and lines, add a line's colors, and let two materials share a name", async ({ page }) => {
+  await signedIn(page, "/materials");
+  await page.getByRole("button", { name: "Add from the catalog" }).click();
+
+  // It opens on Bambu Lab's PLA Basic, with every color ticked.
+  await expect(page.getByRole("heading", { name: "Bambu PLA Basic" })).toBeVisible();
+  await expect(page.getByText("Adding makes a material named Bambu PLA Basic, of type PLA.")).toBeVisible();
+  await expect(page.getByText("Filament data from the Open Filament Database")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Orange" }).click();
+  await page.getByRole("button", { name: "Add 2 colors" }).click();
+  await expect(page.getByRole("status")).toContainText("Added 2 colors to Bambu PLA Basic.");
+  await expect(page.getByRole("checkbox", { name: "Jade White" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Nothing to add" })).toBeDisabled();
+
+  // Another maker, found by name, narrowed by plastic. Its Black does not clash with Bambu's.
+  await page.getByRole("button", { name: "PETG", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Makers" }).getByRole("button")).toHaveCount(1);
+  await page.getByLabel("Find a maker").fill("over");
+  await page.getByRole("list", { name: "Makers" }).getByRole("button", { name: /Overture/ }).click();
+  await expect(page.getByRole("heading", { name: "Overture PETG" })).toBeVisible();
+  await page.getByRole("button", { name: "Add 1 color" }).click();
+  await expect(page.getByRole("status")).toContainText("Added 1 color to Overture PETG.");
+
+  await page.getByRole("button", { name: "Open the material" }).click();
+  await expect(page.getByLabel("Name of Overture PETG")).toHaveValue("Overture PETG");
+  await expect(page.getByRole("region", { name: "Colors of Overture PETG" }).getByRole("button", { name: "Edit Black" })).toBeVisible();
+  await page.getByRole("button", { name: "Material Bambu PLA Basic" }).click();
+  await expect(page.getByRole("region", { name: "Colors of Bambu PLA Basic" }).getByRole("button", { name: /^Edit / })).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "Colors of Bambu PLA Basic" }).getByRole("button", { name: "Edit Black" })).toBeVisible();
 });
