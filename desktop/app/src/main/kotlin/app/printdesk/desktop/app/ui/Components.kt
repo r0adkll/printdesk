@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -117,7 +120,8 @@ fun <T> Select(label: String, options: List<Pair<T, String>>, chosen: T, onChoos
       onExpandedChange = { open = it },
       panel = {
         DropdownMenuPanel(
-          Modifier.width(240.dp).clip(RoundedCornerShape(Space.radius)).background(Ink.raised).border(1.dp, Ink.border, RoundedCornerShape(Space.radius)).padding(Space.xs),
+          Modifier.width(240.dp).clip(RoundedCornerShape(Space.radius)).background(Ink.raised).border(1.dp, Ink.border, RoundedCornerShape(Space.radius))
+            .heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(Space.xs),
         ) {
           for ((value, name) in options) {
             val interaction = remember(name) { MutableInteractionSource() }
