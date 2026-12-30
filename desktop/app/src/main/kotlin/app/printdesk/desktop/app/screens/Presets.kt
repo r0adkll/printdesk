@@ -8,7 +8,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,7 +54,6 @@ import app.printdesk.desktop.app.ui.Card
 import app.printdesk.desktop.app.ui.Field
 import app.printdesk.desktop.app.ui.Ink
 import app.printdesk.desktop.app.ui.Notice
-import app.printdesk.desktop.app.ui.Select
 import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Tone
@@ -273,27 +281,7 @@ fun PresetsUi(state: PresetsScreen.State, modifier: Modifier = Modifier) {
     }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s), contentPadding = PaddingValues(bottom = Space.xl)) {
-      item("printers") {
-        Card(Modifier.fillMaxWidth()) {
-          Row(Modifier.padding(Space.m), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-              Text(if (state.sections.isEmpty()) "Start with a printer" else "Printers", style = Type.heading)
-              Text(
-                "Adding a printer sends its preset and creates the printer on the server. Its print settings and your own presets are then sent with it; tick the built-in filaments you use.",
-                style = Type.muted,
-              )
-            }
-            if (state.addable.isNotEmpty()) {
-              Select<String?>(
-                "Add a printer",
-                listOf<Pair<String?, String>>(null to "Choose…") + state.addable.map { it.name to (it.name + if (it.custom) "  (yours)" else "") },
-                null,
-                { name -> if (name != null) state.eventSink(PresetsScreen.Event.AddPrinter(name)) },
-              )
-            }
-          }
-        }
-      }
+      item("printers") { PrinterPicker(state) }
       for (section in state.sections) {
         heading("h-${section.printer}", section.printer, if (section.machine == section.printer) null else section.machine)
         label("s-${section.printer}", "PRINTER AND PRINT SETTINGS")
@@ -361,6 +349,60 @@ private fun PresetRow(line: PresetsScreen.Line, onToggle: () -> Unit) {
       val (words, tone) = describe(line.status)
       val color = when (tone) { Tone.Good -> Ink.ok; Tone.Warning -> Ink.warn; Tone.Bad -> Ink.danger; Tone.Plain -> Ink.subtle }
       Text(words, Modifier.weight(1f), style = Type.body.copy(color = color), maxLines = 1)
+    }
+  }
+}
+
+/** The printers card: what adding one does, and a searchable list of the slicer's machine presets to add from. */
+@Composable
+private fun PrinterPicker(state: PresetsScreen.State) {
+  // Open from the start when there is no printer yet: choosing one is the only thing to do.
+  var picking by remember(state.sections.isEmpty()) { mutableStateOf(state.sections.isEmpty()) }
+  var find by remember { mutableStateOf("") }
+  Card(Modifier.fillMaxWidth()) {
+    Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+          Text(if (state.sections.isEmpty()) "Start with a printer" else "Printers", style = Type.heading)
+          Text(
+            "Adding a printer sends its preset and creates the printer on the server. Its print settings and your own presets are then sent with it; tick the built-in filaments you use.",
+            style = Type.muted,
+          )
+        }
+        if (state.addable.isNotEmpty() && state.sections.isNotEmpty()) {
+          Button(if (picking) "Done" else "Add a printer", { picking = !picking })
+        }
+      }
+      if (picking && state.addable.isNotEmpty()) {
+        Field("Find a printer", find, { find = it }, placeholder = "P1S, A1 mini, 0.6…")
+        val words = find.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val matching = state.addable.filter { machine -> words.all { it in machine.name.lowercase() } }
+        val shape = RoundedCornerShape(Space.radius)
+        Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
+          val scroll = rememberScrollState()
+          Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(Space.xs)) {
+            if (matching.isEmpty()) Text("No printer preset matches.", Modifier.padding(Space.s), style = Type.muted)
+            for (machine in matching) {
+              val interaction = remember(machine.name) { MutableInteractionSource() }
+              val hovered by interaction.collectIsHoveredAsState()
+              Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else androidx.compose.ui.graphics.Color.Transparent)
+                  .hoverable(interaction)
+                  .clickable(enabled = state.busy == null, role = Role.Button, onClickLabel = "Add ${machine.name}") { state.eventSink(PresetsScreen.Event.AddPrinter(machine.name)) }
+                  .padding(horizontal = Space.s, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+              ) {
+                Text(machine.name, Modifier.weight(1f), maxLines = 1)
+                Text(if (machine.custom) "yours" else "built in", style = Type.label)
+              }
+            }
+          }
+          // Sized to the list, so a short list is not stretched to the tallest it may be.
+          Box(Modifier.matchParentSize()) { VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight()) }
+        }
+        Text("${count(matching.size, "printer preset")}. Scroll for more, or type to narrow the list.", style = Type.label)
+      }
     }
   }
 }

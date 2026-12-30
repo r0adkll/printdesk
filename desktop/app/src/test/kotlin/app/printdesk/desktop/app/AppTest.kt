@@ -315,14 +315,23 @@ class AppTest {
     onNodeWithText("Start with a printer").assertExists()
     // Before any printer, the user's own presets are still offered.
     onNodeWithText("Your other presets").assertExists()
+    onNodeWithText("2 printer presets. Scroll for more, or type to narrow the list.").assertExists()
     shot("9-presets-empty")
 
-    onNodeWithContentDescription("Add a printer").performClick()
-    waitForIdle()
     onNodeWithText("Box 0.4 nozzle").performClick()
     waitForIdle()
 
     assertEquals(listOf(Printer("printer-1", "Box 0.4 nozzle", "Box", "MACHINE/Box 0.4 nozzle")), presets.printers)
+    // With a printer there, the list closes; it opens again to add another, and can be searched.
+    onNodeWithContentDescription("Find a printer").assertDoesNotExist()
+    onNodeWithText("Add a printer").performClick()
+    waitForIdle()
+    onNodeWithText("Tower 0.4 nozzle").assertExists()
+    onNodeWithContentDescription("Find a printer").performTextInput("nothing like this")
+    waitForIdle()
+    onNodeWithText("No printer preset matches.").assertExists()
+    onNodeWithText("Done").performClick()
+    waitForIdle()
     onNodeWithText("Added Box 0.4 nozzle as a printer. Its print settings are listed below, ready to send.").assertExists()
     onNodeWithText("PRINTER AND PRINT SETTINGS").assertExists()
     onNodeWithContentDescription("Included: 0.20mm Standard @Box").assertExists()
@@ -337,8 +346,6 @@ class AppTest {
   fun `sending takes what is always sent plus the ticked built-in filaments, and then nothing is left`() = runComposeUiTest {
     val presets = FakePresets()
     openPresets(services(FakeServer(), presets = presets))
-    onNodeWithContentDescription("Add a printer").performClick()
-    waitForIdle()
     onNodeWithText("Box 0.4 nozzle").performClick()
     waitForIdle()
 
@@ -383,8 +390,6 @@ class AppTest {
   fun `the filament search narrows the list, and a refused preset is reported without stopping the rest`() = runComposeUiTest {
     val presets = FakePresets().apply { refuse = "PLA tuned" }
     openPresets(services(FakeServer(), presets = presets))
-    onNodeWithContentDescription("Add a printer").performClick()
-    waitForIdle()
     onNodeWithText("Box 0.4 nozzle").performClick()
     waitForIdle()
 
