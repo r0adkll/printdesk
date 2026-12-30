@@ -579,3 +579,26 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     passes while the slicer runs. While a send waits, its button says so.
   - Still unknown: whether the loaded file shows its filaments and lets
     the right printer be chosen, and whether it prints (OQ4).
+- **D69. The Presets screen is a printer at a time, and nothing is sent
+  before a review** (2026-12-30, owner's request after finding the first
+  screen hard to use; drawn on the design canvas first). Replaces the
+  layout of D66; what is sent, and when a preset counts as changed, are
+  as D66 says.
+  - Printers are a list on the left, each with what it owes: "3 to send",
+    "1 can't be read" or "In sync". The user's presets for printers that
+    are not in the list are one more entry there.
+  - A printer has three tabs: Filaments, Print settings, Machine. Only
+    filaments have anything to choose.
+  - Filaments open on "In use": the user's own, plus the built-in ones
+    that are ticked or already on the server. The slicer's full built-in
+    list, 70-odd a printer, shows only under "All built in".
+  - The user's own presets show a lock, not a box, because they always
+    sync. Only built-in filaments have a tick box.
+  - Statuses are in plain words: "Will be added", "On server", "Changed"
+    with the settings that changed, "Can't be read" with the reason on its
+    own line.
+  - The toolbar button opens a review that lists exactly what will go,
+    with every changed setting. Sending happens from the review.
+  - The chosen tab and filter survive a reload and a send.
+  - A filament's material tag is read off its name. That is a guess for
+    the eye only; nothing depends on it.

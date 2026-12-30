@@ -87,9 +87,10 @@ fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, ki
 }
 
 @Composable
-fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, secret: Boolean = false, placeholder: String = "") {
+fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, secret: Boolean = false, placeholder: String = "", description: String = label) {
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-    Text(label, style = Type.label)
+    // A field in a toolbar row says what it is by its placeholder and has no label above it.
+    if (label.isNotEmpty()) Text(label, style = Type.label)
     val shape = RoundedCornerShape(Space.radius)
     // The field owns its text while it is on screen and reports every change.
     val state = rememberTextFieldState(value)
@@ -100,7 +101,7 @@ fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Mo
         inner()
       }
     }
-    val fieldModifier = Modifier.fillMaxWidth().semantics { contentDescription = label }
+    val fieldModifier = Modifier.fillMaxWidth().semantics { contentDescription = description }
     if (secret) {
       BasicSecureTextField(state, fieldModifier, textStyle = Type.body, cursorBrush = SolidColor(Ink.accent), decorator = decorator)
     } else {
