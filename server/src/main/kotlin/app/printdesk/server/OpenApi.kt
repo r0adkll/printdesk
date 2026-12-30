@@ -1,6 +1,13 @@
 package app.printdesk.server
 
+import app.printdesk.model.AddCatalogColors
 import app.printdesk.model.AddVersion
+import app.printdesk.model.AddedCatalogColors
+import app.printdesk.model.CatalogBrand
+import app.printdesk.model.CatalogLine
+import app.printdesk.model.CatalogLinePlan
+import app.printdesk.model.CatalogStatus
+import app.printdesk.model.CatalogType
 import app.printdesk.model.AddedVersion
 import app.printdesk.model.ApiError
 import app.printdesk.model.ApiToken
@@ -106,6 +113,14 @@ object OpenApi {
     Operation("POST", "$P/projects/{id}/jobs/{job}/preview", "A picture of one job in the colours of some choices (PNG)", PreviewRequest.serializer(), binaryResponse = true),
     Operation("POST", "$P/projects/{id}/resolve", "What a set of choices would print, and what is missing", ResolveRequest.serializer(), Resolution.serializer()),
     Operation("POST", "$P/projects/{id}/jobs/{job}/package", "Build the job file and name the presets to slice it with", ResolveRequest.serializer(), JobPackage.serializer()),
+
+    Operation("GET", "$P/catalog", "What the server has of the filament catalog", response = CatalogStatus.serializer()),
+    Operation("POST", "$P/catalog/refresh", "Fetch the filament catalog now", response = CatalogStatus.serializer(), alsoAnswers = mapOf(502 to "The catalog could not be fetched, or fetching is turned off")),
+    Operation("GET", "$P/catalog/brands", "Filament makers, with what each has of one kind of plastic when given", response = list(CatalogBrand.serializer()), query = listOf("type")),
+    Operation("GET", "$P/catalog/types", "Kinds of plastic, among one maker's lines when given", response = list(CatalogType.serializer()), query = listOf("brand")),
+    Operation("GET", "$P/catalog/lines", "Filament lines, narrowed by maker, kind of plastic and words", response = list(CatalogLine.serializer()), query = listOf("brand", "type", "search")),
+    Operation("GET", "$P/catalog/lines/{id}", "One line's colors, set against what the server already has", response = CatalogLinePlan.serializer()),
+    Operation("POST", "$P/catalog/lines/{id}/colors", "Add colors of a line, making its material when there is none", AddCatalogColors.serializer(), AddedCatalogColors.serializer()),
 
     Operation("GET", "$P/colors", "List colors", response = list(Color.serializer())),
     Operation("POST", "$P/colors", "Add a color", SaveColor.serializer(), Color.serializer(), 201),
