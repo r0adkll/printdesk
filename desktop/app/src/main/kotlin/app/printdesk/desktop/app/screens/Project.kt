@@ -57,6 +57,9 @@ import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Tone
 import app.printdesk.desktop.app.ui.Type
 import app.printdesk.model.Material
+import app.printdesk.model.OptionKind
+import app.printdesk.model.offered
+import app.printdesk.desktop.app.ui.Select
 import app.printdesk.model.Project
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.Recipe
@@ -99,6 +102,8 @@ data class ProjectScreen(val projectId: String) : Screen {
     /** Why the last change in the editor was not made. */
     val refusal: String? = null,
     val saving: Boolean = false,
+    /** This run's own answers, by option name, over the colorway's: a variant, or a slot's color. */
+    val picks: Map<String, String> = emptyMap(),
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -122,6 +127,8 @@ data class ProjectScreen(val projectId: String) : Screen {
 
   sealed interface Event : CircuitUiEvent {
     data class Colorway(val id: String?) : Event
+    /** Answer one option for this run only. */
+    data class Choose(val option: String, val value: String) : Event
     data object Slice : Event
     data class Send(val jobId: String) : Event
     data object Reload : Event
@@ -159,6 +166,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     var refusal by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf<Map<String, String>?>(null) }
+    var picks by remember { mutableStateOf(emptyMap<String, String>()) }
     // Changes are made one after another, each starting from what the last one left.
     val changes = remember { Mutex() }
     val scope = rememberCoroutineScope()
@@ -189,12 +197,12 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     }
 
     // The editor's lists are fetched when it is first opened, and again on reload.
+    // Printing uses them too, to offer each slot's colors; only the editor cannot do without.
     LaunchedEffect(load, mode) {
-      if (mode != ProjectScreen.Mode.SetUp) return@LaunchedEffect
       try {
         setup = withContext(services.io) { ProjectScreen.Setup(session.editor.colors(), session.editor.materials(), session.editor.recipes()) }
       } catch (e: Exception) {
-        error = e.message ?: "The colors, materials and recipes could not be loaded."
+        if (mode == ProjectScreen.Mode.SetUp) error = e.message ?: "The colors, materials and recipes could not be loaded."
       }
     }
 
@@ -211,11 +219,14 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     }
 
     // What would print, and its picture, follow the chosen colorway. A slice made for other colours no longer applies.
-    LaunchedEffect(project, colorway, draft) {
+    LaunchedEffect(project, colorway, draft, picks) {
       val current = project ?: return@LaunchedEffect
       run = ProjectScreen.Run.Idle
       sent = emptySet()
-      val request = draft?.let { ResolveRequest(choices = it) } ?: ResolveRequest(colorway = colorway)
+      // An answer for an option the project no longer has is dropped.
+      val own = picks.filterKeys { name -> current.options.any { it.name == name } }
+      if (own != picks) { picks = own; return@LaunchedEffect }
+      val request = draft?.let { ResolveRequest(choices = it) } ?: ResolveRequest(colorway = colorway, choices = picks)
       try {
         resolution = withContext(services.io) { session.api.resolve(current.id, request) }
         picture = withContext(services.io) { session.api.preview(current.id, null, request) }?.let(::Picture)
@@ -241,8 +252,9 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
-    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0) { event ->
+    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks) { event ->
       when (event) {
+        is ProjectScreen.Event.Choose -> picks = picks + (event.option to event.value)
         is ProjectScreen.Event.Mode -> { mode = event.mode; draft = null; refusal = null }
         is ProjectScreen.Event.Pick -> {
           part = event.part
@@ -274,7 +286,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
           draft = null
           session.editor.project(current.id)
         }
-        is ProjectScreen.Event.Colorway -> colorway = event.id
+        // A colorway is a whole set of answers; choosing one starts again from it.
+        is ProjectScreen.Event.Colorway -> { colorway = event.id; picks = emptyMap() }
         ProjectScreen.Event.Back -> navigator.pop()
         ProjectScreen.Event.Reload -> load++
         ProjectScreen.Event.Slice -> {
@@ -287,8 +300,11 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
             scope.launch { withContext(services.io) { runCatching { services.driver.prepare() } } }
             scope.launch {
               run = try {
-                val jobs = withContext(services.io) { services.dispatcher(session).prepare(current, chosen) { run = ProjectScreen.Run.Slicing(it) } }
-                services.enqueue(current, chosen?.name, jobs)
+                val own = picks
+                val jobs = withContext(services.io) { services.dispatcher(session).prepare(current, chosen, choices = own) { run = ProjectScreen.Run.Slicing(it) } }
+                // The queue says what was asked for: the colorway, then this run's own answers.
+                val asked = listOfNotNull(chosen?.name) + own.map { (option, value) -> setup?.colors?.firstOrNull { it.id == value && current.options.any { o -> o.name == option && o.kind == OptionKind.COLOR } }?.name ?: value }
+                services.enqueue(current, asked.joinToString(" · ").ifEmpty { null }, jobs)
                 ProjectScreen.Run.Sliced(jobs)
               } catch (e: NotReady) {
                 ProjectScreen.Run.Failed(listOf("Not ready to print. Still to set up:") + e.reasons.map { "• $it" })
@@ -348,7 +364,7 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
   Column(modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
       Segments(listOf(ProjectScreen.Mode.Print to "Print", ProjectScreen.Mode.SetUp to "Set up"), state.mode) { state.eventSink(ProjectScreen.Event.Mode(it)) }
-      Text(if (state.mode == ProjectScreen.Mode.Print) "Choose a colorway, slice, and hand each job over." else "Slots, jobs and colorways. Changes are saved as you make them.", style = Type.muted, maxLines = 1)
+      Text(if (state.mode == ProjectScreen.Mode.Print) "Start from a colorway, change the variant or a color for this run, then slice." else "Slots, jobs and colorways. Changes are saved as you make them.", style = Type.muted, maxLines = 1)
     }
     Divider()
     if (state.mode == ProjectScreen.Mode.SetUp) SetupUi(state, project, Modifier.weight(1f)) else PrintUi(state, project, Modifier.weight(1f))
@@ -425,15 +441,31 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
         Choice(name, chosen = id == state.colorway) { state.eventSink(ProjectScreen.Event.Colorway(id)) }
       }
     }
+    // Each choice between jobs, such as a variant: this run's answer, starting from the colorway's.
+    val saved = project.colorways.firstOrNull { it.id == state.colorway }
+    for (option in project.options.filter { it.kind == OptionKind.SHAPE }) {
+      val now = state.picks[option.name] ?: saved?.choices?.get(option.name) ?: option.defaultChoice
+      Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text(option.name.uppercase(), style = Type.label)
+        for (choice in option.choices) Choice(choice.name, chosen = choice.name == now, group = option.name) { state.eventSink(ProjectScreen.Event.Choose(option.name, choice.name)) }
+      }
+    }
     val resolution = state.resolution ?: return@Column
     val sliced = (state.run as? ProjectScreen.Run.Sliced)?.jobs
     if (sliced == null) {
       Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         Text("COLORS", style = Type.label)
         for (slot in resolution.slots) {
+          val option = project.options.firstOrNull { it.kind == OptionKind.COLOR && it.slot == slot.name }
+          val offered = option?.offered(state.setup?.colors.orEmpty()).orEmpty().sortedBy { it.name.lowercase() }
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             Swatch(slot.color?.hex ?: "")
-            Text(slot.color?.name ?: "no color yet", Modifier.weight(1f), maxLines = 1)
+            if (option != null && offered.size > 1) {
+              // More than one to choose from: this run can have another, without a colorway for it.
+              Box(Modifier.weight(1f)) { Select("${slot.name} color", offered.map { it.id to it.name }, slot.color?.id ?: "", { state.eventSink(ProjectScreen.Event.Choose(option.name, it)) }, labelled = false) }
+            } else {
+              Text(slot.color?.name ?: "no color yet", Modifier.weight(1f), maxLines = 1)
+            }
             Text(slot.name, style = Type.muted, maxLines = 1)
           }
         }
@@ -468,14 +500,14 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
 }
 
 @Composable
-private fun Choice(label: String, chosen: Boolean, onClick: () -> Unit) {
+private fun Choice(label: String, chosen: Boolean, group: String = "Colorway", onClick: () -> Unit) {
   val shape = RoundedCornerShape(7.dp)
   Row(
     Modifier.fillMaxWidth().clip(shape)
       .background(if (chosen) Ink.accent.copy(alpha = 0.08f) else Color.Transparent)
       .border(1.dp, if (chosen) Ink.accent else Ink.border, shape)
       .clickable(role = Role.RadioButton, onClick = onClick)
-      .semantics { selected = chosen; contentDescription = "Colorway: $label" }
+      .semantics { selected = chosen; contentDescription = "$group: $label" }
       .padding(horizontal = 10.dp, vertical = 8.dp),
   ) {
     Text(label, style = Type.body.copy(color = if (chosen) Ink.accentText else Ink.text), maxLines = 1)

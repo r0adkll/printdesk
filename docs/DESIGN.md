@@ -780,3 +780,14 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     holds both to them.
   - Changes are sent one at a time, each worked out from the project as
     the last one left it.
+- **D79. A run can have its own variant and colors** (2026-12-30, the
+  owner asked how a variant is picked when printing). Before, the desktop
+  app printed the defaults or a saved colorway and nothing else, so a
+  variant needed a colorway made for it.
+  - In Print mode, each choice between jobs lists its alternatives, and
+    each slot with more than one color offered has a picker. They start
+    from the chosen colorway, or the defaults.
+  - What is picked is this run's alone: it is sent with the colorway as
+    overriding choices (D34's request), and nothing is saved.
+  - Choosing another colorway starts again from its answers.
+  - The queue names a run by its colorway and then what was picked.

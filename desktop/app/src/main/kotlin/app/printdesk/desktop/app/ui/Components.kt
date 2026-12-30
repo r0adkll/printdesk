@@ -112,10 +112,11 @@ fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Mo
 
 /** A drop-down of named choices. */
 @Composable
-fun <T> Select(label: String, options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> Select(label: String, options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier, labelled: Boolean = true) {
   var open by remember { mutableStateOf(false) }
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-    if (label.isNotEmpty()) Text(label, style = Type.label)
+    // Unlabelled, the label is still what the control is called, for those who cannot see it.
+    if (labelled && label.isNotEmpty()) Text(label, style = Type.label)
     UnstyledDropdownMenu(
       expanded = open,
       onExpandedChange = { open = it },

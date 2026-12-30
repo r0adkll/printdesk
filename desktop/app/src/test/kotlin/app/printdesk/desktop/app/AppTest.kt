@@ -120,7 +120,11 @@ class AppTest {
       if (token != goodToken) throw ServerRefusal(401, "the server did not accept the token")
       return if (projects) listOf(project) else emptyList()
     }
+    /** What was last asked of the server, to see that a run's own answers reach it. */
+    var resolved: ResolveRequest? = null
+    val packaged = mutableListOf<ResolveRequest>()
     override fun resolve(projectId: String, request: ResolveRequest): Resolution {
+      resolved = request
       val body = if (request.colorway == "cw1") purple else black
       return Resolution(
         "v1", listOf(ResolvedJob("j1", "Case and lid", p2s), ResolvedJob("j2", "Inserts", p2s)),
@@ -129,6 +133,7 @@ class AppTest {
       )
     }
     override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage {
+      packaged += request
       val body = if (request.colorway == "cw1") purple else black
       return JobPackage(
         jobId, if (jobId == "j1") "Case and lid" else "Inserts", jobId.repeat(32), 1, p2s, PresetRef("m", "P2S", 1), PresetRef("p", "Case", 1),
@@ -376,6 +381,54 @@ class AppTest {
     assertEquals(emptyList(), sent.jobs)
     shot("6-sliced")
     assertEquals(2, onAllNodesWithTextCompat("Open in Bambu Connect").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun `a run chooses its variant and a slot's color for itself, over the colorway's`() = runComposeUiTest {
+    val server = FakeServer()
+    server.project = server.project.copy(
+      options = listOf(
+        ProjectOption("Body color", OptionKind.COLOR, slot = "Body", materials = listOf("mat"), defaultColor = "c1"),
+        ProjectOption("Variant", OptionKind.SHAPE, choices = listOf(ShapeChoice("Carts", listOf("Case and lid")), ShapeChoice("Slim", listOf("Inserts"))), defaultChoice = "Carts"),
+      ),
+      colorways = listOf(Colorway("cw1", "Royal", mapOf("Body color" to "c3", "Variant" to "Carts"))),
+    )
+    val services = services(server)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    // The default variant is marked, and the colorway's once that is chosen.
+    onNodeWithContentDescription("Variant: Carts").assertIsSelected()
+    onNodeWithContentDescription("Colorway: Royal").performClick()
+    waitForIdle()
+
+    onNodeWithContentDescription("Variant: Slim").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Variant: Slim").assertIsSelected()
+    assertEquals(ResolveRequest(colorway = "cw1", choices = mapOf("Variant" to "Slim")), server.resolved)
+    onNodeWithContentDescription("Body color").performClick()
+    waitForIdle()
+    onAllNodesWithTextCompat("Gold").onLast().performClick()
+    waitForIdle()
+    val asked = ResolveRequest(colorway = "cw1", choices = mapOf("Variant" to "Slim", "Body color" to "c2"))
+    assertEquals(asked, server.resolved)
+    shot("18-print-choices")
+
+    // Slicing asks for the same, and the queue says what it was.
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    assertEquals(listOf(asked, asked), server.packaged)
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    assertEquals(2, onAllNodesWithTextCompat("Royal · Slim · Gold").fetchSemanticsNodes().size)
+
+    // Another colorway starts again from its own answers.
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Colorway: The defaults").performClick()
+    waitForIdle()
+    assertEquals(ResolveRequest(), server.resolved)
   }
 
   @Test
