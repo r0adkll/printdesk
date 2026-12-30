@@ -544,3 +544,24 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     for a P2S 0.4 seven built-in print settings and 73 built-in filaments,
     listed in half a second; all 33 of the owner's own presets read whole.
     Not checked: the screen against the real server.
+- **D67. The desktop app is one window of panes, not a stack of pages**
+  (2026-12-30, owner's choice of direction A from three drawn on a design
+  canvas).
+  - A toolbar across the top that is also the window's drag handle, with
+    the window's own buttons at its start: where you are, what is going on,
+    Reload, and the one main action of the screen in front (Cmd-Return).
+  - A sidebar that never leaves: Projects, Queue, Presets, then the
+    projects themselves, and the server with Disconnect at the bottom.
+  - A project is a stage (the preview) over a table of its jobs, with an
+    inspector on the right for the colorway and what follows from it:
+    colors before slicing, what to load and in which position after.
+  - Sliced jobs go into a queue that lasts while the app runs, so leaving
+    a project no longer loses them. They can be sent from the project or
+    from the Queue. The queue is not kept across restarts.
+  - Projects are a list with columns, not cards.
+  - A status bar names the slicer's preset release and how jobs are sent.
+  - Screens fill the toolbar through `Toolbar(...)`; none draws its own
+    header or back button.
+  - Not done from the drawing: search and a command palette, per-project
+    color marks in the sidebar, and sortable columns. Type and color are
+    unchanged; only the layout moved.

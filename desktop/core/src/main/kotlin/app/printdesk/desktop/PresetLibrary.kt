@@ -28,6 +28,9 @@ data class MachinePresets(val machine: LocalPreset, val process: List<LocalPrese
  * its internal parents and templates are not.
  */
 class PresetLibrary(private val sync: PresetSync) {
+  /** The slicer's built-in presets' release, such as "BBL 02.09.00.93". */
+  val version: String get() = sync.systemBase
+
   private val source = sync.presets
   private val compatible = HashMap<PresetName, List<String>?>()
 

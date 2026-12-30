@@ -2,6 +2,16 @@ package app.printdesk.desktop.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import app.printdesk.desktop.app.screens.QueuePresenter
+import app.printdesk.desktop.app.screens.QueueScreen
+import app.printdesk.desktop.app.screens.QueueUi
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -90,6 +100,7 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       ProjectsScreen -> ProjectsPresenter(navigator, services)
       is ProjectScreen -> ProjectPresenter(screen, navigator, services)
       PresetsScreen -> PresetsPresenter(navigator, services)
+      QueueScreen -> QueuePresenter(navigator, services)
       else -> null
     }
   })
@@ -99,15 +110,20 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       ProjectsScreen -> ui<ProjectsScreen.State> { state, modifier -> ProjectsUi(state, modifier) }
       is ProjectScreen -> ui<ProjectScreen.State> { state, modifier -> ProjectUi(state, modifier) }
       PresetsScreen -> ui<PresetsScreen.State> { state, modifier -> PresetsUi(state, modifier) }
+      QueueScreen -> ui<QueueScreen.State> { state, modifier -> QueueUi(state, modifier) }
       else -> null
     }
   })
   .build()
 
+/**
+ * The whole window (D67): a toolbar across the top, the app's places down the side, the screen in
+ * front in the middle, and a status bar. [titleBar] wraps the toolbar so the real window can make
+ * it the handle the window is dragged by.
+ */
 @Composable
-fun App(circuit: Circuit, services: Services) {
-  // A saved connection is trusted at launch; if the server refuses it, the projects screen says so
-  // and offers Disconnect.
+fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable () -> Unit) -> Unit = { it() }) {
+  // A saved connection is trusted at launch; if the server refuses it, the projects screen says so.
   val start = remember {
     val saved = services.store.load()
     if (saved != null) {
@@ -117,11 +133,32 @@ fun App(circuit: Circuit, services: Services) {
       ConnectScreen
     }
   }
-  Box(Modifier.fillMaxSize().background(Ink.ground)) {
+  LaunchedEffect(Unit) {
+    services.slicerNote = withContext(services.io) {
+      try {
+        "Bambu Studio presets: ${services.library().version}"
+      } catch (e: Exception) {
+        e.message ?: "Bambu Studio was not found"
+      }
+    }
+  }
+  CompositionLocalProvider(LocalChrome provides services.chrome) {
     CircuitCompositionLocals(circuit) {
       val backStack = rememberSaveableBackStack(root = start)
       val navigator = rememberCircuitNavigator(backStack) {}
-      NavigableCircuitContent(navigator, backStack)
+      Column(Modifier.fillMaxSize().background(Ink.ground)) {
+        titleBar { TitleBar(services, navigator) }
+        Divider()
+        Row(Modifier.weight(1f)) {
+          if (services.session != null) {
+            Sidebar(services, navigator, backStack.topRecord?.screen)
+            Divider(vertical = true)
+          }
+          Box(Modifier.weight(1f).fillMaxHeight()) { NavigableCircuitContent(navigator, backStack) }
+        }
+        Divider()
+        StatusBar(services)
+      }
     }
   }
 }
@@ -129,9 +166,16 @@ fun App(circuit: Circuit, services: Services) {
 fun main() {
   val graph = createGraph<AppGraph>()
   application {
-    Window(onCloseRequest = ::exitApplication, title = "Printdesk", state = rememberWindowState(size = DpSize(1100.dp, 760.dp))) {
+    Window(onCloseRequest = ::exitApplication, title = "Printdesk", state = rememberWindowState(size = DpSize(1280.dp, 820.dp))) {
+      // The toolbar runs to the top edge, under the window's own buttons, as Mac apps do.
+      LaunchedEffect(Unit) {
+        window.minimumSize = java.awt.Dimension(1120, 640)
+        window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
+        window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
+        window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
+      }
       AppMenu(graph.services)
-      App(graph.circuit, graph.services)
+      App(graph.circuit, graph.services) { content -> WindowDraggableArea { content() } }
     }
   }
 }
@@ -146,6 +190,7 @@ private fun FrameWindowScope.AppMenu(services: Services) {
     }
     Menu("View") {
       Item("Reload", enabled = connected, shortcut = KeyShortcut(Key.R, meta = true), onClick = { services.commands.tryEmit(Command.Reload) })
+      Item("Do the Main Action", enabled = connected, shortcut = KeyShortcut(Key.Enter, meta = true), onClick = { services.commands.tryEmit(Command.Primary) })
       Item("Presets", enabled = connected, shortcut = KeyShortcut(Key.P, meta = true, shift = true), onClick = { services.commands.tryEmit(Command.Presets) })
       Item("Back to Projects", enabled = connected, shortcut = KeyShortcut(Key.LeftBracket, meta = true), onClick = { services.commands.tryEmit(Command.Back) })
     }

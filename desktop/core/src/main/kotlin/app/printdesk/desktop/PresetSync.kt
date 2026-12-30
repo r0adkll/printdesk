@@ -31,7 +31,7 @@ sealed interface SyncResult {
  * slicer's folders. Each preset is sent twice over: as the slicer stores it, and flattened against
  * the slicer's own system presets, which is the form a command-line slice needs.
  */
-class PresetSync(private val userRoot: File, private val systemRoot: File, private val systemBase: String) {
+class PresetSync(private val userRoot: File, private val systemRoot: File, val systemBase: String) {
   private val source = DirectoryPresetSource(listOf(userRoot), systemRoot)
   private val flattener = PresetFlattener(source)
 

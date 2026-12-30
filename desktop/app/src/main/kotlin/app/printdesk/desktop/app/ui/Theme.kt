@@ -10,6 +10,8 @@ import androidx.compose.ui.unit.sp
 object Ink {
   val ground = Color(0xFF101114)
   val raised = Color(0xFF17191D)
+  /** Side panes: a step below the ground's raised surfaces. */
+  val sunken = Color(0xFF14161A)
   val hover = Color(0xFF1E2126)
   val border = Color(0xFF282B32)
   val text = Color(0xFFECEDEE)
@@ -17,6 +19,8 @@ object Ink {
   val subtle = Color(0xFF6D727C)
   val accent = Color(0xFFC8F250)
   val onAccent = Color(0xFF14170A)
+  /** The accent as text on dark ground. */
+  val accentText = Color(0xFFDCFF7A)
   val ok = Color(0xFF6FD08C)
   val warn = Color(0xFFF2C14E)
   val danger = Color(0xFFF2705A)
@@ -27,7 +31,8 @@ object Type {
   val heading = TextStyle(color = Ink.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
   val body = TextStyle(color = Ink.text, fontSize = 13.sp)
   val muted = TextStyle(color = Ink.muted, fontSize = 13.sp)
-  val label = TextStyle(color = Ink.subtle, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+  val label = TextStyle(color = Color(0xFF8B909A), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+  val mono = TextStyle(color = Ink.text, fontSize = 12.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
 }
 
 object Space {

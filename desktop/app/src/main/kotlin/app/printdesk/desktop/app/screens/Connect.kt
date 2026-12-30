@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.app.Connection
 import app.printdesk.desktop.app.Services
+import app.printdesk.desktop.app.Toolbar
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
 import app.printdesk.desktop.app.ui.Card
@@ -100,6 +101,7 @@ class ConnectPresenter(private val navigator: Navigator, private val services: S
 
 @Composable
 fun ConnectUi(state: ConnectScreen.State, modifier: Modifier = Modifier) {
+  Toolbar("Printdesk")
   Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Card(Modifier.width(420.dp)) {
       Column(Modifier.padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {

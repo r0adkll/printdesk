@@ -1,17 +1,27 @@
 package app.printdesk.desktop.app.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import app.printdesk.desktop.app.Divider
+import app.printdesk.desktop.app.Toolbar
+import app.printdesk.desktop.app.ui.Ink
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,8 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.app.Command
 import app.printdesk.desktop.app.Services
-import app.printdesk.desktop.app.ui.Button
-import app.printdesk.desktop.app.ui.Card
 import app.printdesk.desktop.app.ui.Notice
 import app.printdesk.desktop.app.ui.Picture
 import app.printdesk.desktop.app.ui.PictureBox
@@ -75,6 +83,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
       try {
         val found = withContext(services.io) { session.api.projects() }
         projects = found
+        services.recent = found
         for (project in found) {
           withContext(services.io) { session.api.preview(project.id, null, ResolveRequest()) }?.let { pictures[project.id] = Picture(it) }
         }
@@ -86,7 +95,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
     val sink: (ProjectsScreen.Event) -> Unit = { event ->
       when (event) {
         is ProjectsScreen.Event.Open -> navigator.goTo(ProjectScreen(event.projectId))
-        ProjectsScreen.Event.Presets -> navigator.goTo(PresetsScreen)
+        ProjectsScreen.Event.Presets -> navigator.resetRoot(PresetsScreen)
         ProjectsScreen.Event.Reload -> load++
         ProjectsScreen.Event.Disconnect -> {
           services.store.forget()
@@ -100,8 +109,8 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
         when (command) {
           Command.Reload -> sink(ProjectsScreen.Event.Reload)
           Command.Disconnect -> sink(ProjectsScreen.Event.Disconnect)
-          Command.Presets -> navigator.goTo(PresetsScreen)
-          Command.Back -> Unit
+          Command.Presets -> navigator.resetRoot(PresetsScreen)
+          Command.Back, Command.Primary -> Unit
         }
       }
     }
@@ -111,34 +120,41 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
 
 @Composable
 fun ProjectsUi(state: ProjectsScreen.State, modifier: Modifier = Modifier) {
-  Column(modifier.fillMaxSize().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-      Column(Modifier.weight(1f)) {
-        Text("Projects", style = Type.title)
-        Text(state.server, style = Type.muted)
-      }
-      Button("Presets", { state.eventSink(ProjectsScreen.Event.Presets) })
-      Button("Reload", { state.eventSink(ProjectsScreen.Event.Reload) })
-      Button("Disconnect", { state.eventSink(ProjectsScreen.Event.Disconnect) })
-    }
-    state.error?.let { Notice(listOf(it), Tone.Bad) }
+  Toolbar("Projects")
+  Column(modifier.fillMaxSize()) {
+    state.error?.let { Notice(listOf(it), Tone.Bad, Modifier.padding(Space.l)) }
     when {
-      state.projects == null && state.error == null -> Text("Loading…", style = Type.muted)
-      state.projects?.isEmpty() == true -> Notice(listOf("No projects yet. Import a slicer file in the web app, and it will show up here."), Tone.Plain)
-      else -> LazyVerticalGrid(
-        columns = GridCells.Adaptive(220.dp),
-        horizontalArrangement = Arrangement.spacedBy(Space.l),
-        verticalArrangement = Arrangement.spacedBy(Space.l),
-        contentPadding = PaddingValues(bottom = Space.xl),
-      ) {
-        items(state.projects.orEmpty(), key = { it.id }) { project ->
-          val version = project.versions.last()
-          Card(Modifier.clickable(onClickLabel = "Open ${project.name}") { state.eventSink(ProjectsScreen.Event.Open(project.id)) }) {
-            PictureBox(state.pictures[project.id], project.name, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
-            Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-              Text(project.name, style = Type.heading, maxLines = 1)
-              Text("${count(version.jobs.size, "job")} · ${count(version.slots.size, "slot")} · v${version.number}", style = Type.muted, maxLines = 1)
+      state.projects == null && state.error == null -> Text("Loading…", Modifier.padding(Space.l), style = Type.muted)
+      state.projects?.isEmpty() == true -> Notice(listOf("No projects yet. Import a slicer file in the web app, and it will show up here."), Tone.Plain, Modifier.padding(Space.l))
+      else -> {
+        Row(Modifier.fillMaxWidth().background(Ink.sunken).padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+          Text("NAME", Modifier.weight(1f).padding(start = 56.dp), style = Type.label)
+          Text("JOBS", Modifier.width(70.dp), style = Type.label)
+          Text("SLOTS", Modifier.width(70.dp), style = Type.label)
+          Text("COLORWAYS", Modifier.width(100.dp), style = Type.label)
+          Text("VERSION", Modifier.width(70.dp), style = Type.label)
+        }
+        Divider()
+        LazyColumn {
+          items(state.projects.orEmpty(), key = { it.id }) { project ->
+            val version = project.versions.last()
+            val interaction = remember(project.id) { MutableInteractionSource() }
+            val hovered by interaction.collectIsHoveredAsState()
+            Row(
+              Modifier.fillMaxWidth().background(if (hovered) Ink.hover else Color.Transparent).hoverable(interaction)
+                .clickable(onClickLabel = "Open ${project.name}") { state.eventSink(ProjectsScreen.Event.Open(project.id)) }
+                .padding(horizontal = Space.l, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+              PictureBox(state.pictures[project.id], project.name, Modifier.size(44.dp))
+              Text(project.name, Modifier.weight(1f), style = Type.body.copy(fontWeight = FontWeight.Medium), maxLines = 1)
+              Text(version.jobs.size.toString(), Modifier.width(70.dp))
+              Text(version.slots.size.toString(), Modifier.width(70.dp), style = Type.muted)
+              Text(if (project.colorways.isEmpty()) "None" else project.colorways.size.toString(), Modifier.width(100.dp), style = Type.muted)
+              Text("v${version.number}", Modifier.width(70.dp), style = Type.mono.copy(color = Ink.muted))
             }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
           }
         }
       }

@@ -243,7 +243,8 @@ test("deleting: refused while something depends on it, with the reason; done onc
 
 test("API tokens are listed, and making one needs a person signed in through the provider", async ({ page }) => {
   await signedIn(page, "/tokens");
-  await expect(page.getByText("e2e", { exact: true })).toBeVisible();
+  // The token's own row, by its delete control: the name alone also shows as who is signed in.
+  await expect(page.getByRole("button", { name: "Delete e2e" })).toBeVisible();
 
   // These tests sign in with a token, and a token may not make tokens.
   await page.getByLabel("Name of the new token").fill("Desktop app");
