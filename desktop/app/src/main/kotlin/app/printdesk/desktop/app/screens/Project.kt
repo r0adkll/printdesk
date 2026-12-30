@@ -475,7 +475,7 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
             Swatch(slot.color?.hex ?: "")
             if (option != null && offered.size > 1) {
               // More than one to choose from: this run can have another, without a colorway for it.
-              Box(Modifier.weight(1f)) { Select("${slot.name} color", offered.map { it.id to it.name }, slot.color?.id ?: "", { state.eventSink(ProjectScreen.Event.Choose(option.name, it)) }, labelled = false) }
+              Box(Modifier.weight(1f)) { ColorPick("${slot.name} color", offered, state.setup?.materials.orEmpty(), state.picks[option.name] ?: slot.color?.id) { state.eventSink(ProjectScreen.Event.Choose(option.name, it)) } }
             } else {
               Text(slot.color?.name ?: "no color yet", Modifier.weight(1f), maxLines = 1)
             }

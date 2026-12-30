@@ -168,7 +168,6 @@ private fun Part.isIn(project: Project, version: ProjectVersion) = when (this) {
   is Part.Choice -> project.options.any { it.kind == OptionKind.SHAPE && it.name == name }
 }
 
-private fun shade(hex: String): Color = hex.removePrefix("#").takeIf { it.length == 6 }?.toLongOrNull(16)?.let { Color(0xFF000000 or it) } ?: Ink.hover
 
 /** One part of the project in the left-hand list, with what it still needs. */
 @Composable
@@ -218,7 +217,10 @@ private fun SlotPane(slot: String, project: Project, setup: ProjectScreen.Setup,
   }
   if (option == null) return
   Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-    Select("DEFAULT COLOR", offered.map { it.id to it.name }, option.defaultColor ?: "", { sink(Event.Default(slot, it)) })
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+      Text("DEFAULT COLOR", style = Type.label)
+      ColorPick("Default color", offered, setup.materials, option.defaultColor) { sink(Event.Default(slot, it)) }
+    }
     Text("used when a colorway does not say", Modifier.padding(bottom = 7.dp), style = Type.muted)
   }
   Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -236,7 +238,7 @@ private fun SlotPane(slot: String, project: Project, setup: ProjectScreen.Setup,
             .clickable(role = Role.Checkbox) { sink(Event.ToggleColor(slot, color.id)) }
             .semantics { contentDescription = (if (on) "Offered: " else "Left out: ") + color.name },
         ) {
-          Box(Modifier.fillMaxWidth().height(26.dp).background(shade(color.hex)))
+          Box(Modifier.fillMaxWidth().height(26.dp).background(paint(color.hex)))
           Column(Modifier.fillMaxWidth().background(Ink.raised).padding(horizontal = 8.dp, vertical = 5.dp)) {
             Text(color.name, maxLines = 1)
             Text(if (!on) "left out" else if (byHand) "picked by hand" else setup.materials.firstOrNull { it.id == color.materialId }?.name ?: "", style = Type.label, maxLines = 1)
@@ -311,23 +313,10 @@ private fun ColorwayPane(colorway: Colorway?, project: Project, state: ProjectSc
   for (option in project.options) {
     if (option.kind == OptionKind.COLOR) {
       val offered = option.offered(setup.colors).sortedBy { it.name.lowercase() }
-      Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-          Text(option.slot ?: option.name, style = Type.heading)
-          Text(offered.firstOrNull { it.id == choices[option.name] }?.name ?: "not chosen", style = Type.muted)
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          for (color in offered) {
-            val on = color.id == choices[option.name]
-            val shape = RoundedCornerShape(7.dp)
-            Box(
-              Modifier.size(30.dp).clip(shape).border(2.dp, if (on) Ink.accent else Color.Transparent, shape).padding(3.dp)
-                .clip(RoundedCornerShape(5.dp)).background(shade(color.hex)).border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(5.dp))
-                .clickable(role = Role.RadioButton) { choices = choices + (option.name to color.id) }
-                .semantics { selected = on; contentDescription = "${option.slot}: ${color.name}" },
-            )
-          }
-        }
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Text(option.slot ?: option.name, Modifier.width(120.dp), style = Type.heading, maxLines = 1)
+        ColorPick(option.name, offered, setup.materials, choices[option.name]) { choices = choices + (option.name to it) }
+        Text(if (offered.size == 1) "the only color it offers" else "one of ${offered.size}", style = Type.muted)
       }
     } else {
       Select(option.name.uppercase(), option.choices.map { it.name to it.name }, choices[option.name] ?: "", { choices = choices + (option.name to it) })

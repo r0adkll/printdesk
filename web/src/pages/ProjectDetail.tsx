@@ -6,8 +6,9 @@ import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Check, CircleCheck, Plus, Trash2 } from "lucide-react";
-import { api, colorLabel, offeredBy } from "@/lib/api";
+import { api, offeredBy } from "@/lib/api";
 import type { Color, Colorway, Job, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution } from "@/lib/api";
+import { ColorPick } from "@/components/ColorPicker";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Preview, Select, Swatch } from "@/components/ui";
 
 const DEFAULTS = "";
@@ -343,13 +344,11 @@ function SlotPane({ slot, options, colors, materials, onEdit }: { slot: string; 
       </div>
       {option && (
         <>
-          <label className="flex flex-wrap items-center gap-3 text-sm font-medium">
+          <div className="flex flex-wrap items-center gap-3 text-sm font-medium">
             Default
-            <Select value={option.defaultColor ?? ""} onChange={(e) => setDefault(e.target.value)} aria-label={`Default color for ${slot}`} className="font-normal">
-              {offered.map((color) => <option key={color.id} value={color.id}>{colorLabel(color, materials)}</option>)}
-            </Select>
+            <ColorPick label={`Default color for ${slot}`} colors={offered} materials={materials} chosen={option.defaultColor} onPick={setDefault} />
             <span className="font-normal text-subtle">used when a colorway does not say</span>
-          </label>
+          </div>
           <div>
             <div className="mb-2 flex flex-wrap items-baseline gap-3"><span className="text-sm font-medium">Colors offered</span><span className="text-sm text-muted">click one to leave it out of this project</span></div>
             <div role="group" aria-label={`Colors offered for ${slot}`} className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
@@ -530,21 +529,11 @@ function ColorwayPane({ project, colors, materials, colorway, stamp, onSave, onD
       </div>
       {project.options.map((option) => {
         const offered = offeredBy(option, colors);
-        const chosen = colors.find((color) => color.id === choices[option.name]);
         return option.kind === "COLOR" ? (
-          <div key={option.name}>
-            <div className="mb-1.5 flex flex-wrap items-baseline gap-2 text-sm"><span className="font-medium">{option.slot}</span><span className="text-muted">{colorLabel(chosen, materials)}</span></div>
-            <div role="radiogroup" aria-label={option.name} className="flex flex-wrap gap-1.5">
-              {offered.map((color) => (
-                <button
-                  key={color.id} type="button" role="radio" aria-checked={color.id === choices[option.name]} aria-label={color.name} title={colorLabel(color, materials)}
-                  onClick={() => setChoices({ ...choices, [option.name]: color.id })}
-                  className={clsx("size-8 rounded-lg border-2", color.id === choices[option.name] ? "border-accent" : "border-transparent hover:border-subtle")}
-                >
-                  <span aria-hidden className="block size-full rounded-md border border-white/30" style={{ background: color.hex }} />
-                </button>
-              ))}
-            </div>
+          <div key={option.name} className="flex flex-wrap items-center gap-3 text-sm font-medium">
+            <span className="w-28 truncate">{option.slot}</span>
+            <ColorPick label={option.name} colors={offered} materials={materials} chosen={choices[option.name]} onPick={(colorId) => setChoices({ ...choices, [option.name]: colorId })} />
+            <span className="font-normal text-subtle">{offered.length === 1 ? "the only color it offers" : `one of ${offered.length}`}</span>
           </div>
         ) : (
           <label key={option.name} className="flex flex-wrap items-center gap-3 text-sm font-medium">
