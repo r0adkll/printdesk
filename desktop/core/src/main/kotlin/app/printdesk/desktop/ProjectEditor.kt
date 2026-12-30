@@ -8,7 +8,6 @@ import app.printdesk.model.Project
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.Recipe
 import app.printdesk.model.SaveColorway
-import app.printdesk.model.ShapeChoice
 import app.printdesk.model.offered
 
 /**
@@ -79,17 +78,15 @@ fun List<ProjectOption>.withDefault(slot: String, colorId: String): OptionEdit {
 /** The choice between jobs that decides whether [job] prints, if there is one. */
 fun List<ProjectOption>.deciding(job: String): ProjectOption? = firstOrNull { option -> option.kind == OptionKind.SHAPE && option.choices.any { job in it.jobs } }
 
-/** True for a choice that only makes [job] optional: print it, or not. */
-fun ProjectOption.onlyOptional(job: String) = choices.size == 2 && choices.any { it.jobs == listOf(job) } && choices.any { it.jobs.isEmpty() }
-
-/** Makes [job] part of every run, or something a colorway can leave out. */
-fun List<ProjectOption>.optional(job: String, optional: Boolean): OptionEdit {
-  val deciding = deciding(job)
-  return when {
-    deciding != null && !deciding.onlyOptional(job) -> OptionEdit.Refuse("Whether $job prints is decided by the choice '${deciding.name}'.")
-    optional && deciding == null ->
-      OptionEdit.Save(this + ProjectOption(job, OptionKind.SHAPE, choices = listOf(ShapeChoice("With $job", listOf(job)), ShapeChoice("Without $job", emptyList())), defaultChoice = "With $job"))
-    !optional && deciding != null -> OptionEdit.Save(this - deciding)
-    else -> OptionEdit.Save(this)
+/**
+ * Puts [choice], a choice between jobs, among the options: in place of the one named [replacing],
+ * or as a new one. A job answers to one choice only.
+ */
+fun List<ProjectOption>.withChoice(choice: ProjectOption, replacing: String?): OptionEdit {
+  if (any { it.name == choice.name && it.name != replacing }) return OptionEdit.Refuse("There is already an option named '${choice.name}'.")
+  val others = filter { it.kind == OptionKind.SHAPE && it.name != replacing }
+  for (job in choice.choices.flatMap { it.jobs }.distinct()) {
+    others.deciding(job)?.let { return OptionEdit.Refuse("$job is already decided by the choice '${it.name}'.") }
   }
+  return OptionEdit.Save(if (replacing == null) this + choice else map { if (it.name == replacing) choice else it })
 }

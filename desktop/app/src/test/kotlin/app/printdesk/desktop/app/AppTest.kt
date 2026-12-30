@@ -66,6 +66,7 @@ import app.printdesk.model.SaveColorway
 import app.printdesk.model.ShapeChoice
 import app.printdesk.model.offered
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.performScrollTo
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -542,37 +543,63 @@ class AppTest {
   }
 
   @Test
-  fun `set up, a job is given its recipe and made optional`() = runComposeUiTest {
+  fun `set up, a job is given its recipe, and a choice between jobs is a grid of ticks`() = runComposeUiTest {
     val server = FakeServer()
     setUp(server)
     onNodeWithContentDescription("Job Inserts").performClick()
     waitForIdle()
     assertEquals(2, onAllNodesWithTextCompat("needs a recipe").fetchSemanticsNodes().size)
-
     onNodeWithContentDescription("RECIPE").performClick()
     waitForIdle()
     onNodeWithText("TPU insert").performClick()
     waitForIdle()
     assertEquals(mapOf("Inserts" to "r2"), server.project.jobRecipes)
-    assertEquals(1, onAllNodesWithTextCompat("needs a recipe").fetchSemanticsNodes().size)
+    onNodeWithText("In every run. To print it only for some variants, add a choice between jobs.").assertExists()
 
-    onNodeWithText("Optional").performClick()
+    // A choice: two alternatives to name, and a tick where a job prints.
+    onNodeWithText("New choice").performClick()
     waitForIdle()
-    val choice = server.project.options.single()
-    assertEquals(listOf(ShapeChoice("With Inserts", listOf("Inserts")), ShapeChoice("Without Inserts", emptyList())), choice.choices)
-    assertEquals("With Inserts", choice.defaultChoice)
-    onNodeWithText("Plate 2 · not always printed").assertExists()
-    shot("16-setup-job")
+    onNodeWithText("Add choice").assertIsNotEnabled()
+    assertEquals(2, onAllNodesWithTextCompat("prints every time").fetchSemanticsNodes().size)
+    onNodeWithContentDescription("Name of the choice").performTextInput("Variant")
+    onNodeWithContentDescription("Alternative 1").performTextInput("Carts")
+    onNodeWithContentDescription("Alternative 2").performTextInput("Slim")
+    onNodeWithContentDescription("Not ticked: Inserts for alternative 1").performScrollTo().performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Ticked: Inserts for alternative 1").assertExists()
+    assertEquals(1, onAllNodesWithTextCompat("prints every time").fetchSemanticsNodes().size)
+    shot("16-setup-choice")
+    onNodeWithText("Add choice").performClick()
+    waitForIdle()
 
-    onNodeWithText("Always").performClick()
+    val variant = ProjectOption("Variant", OptionKind.SHAPE, choices = listOf(ShapeChoice("Carts", listOf("Inserts")), ShapeChoice("Slim", emptyList())), defaultChoice = "Carts")
+    assertEquals(listOf(variant), server.project.options)
+    onNodeWithContentDescription("Choice Variant").assertIsSelected()
+    onNodeWithText("Plate 2 · not always printed").assertExists()
+
+    // A third alternative, made the default; and the job says which it prints for.
+    onNodeWithText("Add an alternative").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Alternative 3").performTextInput("Deep Logo")
+    // In a narrow window the third column is reached by scrolling the grid sideways.
+    onNodeWithContentDescription("Not ticked: Inserts for alternative 3").performScrollTo().performClick()
+    onAllNodesWithTextCompat("Default").onLast().performScrollTo().performClick()
+    waitForIdle()
+    onNodeWithText("Save choice").performClick()
+    waitForIdle()
+    assertEquals(variant.copy(choices = variant.choices + ShapeChoice("Deep Logo", listOf("Inserts")), defaultChoice = "Deep Logo"), server.project.options.single())
+    onNodeWithContentDescription("Job Inserts").performClick()
+    waitForIdle()
+    onNodeWithText("Only for Carts or Deep Logo, of the choice “Variant”.").assertExists()
+
+    // Deleting it takes a second press, and the job prints every time again.
+    onNodeWithText("Open Variant").performClick()
+    waitForIdle()
+    onNodeWithText("Delete choice").performClick()
+    waitForIdle()
+    onNodeWithText("Really delete Variant?").performClick()
     waitForIdle()
     assertEquals(emptyList(), server.project.options)
-    // No recipe again.
-    onNodeWithContentDescription("RECIPE").performClick()
-    waitForIdle()
-    onNodeWithText("None").performClick()
-    waitForIdle()
-    assertEquals(emptyMap(), server.project.jobRecipes)
   }
 
   @Test
