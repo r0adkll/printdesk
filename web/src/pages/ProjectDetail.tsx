@@ -23,6 +23,8 @@ const shapeOf = (options: ProjectOption[], job: string) => options.find((option)
 /** A choice that only makes one job optional: print it, or not. */
 const isOptionalOnly = (option: ProjectOption, job: string) =>
   option.choices.length === 2 && option.choices.some((choice) => choice.jobs.length === 1 && choice.jobs[0] === job) && option.choices.some((choice) => choice.jobs.length === 0);
+/** A change to the options, given the latest ones: the new options, why it cannot be done, or null for none. */
+type Edit = (options: ProjectOption[]) => ProjectOption[] | string | null;
 const blank = { slot: null, materials: [], excludedColors: [], allowedColors: [], defaultColor: null, choices: [], defaultChoice: null };
 
 export function ProjectDetail() {
@@ -68,7 +70,16 @@ export function ProjectDetail() {
     });
     return queue.current;
   };
-  const saveOptions = (next: ProjectOption[]) => change(() => api.saveOptions(id, next));
+  /**
+   * Changes the options, worked out from what the server has now and not from what this page last
+   * drew: two quick changes must not undo each other. [edit] answers the new options, a reason it
+   * cannot be done, or null for no change.
+   */
+  const editOptions = (edit: Edit) => change(async () => {
+    const result = edit((await api.project(id)).options);
+    if (typeof result === "string") throw new Error(result);
+    if (result) await api.saveOptions(id, result);
+  });
   const pick = (next: Picked) => { setRefusal(null); setPicked(next); if (next.kind === "colorway") setChecked(next.key); };
 
   const first: Picked = version.slots.length > 0 ? { kind: "slot", key: version.slots[0].name } : { kind: "project" };
@@ -139,7 +150,7 @@ export function ProjectDetail() {
         <div className="flex min-w-0 flex-col gap-4">
           {refusal && <Notice tone="danger">{refusal}</Notice>}
           {showing.kind === "slot" && (
-            <SlotPane key={showing.key} slot={showing.key} options={data.options} colors={colors.data} materials={materials.data} onSave={saveOptions} onRefuse={setRefusal} />
+            <SlotPane key={showing.key} slot={showing.key} options={data.options} colors={colors.data} materials={materials.data} onEdit={editOptions} />
           )}
           {showing.kind === "job" && (
             <JobPane
@@ -150,7 +161,7 @@ export function ProjectDetail() {
                 else next[showing.key] = recipeId;
                 await api.saveJobRecipes(id, next);
               })}
-              onSave={saveOptions} onOpenChoice={(name) => pick({ kind: "choice", key: name })}
+              onEdit={editOptions} onOpenChoice={(name) => pick({ kind: "choice", key: name })}
             />
           )}
           {(showing.kind === "choice" || showing.kind === "new-choice") && (
@@ -158,9 +169,9 @@ export function ProjectDetail() {
               key={showing.kind === "choice" ? showing.key : "new"} option={showing.kind === "choice" ? shapes.find((option) => option.name === showing.key) : undefined} version={version}
               onSave={async (option, replacing) => {
                 // Turn to it only once it is really there; a refused one stays in the form as typed.
-                if (await saveOptions(replacing ? data.options.map((each) => (each.name === replacing ? option : each)) : [...data.options, option])) setPicked({ kind: "choice", key: option.name });
+                if (await editOptions((options) => (replacing ? options.map((each) => (each.name === replacing ? option : each)) : [...options, option]))) setPicked({ kind: "choice", key: option.name });
               }}
-              onDelete={(name) => saveOptions(data.options.filter((each) => each.name !== name))}
+              onDelete={(name) => editOptions((options) => options.filter((each) => each.name !== name))}
             />
           )}
           {(showing.kind === "colorway" || showing.kind === "new-colorway") && (
@@ -267,34 +278,41 @@ function Readiness({ resolution }: { resolution: Resolution }) {
 }
 
 /** A slot is printed in materials; it offers their colors, less the ones this project leaves out (D76). */
-function SlotPane({ slot, options, colors, materials, onSave, onRefuse }: { slot: string; options: ProjectOption[]; colors: Color[]; materials: Material[]; onSave: (next: ProjectOption[]) => Promise<unknown>; onRefuse: (why: string) => void }) {
+function SlotPane({ slot, options, colors, materials, onEdit }: { slot: string; options: ProjectOption[]; colors: Color[]; materials: Material[]; onEdit: (edit: Edit) => Promise<unknown> }) {
   const option = colorOption(options, slot);
   const offered = option ? offeredBy(option, colors) : [];
   // Everything that could be offered: the materials' colors, left out or not, and any picked one by one.
   const shown = option ? colors.filter((color) => (color.materialId && option.materials.includes(color.materialId)) || option.allowedColors.includes(color.id)) : [];
   const materialName = (color: Color) => materials.find((material) => material.id === color.materialId)?.name;
 
-  /** Saves the option with a default that is still among what it offers; with nothing left to offer, the slot has no option. */
-  const put = (next: ProjectOption) => {
+  /** Puts [next] in place of the slot's option, with a default still among what it offers; with nothing left to offer, the slot has no option. */
+  const put = (latest: ProjectOption[], next: ProjectOption) => {
+    const current = colorOption(latest, slot);
     const still = offeredBy(next, colors);
-    const others = options.filter((each) => each !== option);
-    if (still.length === 0) return void onSave(others);
-    const defaultColor = still.some((color) => color.id === next.defaultColor) ? next.defaultColor : still[0].id;
-    void onSave(option ? options.map((each) => (each === option ? { ...next, defaultColor } : each)) : [...options, { ...next, defaultColor }]);
+    if (still.length === 0) return latest.filter((each) => each !== current);
+    const fixed = { ...next, defaultColor: still.some((color) => color.id === next.defaultColor) ? next.defaultColor : still[0].id };
+    return current ? latest.map((each) => (each === current ? fixed : each)) : [...latest, fixed];
   };
-  const toggleMaterial = (material: Material) => {
-    const has = option?.materials.includes(material.id) ?? false;
-    if (!has && !colors.some((color) => color.materialId === material.id)) return onRefuse(`${material.name} has no colors yet. Add some under Materials first.`);
-    const base: ProjectOption = option ?? { ...blank, name: `${slot} color`, kind: "COLOR", slot };
-    put({ ...base, materials: has ? base.materials.filter((each) => each !== material.id) : [...base.materials, material.id] });
-  };
-  const toggleColor = (color: Color) => {
-    if (!option) return;
-    const isOffered = offered.some((each) => each.id === color.id);
-    if (isOffered && offered.length === 1) return onRefuse("A slot has to offer at least one color.");
-    if (option.allowedColors.includes(color.id)) return put({ ...option, allowedColors: option.allowedColors.filter((each) => each !== color.id) });
-    put({ ...option, excludedColors: isOffered ? [...option.excludedColors, color.id] : option.excludedColors.filter((each) => each !== color.id) });
-  };
+  const toggleMaterial = (material: Material) => void onEdit((latest) => {
+    const current = colorOption(latest, slot);
+    const has = current?.materials.includes(material.id) ?? false;
+    if (!has && !colors.some((color) => color.materialId === material.id)) return `${material.name} has no colors yet. Add some under Materials first.`;
+    const base: ProjectOption = current ?? { ...blank, name: `${slot} color`, kind: "COLOR", slot };
+    return put(latest, { ...base, materials: has ? base.materials.filter((each) => each !== material.id) : [...base.materials, material.id] });
+  });
+  const toggleColor = (color: Color) => void onEdit((latest) => {
+    const current = colorOption(latest, slot);
+    if (!current) return null;
+    const now = offeredBy(current, colors);
+    const isOffered = now.some((each) => each.id === color.id);
+    if (isOffered && now.length === 1) return "A slot has to offer at least one color.";
+    if (current.allowedColors.includes(color.id)) return put(latest, { ...current, allowedColors: current.allowedColors.filter((each) => each !== color.id) });
+    return put(latest, { ...current, excludedColors: isOffered ? [...current.excludedColors, color.id] : current.excludedColors.filter((each) => each !== color.id) });
+  });
+  const setDefault = (colorId: string) => void onEdit((latest) => {
+    const current = colorOption(latest, slot);
+    return current ? put(latest, { ...current, defaultColor: colorId }) : null;
+  });
 
   return (
     <>
@@ -330,7 +348,7 @@ function SlotPane({ slot, options, colors, materials, onSave, onRefuse }: { slot
         <>
           <label className="flex flex-wrap items-center gap-3 text-sm font-medium">
             Default
-            <Select value={option.defaultColor ?? ""} onChange={(e) => put({ ...option, defaultColor: e.target.value })} aria-label={`Default color for ${slot}`} className="font-normal">
+            <Select value={option.defaultColor ?? ""} onChange={(e) => setDefault(e.target.value)} aria-label={`Default color for ${slot}`} className="font-normal">
               {offered.map((color) => <option key={color.id} value={color.id}>{colorLabel(color, materials)}</option>)}
             </Select>
             <span className="font-normal text-subtle">used when a colorway does not say</span>
@@ -363,15 +381,15 @@ function SlotPane({ slot, options, colors, materials, onSave, onRefuse }: { slot
 }
 
 /** A job: the recipe it prints with, and whether it prints every time. */
-function JobPane({ job, project, version, recipes, resolution, stamp, viewing, onRecipe, onSave, onOpenChoice }: {
+function JobPane({ job, project, version, recipes, resolution, stamp, viewing, onRecipe, onEdit, onOpenChoice }: {
   job: Job; project: Project; version: ProjectVersion; recipes: Recipe[]; resolution?: Resolution; stamp: string; viewing: string;
-  onRecipe: (recipeId: string) => void; onSave: (next: ProjectOption[]) => Promise<unknown>; onOpenChoice: (name: string) => void;
+  onRecipe: (recipeId: string) => void; onEdit: (edit: Edit) => Promise<unknown>; onOpenChoice: (name: string) => void;
 }) {
   const slotName = new Map(version.slots.map((slot) => [slot.id, slot.name]));
   const governing = shapeOf(project.options, job.name);
   const simple = governing && isOptionalOnly(governing, job.name);
   const would = resolution?.jobs.find((each) => each.name === job.name);
-  const makeOptional = () => onSave([...project.options, { ...blank, name: job.name, kind: "SHAPE", choices: [{ name: `With ${job.name}`, jobs: [job.name] }, { name: `Without ${job.name}`, jobs: [] }], defaultChoice: `With ${job.name}` }]);
+  const makeOptional = () => onEdit((latest) => shapeOf(latest, job.name) ? null : [...latest, { ...blank, name: job.name, kind: "SHAPE", choices: [{ name: `With ${job.name}`, jobs: [job.name] }, { name: `Without ${job.name}`, jobs: [] }], defaultChoice: `With ${job.name}` }]);
   return (
     <>
       <div className="flex flex-wrap gap-5">
@@ -406,7 +424,7 @@ function JobPane({ job, project, version, recipes, resolution, stamp, viewing, o
           ) : (
             <>
               <span role="group" aria-label={`When ${job.name} is printed`} className="inline-flex rounded-lg border border-border bg-bg p-0.5">
-                <button type="button" aria-pressed={!governing} onClick={() => governing && void onSave(project.options.filter((each) => each !== governing))} className={clsx("rounded-md px-3 py-1", !governing ? "bg-hover text-fg" : "text-muted")}>Always</button>
+                <button type="button" aria-pressed={!governing} onClick={() => governing && void onEdit((latest) => latest.filter((each) => each.name !== governing.name))} className={clsx("rounded-md px-3 py-1", !governing ? "bg-hover text-fg" : "text-muted")}>Always</button>
                 <button type="button" aria-pressed={!!governing} onClick={() => !governing && void makeOptional()} className={clsx("rounded-md px-3 py-1", governing ? "bg-hover text-fg" : "text-muted")}>Optional</button>
               </span>
               <span className="text-subtle">{governing ? "a colorway says whether to include it" : "part of every run"}</span>
