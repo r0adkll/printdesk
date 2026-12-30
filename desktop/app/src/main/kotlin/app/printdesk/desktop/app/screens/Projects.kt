@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.printdesk.desktop.app.Command
 import app.printdesk.desktop.app.Services
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.Card
@@ -81,7 +82,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
       }
     }
 
-    return ProjectsScreen.State(session.connection.server, projects, pictures.toMap(), error) { event ->
+    val sink: (ProjectsScreen.Event) -> Unit = { event ->
       when (event) {
         is ProjectsScreen.Event.Open -> navigator.goTo(ProjectScreen(event.projectId))
         ProjectsScreen.Event.Reload -> load++
@@ -92,6 +93,16 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
         }
       }
     }
+    LaunchedEffect(Unit) {
+      services.commands.collect { command ->
+        when (command) {
+          Command.Reload -> sink(ProjectsScreen.Event.Reload)
+          Command.Disconnect -> sink(ProjectsScreen.Event.Disconnect)
+          Command.Back -> Unit
+        }
+      }
+    }
+    return ProjectsScreen.State(session.connection.server, projects, pictures.toMap(), error, sink)
   }
 }
 

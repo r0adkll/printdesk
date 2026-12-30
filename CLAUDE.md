@@ -60,7 +60,8 @@ Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
 - Desktop app: `./gradlew :desktop:app:run` opens the window;
   `./gradlew :desktop:app:test` drives it off-screen and writes a picture of
   each screen to `desktop/app/build/screens`. Look at those after changing a
-  screen.
+  screen. `./gradlew :desktop:app:createDistributable` builds `Printdesk.app`
+  under `desktop/app/build/compose/binaries`.
 - `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
   module has no JVM-only code in `commonMain`.
 - `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:

@@ -8,6 +8,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyShortcut
+import androidx.compose.ui.window.FrameWindowScope
+import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -61,7 +65,8 @@ interface AppGraph {
       apiFor = { HttpPrintdeskApi(it.server, it.token) },
       slicer = slicer,
       driver = driver,
-      store = ConnectionStore(File(home, "Library/Application Support/Printdesk/connection.json")),
+      // -Dprintdesk.connectionFile points a development run at its own file.
+      store = ConnectionStore(File(System.getProperty("printdesk.connectionFile") ?: File(home, "Library/Application Support/Printdesk/connection.json").path)),
       workRoot = File(home, "Library/Caches/Printdesk"),
       io = Dispatchers.IO,
     )
@@ -117,7 +122,23 @@ fun main() {
   val graph = createGraph<AppGraph>()
   application {
     Window(onCloseRequest = ::exitApplication, title = "Printdesk", state = rememberWindowState(size = DpSize(1100.dp, 760.dp))) {
+      AppMenu(graph.services)
       App(graph.circuit, graph.services)
+    }
+  }
+}
+
+/** The menu bar (D42). Items that need a connection are off until there is one. */
+@Composable
+private fun FrameWindowScope.AppMenu(services: Services) {
+  val connected = services.session != null
+  MenuBar {
+    Menu("File") {
+      Item("Disconnect from Server", enabled = connected, onClick = { services.commands.tryEmit(Command.Disconnect) })
+    }
+    Menu("View") {
+      Item("Reload", enabled = connected, shortcut = KeyShortcut(Key.R, meta = true), onClick = { services.commands.tryEmit(Command.Reload) })
+      Item("Back to Projects", enabled = connected, shortcut = KeyShortcut(Key.LeftBracket, meta = true), onClick = { services.commands.tryEmit(Command.Back) })
     }
   }
 }
