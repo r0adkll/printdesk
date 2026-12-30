@@ -3236,6 +3236,18 @@
           "updatedAtEpochMillis": {
             "type": "integer",
             "format": "int64"
+          },
+          "compatiblePrinters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "answersTo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -3245,7 +3257,9 @@
           "flavor",
           "latestVersion",
           "systemBase",
-          "updatedAtEpochMillis"
+          "updatedAtEpochMillis",
+          "compatiblePrinters",
+          "answersTo"
         ]
       },
       "PresetKind": {

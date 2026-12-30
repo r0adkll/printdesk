@@ -17,6 +17,16 @@ data class Preset(
   /** The slicer release whose system presets the latest version was flattened against. */
   val systemBase: String,
   val updatedAtEpochMillis: Long,
+  /**
+   * The machine presets a filament or process preset says it is for, by name. Empty means it
+   * names none, which slicers read as "any".
+   */
+  val compatiblePrinters: List<String> = emptyList(),
+  /**
+   * For a machine preset: the names other presets may know it by, which are its own name and the
+   * built-in preset it was made from. Empty for other kinds.
+   */
+  val answersTo: List<String> = emptyList(),
 )
 
 @Serializable

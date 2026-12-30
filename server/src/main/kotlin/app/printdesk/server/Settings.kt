@@ -1,5 +1,8 @@
 package app.printdesk.server
 
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
 import app.printdesk.model.Color
 import app.printdesk.model.Job
 import app.printdesk.model.Material
@@ -70,7 +73,18 @@ class Settings(
   fun preset(id: String): Preset? {
     val row = q.presetById(id).executeAsOneOrNull() ?: return null
     val latest = q.latestVersion(id).executeAsOne()
-    return Preset(row.id, PresetKind.valueOf(row.kind), row.name, row.flavor, latest.number.toInt(), latest.system_base, latest.created_at)
+    val kind = PresetKind.valueOf(row.kind)
+    val flattened = Json.parseToJsonElement(latest.flattened_json) as? JsonObject ?: JsonObject(emptyMap())
+    fun strings(key: String) = when (val value = flattened[key]) {
+      is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+      is JsonPrimitive -> listOfNotNull(value.contentOrNull)
+      else -> emptyList()
+    }.filter { it.isNotBlank() }
+    return Preset(
+      row.id, kind, row.name, row.flavor, latest.number.toInt(), latest.system_base, latest.created_at,
+      compatiblePrinters = if (kind == PresetKind.MACHINE) emptyList() else strings("compatible_printers"),
+      answersTo = if (kind == PresetKind.MACHINE) (listOf(row.name) + strings("inherits")).distinct() else emptyList(),
+    )
   }
 
   fun presetVersion(id: String, number: Int): PresetVersion? =
