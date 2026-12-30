@@ -29,6 +29,12 @@ export type Recipe = Schemas["Recipe"];
 export type ResolvedJob = Schemas["ResolvedJob"];
 export type ApiToken = Schemas["ApiToken"];
 export type CreatedToken = Schemas["CreatedToken"];
+export type CatalogStatus = Schemas["CatalogStatus"];
+export type CatalogBrand = Schemas["CatalogBrand"];
+export type CatalogType = Schemas["CatalogType"];
+export type CatalogLine = Schemas["CatalogLine"];
+export type CatalogLinePlan = Schemas["CatalogLinePlan"];
+export type AddedCatalogColors = Schemas["AddedCatalogColors"];
 
 /** The server said no. `message` is its own explanation, written to be shown as it is. */
 export class ApiFailure extends Error {
@@ -97,6 +103,15 @@ export const api = {
   materials: () => json<Material[]>("GET", `${v1}/materials`),
   saveMaterial: (id: string | null, material: { name: string; type: string; presets: Record<string, string> }) =>
     json<Material>(id ? "PUT" : "POST", `${v1}/materials${id ? `/${id}` : ""}`, material),
+  // The filament catalog: a public list of makers, their lines and colors, kept by the server (D72).
+  catalog: () => json<CatalogStatus>("GET", `${v1}/catalog`),
+  refreshCatalog: () => json<CatalogStatus>("POST", `${v1}/catalog/refresh`),
+  catalogTypes: () => json<CatalogType[]>("GET", `${v1}/catalog/types`),
+  catalogBrands: (type: string | null) => json<CatalogBrand[]>("GET", `${v1}/catalog/brands${type ? `?type=${encodeURIComponent(type)}` : ""}`),
+  catalogLines: (brand: string, type: string | null) =>
+    json<CatalogLine[]>("GET", `${v1}/catalog/lines?brand=${encodeURIComponent(brand)}${type ? `&type=${encodeURIComponent(type)}` : ""}`),
+  catalogLine: (id: string) => json<CatalogLinePlan>("GET", `${v1}/catalog/lines/${id}`),
+  addCatalogColors: (lineId: string, colors: string[]) => json<AddedCatalogColors>("POST", `${v1}/catalog/lines/${lineId}/colors`, { colors }),
   recipes: () => json<Recipe[]>("GET", `${v1}/recipes`),
   saveRecipe: (id: string | null, recipe: { name: string; presets: Record<string, string> }) =>
     json<Recipe>(id ? "PUT" : "POST", `${v1}/recipes${id ? `/${id}` : ""}`, recipe),
@@ -128,3 +143,10 @@ export const api = {
 
 export const draftPlatePicture = (draftId: string, plate: number) => `${v1}/imports/${draftId}/plates/${plate}/thumbnail`;
 export const jobPicture = (projectId: string, jobId: string) => `${v1}/projects/${projectId}/jobs/${jobId}/thumbnail`;
+
+/** A color as it reads where one is chosen: its name, and its material, since two materials can each have a "Black". */
+export const colorLabel = (color: Color | undefined, materials: Material[]) => {
+  if (!color) return "A color that no longer exists";
+  const material = materials.find((each) => each.id === color.materialId);
+  return material ? `${color.name} · ${material.name}` : color.name;
+};

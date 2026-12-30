@@ -38,7 +38,8 @@ class MigrationTest {
       try {
         assertEquals(listOf(black, loose), upgraded.options.colors())
         val second = upgraded.options.createColor(SaveColor("Black", "#101010", petg.id))
-        assertEquals(listOf("Black" to pla.id, "Black" to petg.id, "Teal" to null), upgraded.options.colors().map { it.name to it.materialId })
+        // Compared without order: two colors of one name sort by their ids, which are random.
+        assertEquals(setOf("Black" to pla.id, "Black" to petg.id, "Teal" to null), upgraded.options.colors().map { it.name to it.materialId }.toSet())
         assertEquals(petg.id, second.materialId)
       } finally {
         upgraded.close()

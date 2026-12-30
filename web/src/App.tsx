@@ -6,9 +6,9 @@ import { SignIn } from "@/pages/SignIn";
 import { Projects } from "@/pages/Projects";
 import { ProjectDetail } from "@/pages/ProjectDetail";
 import { Imports } from "@/pages/Imports";
-import { Colors } from "@/pages/Colors";
 import { Tokens } from "@/pages/Tokens";
-import { Materials, Presets, Printers, Recipes } from "@/pages/Setup";
+import { Presets, Printers, Recipes } from "@/pages/Setup";
+import { Materials } from "@/pages/Materials";
 import { ImportReview } from "@/pages/ImportReview";
 import { Notice } from "@/components/ui";
 
@@ -31,7 +31,8 @@ export default function App() {
         <Route path="/" element={<Navigate to="/projects" replace />} />
         <Route path="/projects" element={<Projects />} />
         <Route path="/projects/:id" element={<ProjectDetail />} />
-        <Route path="/colors" element={<Colors />} />
+        {/* Colors live with their materials now; old links land on the ones that have none. */}
+        <Route path="/colors" element={<Navigate to="/materials?view=loose" replace />} />
         <Route path="/materials" element={<Materials />} />
         <Route path="/recipes" element={<Recipes />} />
         <Route path="/printers" element={<Printers />} />
