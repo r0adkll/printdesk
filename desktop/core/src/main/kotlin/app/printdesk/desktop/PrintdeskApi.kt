@@ -9,6 +9,12 @@ import app.printdesk.model.CatalogLinePlan
 import app.printdesk.model.CatalogStatus
 import app.printdesk.model.CatalogType
 import app.printdesk.model.Color
+import app.printdesk.model.Colorway
+import app.printdesk.model.ProjectOption
+import app.printdesk.model.Recipe
+import app.printdesk.model.SaveColorway
+import app.printdesk.model.SaveJobRecipes
+import app.printdesk.model.SaveOptions
 import app.printdesk.model.Material
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
@@ -50,7 +56,7 @@ interface PrintdeskApi {
   fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null
 }
 
-class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer {
+class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer, ProjectEditor {
   private val base = server.trimEnd('/') + "/api/v1"
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
   private val json = Json { ignoreUnknownKeys = true }
@@ -83,6 +89,14 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun materials() = get("/materials", ListSerializer(Material.serializer()))
   override fun saveMaterial(id: String?, material: SaveMaterial) = send(id?.let { "/materials/$it" } ?: "/materials", SaveMaterial.serializer(), material, Material.serializer(), put = id != null)
   override fun deleteMaterial(id: String) = delete("/materials/$id")
+
+  override fun project(id: String) = get("/projects/$id", Project.serializer())
+  override fun saveOptions(projectId: String, options: List<ProjectOption>) = send("/projects/$projectId/options", SaveOptions.serializer(), SaveOptions(options), Project.serializer(), put = true)
+  override fun saveJobRecipes(projectId: String, jobs: Map<String, String>) = send("/projects/$projectId/recipes", SaveJobRecipes.serializer(), SaveJobRecipes(jobs), Project.serializer(), put = true)
+  override fun saveColorway(projectId: String, id: String?, colorway: SaveColorway) =
+    send("/projects/$projectId/colorways" + (id?.let { "/$it" } ?: ""), SaveColorway.serializer(), colorway, Colorway.serializer(), put = id != null)
+  override fun deleteColorway(projectId: String, id: String) = delete("/projects/$projectId/colorways/$id")
+  override fun recipes() = get("/recipes", ListSerializer(Recipe.serializer()))
 
   override fun catalogStatus() = get("/catalog", CatalogStatus.serializer())
   override fun refreshCatalog(): CatalogStatus =

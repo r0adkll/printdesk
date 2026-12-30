@@ -765,3 +765,18 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     Choices and colorways, which need a name first, have a save button.
   - The server's word for a slot with no color changed with this: it now
     says to choose the material the slot is printed in.
+- **D78. The desktop app edits a project too, in a second mode**
+  (2026-12-30, owner's choice: everything but importing). A project there
+  has two modes, Print (D67) and Set up, which is the editor of D77 in
+  the same three columns.
+  - Set up covers what a slot is printed in, its default and the colors
+    left out; a job's recipe and whether it is optional; and colorways.
+  - Importing, and choices between several jobs, stay in the web app. A
+    job such a choice decides says so, and names the choice.
+  - The rules for what a click does to the options (a default that stays
+    among what is offered, no option for a slot offering nothing, what
+    "optional" makes) are plain functions in the desktop's core module.
+    The web app has the same rules in its own code; the server is what
+    holds both to them.
+  - Changes are sent one at a time, each worked out from the project as
+    the last one left it.

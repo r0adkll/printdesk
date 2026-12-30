@@ -57,6 +57,15 @@ import app.printdesk.desktop.app.screens.ConnectScreen
 import app.printdesk.desktop.app.screens.ProjectScreen
 import app.printdesk.desktop.app.screens.ProjectsScreen
 import kotlinx.coroutines.Dispatchers
+import app.printdesk.desktop.ProjectEditor
+import app.printdesk.model.Material
+import app.printdesk.model.Recipe
+import app.printdesk.model.ProjectOption
+import app.printdesk.model.OptionKind
+import app.printdesk.model.SaveColorway
+import app.printdesk.model.ShapeChoice
+import app.printdesk.model.offered
+import androidx.compose.ui.test.assertIsSelected
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -78,11 +87,34 @@ class AppTest {
     return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
   }
 
-  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true) : PrintdeskApi {
+  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true) : PrintdeskApi, ProjectEditor {
     val goodToken = "pd_good"
     var token = ""
     private val version = ProjectVersion("v1", 2, "t", 0, listOf(Slot("s1", 1, "Body"), Slot("s2", 2, "Logo")), listOf(Job("j1", 1, "Case and lid", emptyMap(), emptyList()), Job("j2", 2, "Inserts", emptyMap(), emptyList())))
-    private val project = Project("p1", "Pocket Case", 0, listOf(version), colorways = listOf(Colorway("cw1", "Royal", emptyMap())))
+    var project = Project("p1", "Pocket Case", 0, listOf(version), colorways = listOf(Colorway("cw1", "Royal", emptyMap())))
+    /** The choices the last picture was asked for with. */
+    var pictured: ResolveRequest? = null
+
+    // The editor's side: enough of the server's rules to show a refusal.
+    override fun project(id: String) = project
+    override fun colors() = listOf(black, gold, purple)
+    override fun materials() = listOf(Material("mat", "PLA Basic", "PLA", emptyMap()), Material("tpu", "TPU 95A", "TPU", emptyMap()))
+    override fun recipes() = listOf(Recipe("r1", "Case"), Recipe("r2", "TPU insert"))
+    override fun saveOptions(projectId: String, options: List<ProjectOption>): Project {
+      for (colorway in project.colorways) for ((name, choice) in colorway.choices) {
+        val option = options.firstOrNull { it.name == name } ?: throw ServerRefusal(422, "colorway '${colorway.name}' would no longer work: there is no option '$name'")
+        if (option.kind == OptionKind.COLOR && option.offered(colors()).none { it.id == choice }) throw ServerRefusal(422, "colorway '${colorway.name}' would no longer work: '$name' does not offer that color")
+      }
+      return project.copy(options = options).also { project = it }
+    }
+    override fun saveJobRecipes(projectId: String, jobs: Map<String, String>) = project.copy(jobRecipes = jobs).also { project = it }
+    override fun saveColorway(projectId: String, id: String?, colorway: SaveColorway): Colorway {
+      if (project.colorways.any { it.name == colorway.name && it.id != id }) throw ServerRefusal(409, "a colorway named '${colorway.name}' already exists")
+      val saved = Colorway(id ?: "cw${project.colorways.size + 1}", colorway.name, colorway.choices)
+      project = project.copy(colorways = project.colorways.filter { it.id != saved.id } + saved)
+      return saved
+    }
+    override fun deleteColorway(projectId: String, id: String) { project = project.copy(colorways = project.colorways.filter { it.id != id }) }
 
     override fun projects(): List<Project> {
       if (token != goodToken) throw ServerRefusal(401, "the server did not accept the token")
@@ -105,7 +137,12 @@ class AppTest {
     }
     override fun file(hash: String) = ByteArray(0)
     override fun flattenedPreset(ref: PresetRef) = JsonObject(emptyMap())
-    override fun preview(projectId: String, jobId: String?, request: ResolveRequest) = png(if (request.colorway == "cw1") 0x5B2A86 else 0x161616)
+    override fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray {
+      pictured = request
+      val body = project.options.firstOrNull { it.slot == "Body" }
+      val chosen = colors().firstOrNull { it.id == (request.choices[body?.name] ?: project.colorways.firstOrNull { it.id == request.colorway }?.choices?.get(body?.name)) }
+      return png(chosen?.hex?.removePrefix("#")?.toInt(16) ?: if (request.colorway == "cw1") 0x5B2A86 else 0x161616)
+    }
   }
 
   private class Sent : DispatchDriver {
@@ -225,6 +262,7 @@ class AppTest {
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
     materialsFor = { materials },
+    editorFor = { server },
     library = library ?: slicer(),
     slicer = SlicerEngine { job, _, workDir ->
       if (failSlice) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
@@ -387,6 +425,166 @@ class AppTest {
     waitForIdle()
     assertEquals(1, services.queue.size)
     onNodeWithText("Open again").assertDoesNotExist()
+  }
+
+  private fun ComposeUiTest.setUp(server: FakeServer) {
+    val services = services(server)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Set up").performClick()
+    waitForIdle()
+  }
+
+  @Test
+  fun `set up, a slot is printed in a material and offers its colors, less the ones left out`() = runComposeUiTest {
+    val server = FakeServer()
+    setUp(server)
+    // The first slot is in hand, and says what it needs. Slicing belongs to the other mode.
+    onNodeWithContentDescription("Slot Body").assertIsSelected()
+    assertEquals(2, onAllNodesWithTextCompat("needs a material").fetchSemanticsNodes().size)
+    onNodeWithText("Slice 2 jobs").assertDoesNotExist()
+    shot("14-setup-empty")
+
+    // A material with no colors cannot be what a slot is printed in.
+    onNodeWithText("TPU 95A · 0").performClick()
+    waitForIdle()
+    onNodeWithText("TPU 95A has no colors yet. Add some under Materials first.").assertExists()
+    assertEquals(emptyList(), server.project.options)
+
+    onNodeWithText("PLA Basic · 3").performClick()
+    waitForIdle()
+    val body = server.project.options.single()
+    assertEquals(ProjectOption("Body color", OptionKind.COLOR, slot = "Body", materials = listOf("mat"), defaultColor = "c1"), body)
+    onNodeWithText("Offers 3 colors. Colors you add to these materials later are offered here too.").assertExists()
+    onNodeWithText("3 colors").assertExists()
+
+    // Leaving one out, and choosing another default.
+    onNodeWithContentDescription("Offered: Gold").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Left out: Gold").assertExists()
+    onNodeWithText("Offers 2 colors, with 1 left out. Colors you add to these materials later are offered here too.").assertExists()
+    onNodeWithContentDescription("DEFAULT COLOR").performClick()
+    waitForIdle()
+    onAllNodesWithTextCompat("Royal Purple").onLast().performClick()
+    waitForIdle()
+    assertEquals(body.copy(excludedColors = listOf("c2"), defaultColor = "c3"), server.project.options.single())
+    shot("15-setup-slot")
+
+    // The default cannot be left out by accident: leaving it out moves the default on.
+    onNodeWithContentDescription("Offered: Royal Purple").performClick()
+    waitForIdle()
+    assertEquals("c1", server.project.options.single().defaultColor)
+    // And the last color offered stays.
+    onNodeWithContentDescription("Offered: Black").performClick()
+    waitForIdle()
+    onNodeWithText("A slot has to offer at least one color.").assertExists()
+    assertEquals(listOf("c2", "c3"), server.project.options.single().excludedColors)
+
+    // Taking the material off leaves the slot with no option at all.
+    onNodeWithText("PLA Basic · 3").performClick()
+    waitForIdle()
+    assertEquals(emptyList(), server.project.options)
+  }
+
+  @Test
+  fun `set up, a job is given its recipe and made optional`() = runComposeUiTest {
+    val server = FakeServer()
+    setUp(server)
+    onNodeWithContentDescription("Job Inserts").performClick()
+    waitForIdle()
+    assertEquals(2, onAllNodesWithTextCompat("needs a recipe").fetchSemanticsNodes().size)
+
+    onNodeWithContentDescription("RECIPE").performClick()
+    waitForIdle()
+    onNodeWithText("TPU insert").performClick()
+    waitForIdle()
+    assertEquals(mapOf("Inserts" to "r2"), server.project.jobRecipes)
+    assertEquals(1, onAllNodesWithTextCompat("needs a recipe").fetchSemanticsNodes().size)
+
+    onNodeWithText("Optional").performClick()
+    waitForIdle()
+    val choice = server.project.options.single()
+    assertEquals(listOf(ShapeChoice("With Inserts", listOf("Inserts")), ShapeChoice("Without Inserts", emptyList())), choice.choices)
+    assertEquals("With Inserts", choice.defaultChoice)
+    onNodeWithText("Plate 2 · not always printed").assertExists()
+    shot("16-setup-job")
+
+    onNodeWithText("Always").performClick()
+    waitForIdle()
+    assertEquals(emptyList(), server.project.options)
+    // No recipe again.
+    onNodeWithContentDescription("RECIPE").performClick()
+    waitForIdle()
+    onNodeWithText("None").performClick()
+    waitForIdle()
+    assertEquals(emptyMap(), server.project.jobRecipes)
+  }
+
+  @Test
+  fun `set up, a colorway is picked from what each slot offers, and a refusal changes nothing`() = runComposeUiTest {
+    val server = FakeServer()
+    server.project = server.project.copy(
+      options = listOf(
+        ProjectOption("Body color", OptionKind.COLOR, slot = "Body", materials = listOf("mat"), excludedColors = listOf("c2"), defaultColor = "c1"),
+        ProjectOption("Logo color", OptionKind.COLOR, slot = "Logo", materials = listOf("mat"), defaultColor = "c2"),
+        ProjectOption("Inserts", OptionKind.SHAPE, choices = listOf(ShapeChoice("With Inserts", listOf("Inserts")), ShapeChoice("Without Inserts", emptyList())), defaultChoice = "With Inserts"),
+      ),
+      colorways = emptyList(),
+    )
+    setUp(server)
+    onNodeWithText("New colorway").performClick()
+    waitForIdle()
+    // It starts from the defaults, and only offers what the slot does.
+    onNodeWithContentDescription("Body: Black").assertIsSelected()
+    onNodeWithContentDescription("Logo: Gold").assertIsSelected()
+    onNodeWithContentDescription("Body: Gold").assertDoesNotExist()
+    onNodeWithText("Add colorway").assertIsNotEnabled()
+
+    onNodeWithContentDescription("Colorway name").performTextInput("Royal")
+    onNodeWithContentDescription("Body: Royal Purple").performClick()
+    waitForIdle()
+    // The picture follows before anything is saved.
+    assertEquals(mapOf("Body color" to "c3", "Logo color" to "c2", "Inserts" to "With Inserts"), server.pictured?.choices)
+    assertEquals(emptyList(), server.project.colorways)
+    onNodeWithContentDescription("INSERTS").performClick()
+    waitForIdle()
+    onNodeWithText("Without Inserts").performClick()
+    waitForIdle()
+    shot("17-setup-colorway")
+    onNodeWithText("Add colorway").performClick()
+    waitForIdle()
+
+    val royal = server.project.colorways.single()
+    assertEquals(mapOf("Body color" to "c3", "Logo color" to "c2", "Inserts" to "Without Inserts"), royal.choices)
+    // It is now the one in hand, and the one a print would use.
+    onNodeWithContentDescription("Colorway Royal").assertIsSelected()
+    onNodeWithText("Save colorway").assertIsNotEnabled()
+
+    // Leaving out a color it uses is refused in the server's words, and the color stays offered.
+    onNodeWithContentDescription("Slot Body").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Offered: Royal Purple").performClick()
+    waitForIdle()
+    onNodeWithText("colorway 'Royal' would no longer work: 'Body color' does not offer that color").assertExists()
+    onNodeWithContentDescription("Offered: Royal Purple").assertExists()
+
+    // Back in the print mode it is there to choose; and it is deleted after a second press.
+    onNodeWithText("Print").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Colorway: Royal").assertIsSelected()
+    onNodeWithText("Set up").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Colorway Royal").performClick()
+    waitForIdle()
+    onNodeWithText("Delete colorway").performClick()
+    waitForIdle()
+    assertEquals(1, server.project.colorways.size)
+    onNodeWithText("Really delete Royal?").performClick()
+    waitForIdle()
+    assertEquals(emptyList(), server.project.colorways)
+    onNodeWithContentDescription("Colorway Royal").assertDoesNotExist()
   }
 
   @Test
