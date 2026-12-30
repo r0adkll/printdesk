@@ -442,6 +442,8 @@ fun Application.printdesk(graph: ServerGraph) {
           call.respond(updated)
         }
 
+        delete("/projects/{id}") { call.deleted(graph.projects.delete(call.parameters["id"].orEmpty()), "project") }
+
         delete("/projects/{id}/colorways/{colorway}") {
           val project = call.project(graph) ?: return@delete
           if (graph.options.deleteColorway(project, call.parameters["colorway"].orEmpty())) {

@@ -251,3 +251,14 @@ test("API tokens are listed, and making one needs a person signed in through the
   await expect(page.getByRole("alert")).toContainText("only a signed-in person can manage tokens");
   await expect(page.getByTestId("secret")).toHaveCount(0);
 });
+
+test("a project is deleted from its own page, after a second press", async ({ page }) => {
+  await signedIn(page, "/");
+  await page.getByRole("link", { name: /Pocket Case/ }).click();
+  await page.getByRole("button", { name: "Delete Pocket Case" }).click();
+  await expect(page.getByRole("heading", { name: "Pocket Case" })).toBeVisible(); // one press does nothing by itself
+  await page.getByRole("button", { name: "Really delete Pocket Case?" }).click();
+
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await expect(page.getByText("No projects yet.")).toBeVisible();
+});

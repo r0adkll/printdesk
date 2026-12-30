@@ -1244,6 +1244,45 @@
       }
     },
     "/api/v1/projects/{id}": {
+      "delete": {
+        "operationId": "deleteProjectsById",
+        "summary": "Delete a project with its versions, options and colorways",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
       "get": {
         "operationId": "getProjectsById",
         "summary": "One project with its versions, options, colorways and recipes",

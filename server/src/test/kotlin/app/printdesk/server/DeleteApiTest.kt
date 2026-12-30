@@ -121,6 +121,32 @@ class DeleteApiTest {
   }
 
   @Test
+  fun `deleting a project takes its options, colorways and recipe choices, and frees what it was using`() = withServer {
+    val project = project()
+    val other = run {
+      val draft = client.post("/api/v1/imports?name=other.3mf") { setBody(upload) }.read(ImportDraft.serializer())
+      post("/imports/${draft.id}/confirm", ConfirmImport.serializer(), ConfirmImport("Other Case", listOf(SlotChoice(1, "Body")), listOf(JobChoice(1, "Case")))).read(Project.serializer())
+    }
+    val black = color("Black")
+    val recipe = post("/recipes", SaveRecipe.serializer(), SaveRecipe("Case")).read(Recipe.serializer())
+    put("/projects/${project.id}/options", SaveOptions.serializer(), SaveOptions(listOf(ProjectOption("Body color", OptionKind.COLOR, slot = "Body", allowedColors = listOf(black.id), defaultColor = black.id))))
+    post("/projects/${project.id}/colorways", SaveColorway.serializer(), SaveColorway("Stealth", mapOf("Body color" to black.id)))
+    put("/projects/${project.id}/recipes", SaveJobRecipes.serializer(), SaveJobRecipes(mapOf("Case" to recipe.id)))
+    assertEquals(HttpStatusCode.Conflict, delete("/colors/${black.id}").status)
+
+    assertEquals(HttpStatusCode.NoContent, delete("/projects/${project.id}").status)
+
+    assertEquals(listOf("Other Case"), list("/projects", Project.serializer()).map { it.name })
+    assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/projects/${project.id}").status)
+    assertEquals(HttpStatusCode.NotFound, delete("/projects/${project.id}").status)
+    // The other project, made from the same file, still has its geometry.
+    assertEquals(HttpStatusCode.OK, client.get("/api/v1/files/${other.versions.single().templateFile}").status)
+    // What only the deleted project used can now go.
+    assertEquals(HttpStatusCode.NoContent, delete("/colors/${black.id}").status)
+    assertEquals(HttpStatusCode.NoContent, delete("/recipes/${recipe.id}").status)
+  }
+
+  @Test
   fun `a recipe a job prints with cannot be deleted until the job is given another`() = withServer {
     val project = project()
     val recipe = post("/recipes", SaveRecipe.serializer(), SaveRecipe("Case")).read(Recipe.serializer())

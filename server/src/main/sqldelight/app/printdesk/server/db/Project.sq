@@ -86,3 +86,28 @@ SELECT * FROM job_part WHERE job_id = ? ORDER BY position;
 
 projectNameById:
 SELECT name FROM project WHERE id = ?;
+
+-- Deleting a project (D64): everything that hangs off it, children first.
+deleteJobRecipesOfProject:
+DELETE FROM job_recipe WHERE project_id = ?;
+
+deleteColorwaysOfProject:
+DELETE FROM colorway WHERE project_id = ?;
+
+deleteOptionsOfProject:
+DELETE FROM project_options WHERE project_id = ?;
+
+deletePartsOfProject:
+DELETE FROM job_part WHERE job_id IN (SELECT job.id FROM job JOIN project_version ON job.version_id = project_version.id WHERE project_version.project_id = ?);
+
+deleteJobsOfProject:
+DELETE FROM job WHERE version_id IN (SELECT id FROM project_version WHERE project_id = ?);
+
+deleteSlotsOfProject:
+DELETE FROM slot WHERE version_id IN (SELECT id FROM project_version WHERE project_id = ?);
+
+deleteVersionsOfProject:
+DELETE FROM project_version WHERE project_id = ?;
+
+deleteProject:
+DELETE FROM project WHERE id = ?;

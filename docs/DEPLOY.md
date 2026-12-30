@@ -113,6 +113,9 @@ To restore: stop the container, copy `backup/printdesk.db` over
 `db/printdesk.db`, remove any `db/printdesk.db-wal` and `-shm` files, start
 it again.
 
-## Not there yet
-
-- A web page. After signing in, `/` answers 404; the API is all there is.
+This was rehearsed on 2026-12-29 on a development machine: a snapshot was
+taken while the server ran, data was changed afterwards, and the snapshot
+was restored into a new folder by the steps above. The server came back
+with the data as of the snapshot, the API token still worked, and it could
+still build a job file and draw a preview. Anything changed after the
+snapshot is lost, as expected. It has not been rehearsed on the real host.
