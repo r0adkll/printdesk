@@ -52,11 +52,14 @@ import app.printdesk.desktop.app.ui.Tone
 import app.printdesk.desktop.app.ui.Type
 import app.printdesk.desktop.colorOf
 import app.printdesk.desktop.deciding
-import app.printdesk.desktop.onlyOptional
 import app.printdesk.model.Colorway
 import app.printdesk.model.OptionKind
 import app.printdesk.model.Project
+import app.printdesk.model.ProjectOption
 import app.printdesk.model.ProjectVersion
+import app.printdesk.model.ShapeChoice
+import app.printdesk.desktop.app.ui.Tick
+import androidx.compose.foundation.horizontalScroll
 import app.printdesk.model.offered
 
 /**
@@ -100,6 +103,11 @@ internal fun SetupUi(state: ProjectScreen.State, project: Project, modifier: Mod
           selected = part == Part.Job(job.name),
         ) { sink(Event.Pick(Part.Job(job.name))) }
       }
+      Text("CHOICES BETWEEN JOBS", Modifier.padding(start = Space.s, top = Space.m, bottom = 2.dp), style = Type.label)
+      for (choice in project.options.filter { it.kind == OptionKind.SHAPE }) {
+        Entry("Choice ${choice.name}", choice.name, detail = choice.choices.joinToString(" or ") { it.name }, note = null, warn = false, selected = part == Part.Choice(choice.name)) { sink(Event.Pick(Part.Choice(choice.name))) }
+      }
+      Button("New choice", { sink(Event.Pick(Part.NewChoice)) }, Modifier.padding(top = Space.xs), enabled = part != Part.NewChoice)
       Text("COLORWAYS", Modifier.padding(start = Space.s, top = Space.m, bottom = 2.dp), style = Type.label)
       for (colorway in project.colorways) {
         Entry(
@@ -117,9 +125,13 @@ internal fun SetupUi(state: ProjectScreen.State, project: Project, modifier: Mod
         is Part.Job -> JobPane(part.name, project, version, state, setup, sink)
         is Part.Colorway -> key(part.id) { ColorwayPane(project.colorways.first { it.id == part.id }, project, state, setup, sink) }
         Part.NewColorway -> key("new") { ColorwayPane(null, project, state, setup, sink) }
+        is Part.Choice -> key(part.name) { ChoicePane(project.options.first { it.name == part.name }, project, version, state, sink) }
+        Part.NewChoice -> key("new choice") { ChoicePane(null, project, version, state, sink) }
         null -> Text("This project has no slots or jobs.", style = Type.muted)
       }
     }
+    // The grid of a choice needs the room, and the picture says nothing about it.
+    if (part is Part.Choice || part == Part.NewChoice) return@Row
     Divider(vertical = true)
     Column(Modifier.width(280.dp).fillMaxHeight().background(Ink.sunken).verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.l)) {
       PictureBox(state.picture, "${project.name} in the colors being checked", Modifier.fillMaxWidth().height(220.dp))
@@ -152,7 +164,8 @@ private fun Part.isIn(project: Project, version: ProjectVersion) = when (this) {
   is Part.Slot -> version.slots.any { it.name == name }
   is Part.Job -> version.jobs.any { it.name == name }
   is Part.Colorway -> project.colorways.any { it.id == id }
-  Part.NewColorway -> true
+  Part.NewColorway, Part.NewChoice -> true
+  is Part.Choice -> project.options.any { it.kind == OptionKind.SHAPE && it.name == name }
 }
 
 private fun shade(hex: String): Color = hex.removePrefix("#").takeIf { it.length == 6 }?.toLongOrNull(16)?.let { Color(0xFF000000 or it) } ?: Ink.hover
@@ -261,13 +274,11 @@ private fun JobPane(name: String, project: Project, version: ProjectVersion, sta
   }
   Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
     Text("PRINTED", style = Type.label)
-    if (deciding != null && !deciding.onlyOptional(name)) {
-      Text("Decided by the choice “${deciding.name}”: ${deciding.choices.joinToString(" or ") { it.name }}. Choices between several jobs are edited in the web app.", style = Type.muted)
+    if (deciding != null) {
+      Text("Only for ${deciding.choices.filter { name in it.jobs }.joinToString(" or ") { it.name }}, of the choice “${deciding.name}”.", style = Type.muted)
+      Button("Open ${deciding.name}", { sink(Event.Pick(Part.Choice(deciding.name))) })
     } else {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-        Segments(listOf(false to "Always", true to "Optional"), deciding != null) { sink(Event.Optional(name, it)) }
-        Text(if (deciding != null) "a colorway says whether to include it" else "part of every run", style = Type.muted)
-      }
+      Text("In every run. To print it only for some variants, add a choice between jobs.", style = Type.muted)
     }
   }
   Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -330,5 +341,91 @@ private fun ColorwayPane(colorway: Colorway?, project: Project, state: ProjectSc
     if (colorway != null) {
       Button(if (confirming) "Really delete ${colorway.name}?" else "Delete colorway", { if (confirming) sink(Event.DeleteColorway(colorway.id)) else confirming = true }, enabled = !state.saving)
     }
+  }
+}
+
+private val ALTERNATIVE = 172.dp
+private val GRID_HEAD = 78.dp
+private val GRID_ROW = 46.dp
+
+/**
+ * A choice between jobs, such as a variant, as a grid: a row a job, a column an alternative, a tick
+ * where the job prints. A job ticked nowhere is no part of the choice and prints every time.
+ */
+@Composable
+private fun ChoicePane(choice: ProjectOption?, project: Project, version: ProjectVersion, state: ProjectScreen.State, sink: (Event) -> Unit) {
+  val start = choice ?: ProjectOption("", OptionKind.SHAPE, choices = listOf(ShapeChoice("", emptyList()), ShapeChoice("", emptyList())))
+  var draft by remember { mutableStateOf(start) }
+  var confirming by remember { mutableStateOf(false) }
+  val alter = { index: Int, next: ShapeChoice ->
+    draft = draft.copy(choices = draft.choices.mapIndexed { i, each -> if (i == index) next else each }, defaultChoice = if (draft.defaultChoice == draft.choices[index].name) next.name else draft.defaultChoice)
+  }
+  // The default is the first alternative unless one was picked.
+  val default = draft.defaultChoice?.takeIf { name -> draft.choices.any { it.name == name } } ?: draft.choices.firstOrNull()?.name
+  val named = draft.name.isNotBlank() && draft.choices.all { it.name.isNotBlank() }
+  // A job answers to one choice only; one that another choice decides cannot be ticked here.
+  val others = project.options.filter { it.kind == OptionKind.SHAPE && it.name != choice?.name }
+
+  Column {
+    Text("CHOICE BETWEEN JOBS", style = Type.label)
+    Text(choice?.name ?: "New choice", style = Type.title)
+    Text("For variants of the project that print different jobs. Name each alternative, then tick the jobs it prints. A job ticked nowhere prints every time; an alternative with nothing ticked prints none of them.", style = Type.muted)
+  }
+  Field("NAME", draft.name, { draft = draft.copy(name = it) }, Modifier.width(320.dp), placeholder = "What is being chosen, such as Variant", description = "Name of the choice")
+  // The jobs stay put at the left; only the alternatives scroll sideways when there are many.
+  Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    Column(Modifier.width(200.dp)) {
+      Box(Modifier.height(GRID_HEAD), contentAlignment = Alignment.BottomStart) { Text("JOB", Modifier.padding(bottom = Space.s), style = Type.label) }
+      for (job in version.jobs) {
+        val other = others.deciding(job.name)
+        val ticks = draft.choices.count { job.name in it.jobs }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
+        Column(Modifier.height(GRID_ROW), verticalArrangement = Arrangement.Center) {
+          Text(job.name, style = if (other != null) Type.muted else Type.body, maxLines = 1)
+          Text(
+            when { other != null -> "decided by the choice ${other.name}"; ticks == 0 -> "prints every time"; ticks == draft.choices.size -> "prints for every alternative"; else -> "" },
+            style = Type.label, maxLines = 1,
+          )
+        }
+      }
+    }
+    Column(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+      Row(Modifier.height(GRID_HEAD), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        draft.choices.forEachIndexed { index, each ->
+          Column(Modifier.width(ALTERNATIVE), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Field("", each.name, { alter(index, each.copy(name = it)) }, placeholder = "Such as Slim", description = "Alternative ${index + 1}")
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+              Chip("Default", on = each.name.isNotBlank() && each.name == default) { draft = draft.copy(defaultChoice = each.name) }
+              if (draft.choices.size > 1) Button("Remove", { draft = draft.copy(choices = draft.choices.filterIndexed { i, _ -> i != index }) }, Modifier.semantics { contentDescription = "Remove alternative ${index + 1}" })
+            }
+          }
+        }
+      }
+      for (job in version.jobs) {
+        val other = others.deciding(job.name)
+        Box(Modifier.width((ALTERNATIVE + Space.m) * draft.choices.size).height(1.dp).background(Ink.hover))
+        Row(Modifier.height(GRID_ROW), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+          draft.choices.forEachIndexed { index, each ->
+            val on = job.name in each.jobs
+            Box(Modifier.width(ALTERNATIVE)) {
+              Box(
+                Modifier.alpha(if (other != null) 0.3f else 1f).clip(RoundedCornerShape(6.dp))
+                  .then(if (other != null) Modifier else Modifier.clickable(role = Role.Checkbox) { alter(index, each.copy(jobs = if (on) each.jobs - job.name else each.jobs + job.name)) })
+                  .semantics { contentDescription = (if (on) "Ticked: " else "Not ticked: ") + "${job.name} for alternative ${index + 1}" }
+                  .padding(8.dp),
+              ) { Tick(on) }
+            }
+          }
+        }
+      }
+    }
+  }
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+    Button(if (choice == null) "Add choice" else "Save choice", { sink(Event.SaveChoice(choice?.name, draft.copy(name = draft.name.trim(), defaultChoice = default))) }, kind = ButtonKind.Primary, enabled = named && !state.saving && draft != start)
+    Button("Add an alternative", { draft = draft.copy(choices = draft.choices + ShapeChoice("", emptyList())) })
+    if (choice != null) {
+      Button(if (confirming) "Really delete ${choice.name}?" else "Delete choice", { if (confirming) sink(Event.DeleteChoice(choice.name)) else confirming = true }, enabled = !state.saving)
+    }
+    if (!named) Text("Name the choice and each alternative first.", style = Type.muted)
   }
 }

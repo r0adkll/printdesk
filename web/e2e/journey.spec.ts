@@ -110,7 +110,7 @@ test("materials for the colors: made by hand, and each color given one", async (
   await expect(page.getByRole("region", { name: "Colors of PLA" }).getByRole("button", { name: /^Edit / })).toHaveCount(3);
 });
 
-test("the project editor: slots take materials, a job is made optional, a colorway is saved", async ({ page }) => {
+test("the project editor: slots take materials, a choice between jobs is a grid, a colorway is saved", async ({ page }) => {
   await signedIn(page, "/projects");
   await page.getByRole("link", { name: /Pocket Case/ }).click();
   const part = (name: string) => page.getByRole("button", { name, exact: true });
@@ -138,11 +138,19 @@ test("the project editor: slots take materials, a job is made optional, a colorw
   await expect(line(ready, "Logo", "Gold")).toBeVisible();
   await expect(line(ready, "Insert", "Hot Pink")).toBeVisible();
 
-  // A job that is not part of every run.
-  await part("Job Inserts").click();
-  await page.getByRole("group", { name: "When Inserts is printed" }).getByRole("button", { name: "Optional" }).click();
+  // A choice between jobs, as a grid: with the inserts, or the case alone.
+  await page.getByRole("button", { name: "+ Choice between jobs" }).click();
+  await expect(page.getByRole("button", { name: "Add choice" })).toBeDisabled();
+  await page.getByLabel("Name of the choice").fill("Inserts");
+  await page.getByLabel("Name of the alternative").nth(0).fill("With Inserts");
+  await page.getByLabel("Name of the alternative").nth(1).fill("Without Inserts");
+  await page.getByLabel("Inserts prints for With Inserts").check();
+  await expect(page.getByText("prints every time", { exact: true })).toHaveCount(1); // the case, ticked nowhere
+  await page.getByRole("button", { name: "Add choice" }).click();
   await expect(part("Choice Inserts")).toContainText("With Inserts or Without Inserts");
   await expect(line(ready, "Inserts")).toBeVisible(); // still printed by default
+  await part("Job Inserts").click();
+  await expect(page.getByText("Only for With Inserts, of the choice")).toBeVisible();
 
   // A colorway: a color per slot from what it offers, and an answer for each choice.
   await page.getByRole("button", { name: "+ New colorway" }).click();

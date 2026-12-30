@@ -39,7 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.NotReady
 import app.printdesk.desktop.OptionEdit
-import app.printdesk.desktop.optional
+import app.printdesk.desktop.withChoice
 import app.printdesk.desktop.toggleColor
 import app.printdesk.desktop.toggleMaterial
 import app.printdesk.desktop.withDefault
@@ -116,6 +116,9 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class Job(val name: String) : Part
     data class Colorway(val id: String) : Part
     data object NewColorway : Part
+    /** A choice between jobs, such as a variant. */
+    data class Choice(val name: String) : Part
+    data object NewChoice : Part
   }
 
   sealed interface Run {
@@ -138,7 +141,9 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class ToggleMaterial(val slot: String, val materialId: String) : Event
     data class ToggleColor(val slot: String, val colorId: String) : Event
     data class Default(val slot: String, val colorId: String) : Event
-    data class Optional(val job: String, val optional: Boolean) : Event
+    /** Adds a choice between jobs, or changes the one named [replacing]. */
+    data class SaveChoice(val replacing: String?, val choice: ProjectOption) : Event
+    data class DeleteChoice(val name: String) : Event
     data class Recipe(val job: String, val recipeId: String?) : Event
     /** Show the picture, and what would print, for choices that are not saved yet; null goes back to the chosen colorway. */
     data class Try(val choices: Map<String, String>?) : Event
@@ -267,7 +272,15 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         is ProjectScreen.Event.ToggleMaterial -> options { all, among -> among.materials.firstOrNull { it.id == event.materialId }?.let { all.toggleMaterial(event.slot, it, among.colors) } ?: OptionEdit.Save(all) }
         is ProjectScreen.Event.ToggleColor -> options { all, among -> among.colors.firstOrNull { it.id == event.colorId }?.let { all.toggleColor(event.slot, it, among.colors) } ?: OptionEdit.Save(all) }
         is ProjectScreen.Event.Default -> options { all, _ -> all.withDefault(event.slot, event.colorId) }
-        is ProjectScreen.Event.Optional -> options { all, _ -> all.optional(event.job, event.optional) }
+        is ProjectScreen.Event.SaveChoice -> change { current ->
+          when (val result = current.options.withChoice(event.choice, event.replacing)) {
+            is OptionEdit.Refuse -> { refusal = result.why; null }
+            is OptionEdit.Save -> session.editor.saveOptions(current.id, result.options).also { part = ProjectScreen.Part.Choice(event.choice.name) }
+          }
+        }
+        is ProjectScreen.Event.DeleteChoice -> change { current ->
+          session.editor.saveOptions(current.id, current.options.filter { it.name != event.name }).also { part = null }
+        }
         is ProjectScreen.Event.Recipe -> change { current ->
           session.editor.saveJobRecipes(current.id, if (event.recipeId == null) current.jobRecipes - event.job else current.jobRecipes + (event.job to event.recipeId))
         }

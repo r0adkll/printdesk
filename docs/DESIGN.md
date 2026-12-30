@@ -791,3 +791,19 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     overriding choices (D34's request), and nothing is saved.
   - Choosing another colorway starts again from its answers.
   - The queue names a run by its colorway and then what was picked.
+- **D80. A choice between jobs is edited as a grid, and "Optional" is
+  gone** (2026-12-30, owner: the Optional switch "was very confusing").
+  The switch on a job made a choice named after the job behind the
+  owner's back; putting the job in a choice of their own then failed with
+  "governed by two options". Replaces that part of D77 and D78.
+  - A choice between jobs, such as a variant, is a grid in both apps: a
+    row a job, a column an alternative, a tick where the job prints. One
+    column is the default.
+  - A job ticked nowhere is no part of the choice and prints every time.
+    An alternative with nothing ticked prints none of the choice's jobs,
+    which is how a job is made optional.
+  - A job another choice already decides is shown but cannot be ticked,
+    and says which choice. The server's rule of one choice per job stays.
+  - A job no longer has an Always/Optional switch. It says when it
+    prints and opens the choice that decides it.
+  - The desktop app now edits choices too; D78 left them to the web.
