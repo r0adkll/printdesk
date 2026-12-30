@@ -76,5 +76,9 @@ class Services(
 
   fun open(connection: Connection) = Session(connection, apiFor(connection), presetsFor(connection), materialsFor(connection), editorFor(connection))
 
-  fun dispatcher(session: Session) = Dispatcher(session.api, slicer, workRoot)
+  /** [fresh] slices every job anew, whatever was sliced before. */
+  fun dispatcher(session: Session, fresh: Boolean = false) = Dispatcher(session.api, slicer, workRoot, reuse = !fresh)
+
+  /** Shows a file in the file manager. Tests put their own in its place. */
+  var reveal: (File) -> Unit = { file -> runCatching { ProcessBuilder("open", "-R", file.absolutePath).start() } }
 }

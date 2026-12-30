@@ -368,9 +368,9 @@ class AppTest {
     // And the jobs are in the queue, whatever screen is in front.
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
-    onNodeWithText("Pocket Case · Case and lid").assertExists()
-    onNodeWithText("Pocket Case · Inserts").assertExists()
-    assertEquals(2, onAllNodesWithTextCompat("Royal").fetchSemanticsNodes().size)
+    onNodeWithContentDescription("Remove Case and lid").assertExists()
+    onNodeWithContentDescription("Remove Inserts").assertExists()
+    onNodeWithContentDescription("Remove the run Pocket Case, Royal").assertExists()
     shot("5-queue")
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
@@ -422,7 +422,7 @@ class AppTest {
     assertEquals(listOf(asked, asked), server.packaged)
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
-    assertEquals(2, onAllNodesWithTextCompat("Royal · Slim · Gold").fetchSemanticsNodes().size)
+    onNodeWithContentDescription("Remove the run Pocket Case, Royal · Slim · Gold").assertExists()
 
     // Another colorway starts again from its own answers.
     onNodeWithContentDescription("Open Pocket Case").performClick()
@@ -454,14 +454,17 @@ class AppTest {
   }
 
   @Test
-  fun `the queue keeps sliced jobs across screens, sends from there, and clears what was sent`() = runComposeUiTest {
+  fun `the queue keeps sliced jobs across screens, a run at a time, and they are sent, shown and removed there`() = runComposeUiTest {
     val sent = Sent()
     val services = services(FakeServer(), sent)
+    val shown = mutableListOf<String>()
+    services.reveal = { shown += it.name }
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
     onNodeWithText("Nothing sliced yet. Open a project and slice it; its jobs wait here until you send them.").assertExists()
+    onNodeWithText("No jobs queued").assertExists()
 
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
@@ -469,16 +472,68 @@ class AppTest {
     waitForIdle()
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
+    // One run, with what it comes to, and what to load for each job.
+    onNodeWithText("2 jobs · 4h 18m · 286.5 g").assertExists()
+    onNodeWithText("2 jobs · 4h 18m of printing · 286.5 g").assertExists()
+    assertEquals(2, onAllNodesWithTextCompat("PLA Basic · Body").fetchSemanticsNodes().size)
     onAllNodesWithTextCompat("Open in Bambu Connect")[1].performClick()
     waitForIdle()
-
-    assertEquals(1, sent.jobs.size)
+    assertEquals(listOf("Case and lid"), sent.jobs)
     onNodeWithText("Sent").assertExists()
     onNodeWithText("Open again").assertExists()
+    shot("5-queue-run")
+
+    onNodeWithContentDescription("Show the file of Inserts").performClick()
+    assertEquals(listOf("Inserts.gcode.3mf"), shown)
     onNodeWithText("Clear 1 sent job").performClick()
     waitForIdle()
-    assertEquals(1, services.queue.size)
+    assertEquals(listOf("Inserts"), services.queue.map { it.sliced.job.jobName })
     onNodeWithText("Open again").assertDoesNotExist()
+
+    // A job is taken out on its own; and the run's project is a press away.
+    onNodeWithContentDescription("Open project Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").assertExists()
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Remove Inserts").performClick()
+    waitForIdle()
+    assertEquals(0, services.queue.size)
+    onNodeWithText("No jobs queued").assertExists()
+  }
+
+  @Test
+  fun `old slices are counted and cleared, but never one a queued job uses, and a project can be sliced anew`() = runComposeUiTest {
+    val server = FakeServer()
+    val services = services(server)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    // Two earlier slices on disk, and something that is not a slice at all.
+    val stale = listOf("0123456789abcdef-printer", "fedcba9876543210-printer").map { File(services.workRoot, it).apply { mkdirs(); File(this, "old.gcode.3mf").writeBytes(ByteArray(1500)) } }
+    val other = File(services.workRoot, "notes").apply { mkdirs() }
+    start(services)
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onNodeWithText("2 old slices on disk, 3 KB").assertExists()
+
+    // Slicing puts jobs in the queue; their folders are not old.
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    val before = server.packaged.size
+    onNodeWithText("Slice again").performClick()
+    waitForIdle()
+    assertEquals(before + 2, server.packaged.size)
+    val queued = services.queue.map { it.sliced.file.parentFile.apply { mkdirs() } }
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onNodeWithText("Clear old slices").performClick()
+    waitForIdle()
+
+    onNodeWithText("Cleared 2 old slices, 3 KB.").assertExists()
+    assertEquals(listOf(false, false), stale.map { it.exists() })
+    assertTrue(other.exists() && queued.all { it.exists() })
+    onNodeWithText("Clear old slices").assertIsNotEnabled()
   }
 
   private fun ComposeUiTest.setUp(server: FakeServer) {
