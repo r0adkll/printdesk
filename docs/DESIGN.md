@@ -377,3 +377,13 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     does not land in shell history.
   - The copying logic (`PresetSync`) is separate from the command line so
     the desktop app can use it unchanged.
+- **D55. What can be deleted** (2026-12-29).
+  - A color, material or recipe is deleted only when nothing depends on it:
+    no option offers the color and no colorway uses it, no color is made of
+    the material, no job prints with the recipe. Otherwise the server
+    refuses (409) and names the first thing that depends on it. Nothing is
+    cascaded, so a delete never quietly changes a project.
+  - A printer is the exception: deleting it also removes the preset each
+    material and recipe had for it, since those mean nothing without it.
+    Projects may stop being ready; the web app says so before deleting.
+  - Presets and projects cannot be deleted yet.

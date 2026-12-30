@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Color, Material } from "@/lib/api";
-import { Button, Card, Input, Notice, PageHeader, Select, Swatch } from "@/components/ui";
+import { Button, Card, DeleteButton, Input, Notice, PageHeader, Select } from "@/components/ui";
 
 const NO_MATERIAL = "";
 
@@ -53,6 +53,20 @@ function ColorRow({ color, materials, onSaved }: { color?: Color; materials: Mat
         <Button type="submit" variant={color ? "secondary" : "primary"} disabled={busy || !changed || name.trim() === ""}>
           {color ? "Save" : "Add color"}
         </Button>
+        {color && (
+          <DeleteButton
+            what={color.name}
+            onDelete={async () => {
+              setRefusal(null);
+              try {
+                await api.remove("colors", color.id);
+                await onSaved();
+              } catch (e) {
+                setRefusal((e as Error).message);
+              }
+            }}
+          />
+        )}
       </form>
       {refusal && <div className="mt-2"><Notice tone="danger">{refusal}</Notice></div>}
     </li>
@@ -81,7 +95,6 @@ export function Colors() {
         </ul>
       </Card>
       {colors.data?.length === 0 && <p className="mt-3 text-sm text-muted">No colors yet. Add the first one above.</p>}
-      <p className="mt-3 flex items-center gap-2 text-sm text-subtle"><Swatch colour="#C8F250" className="size-3" /> Colors cannot be deleted yet.</p>
     </>
   );
 }

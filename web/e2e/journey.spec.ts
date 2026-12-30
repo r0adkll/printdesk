@@ -201,3 +201,53 @@ test("a new version starts from the project's names and keeps its options", asyn
   await expect(page.locator("section[aria-labelledby=ready]").getByText("Everything this needs is set up.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit Royal" })).toBeVisible();
 });
+
+test("deleting: refused while something depends on it, with the reason; done once nothing does", async ({ page }) => {
+  await signedIn(page, "/colors");
+  const remove = async (what: string) => {
+    await page.getByRole("button", { name: `Delete ${what}` }).click();
+    await page.getByRole("button", { name: `Really delete ${what}?` }).click();
+  };
+
+  // Gold is offered by the project's Logo option.
+  await remove("Gold");
+  await expect(page.getByRole("alert")).toHaveText("'Gold' is offered by 'Logo color' in Pocket Case; take it out of that option first");
+
+  // A color nothing uses goes; pressing Delete once does nothing by itself.
+  await page.getByLabel("Name of new color").fill("Scrap");
+  await page.getByRole("button", { name: "Add color" }).click();
+  await page.getByRole("button", { name: "Delete Scrap" }).click();
+  await expect(page.getByLabel("Name of Scrap")).toBeVisible();
+  await page.getByRole("button", { name: "Really delete Scrap?" }).click();
+  await expect(page.getByLabel("Name of Scrap")).toHaveCount(0);
+
+  const nav = (name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+  await nav("Materials");
+  await remove("TPU");
+  await expect(page.getByRole("alert")).toHaveText("color 'Hot Pink' is made of 'TPU'; give it another material first");
+
+  await nav("Recipes");
+  await remove("Case");
+  await expect(page.getByRole("alert")).toHaveText("job 'Case and lid' of Pocket Case prints with 'Case'; give it another recipe first");
+
+  // Deleting a printer takes its presets off materials and recipes, so the project is no longer ready.
+  await nav("Printers");
+  await remove("P1S");
+  await expect(page.getByLabel("Name of P1S")).toHaveCount(0);
+  await nav("Materials");
+  await expect(page.getByLabel("Filament preset for TPU on P1S")).toHaveCount(0);
+  await nav("Projects");
+  await page.getByRole("link", { name: /Pocket Case/ }).click();
+  await expect(page.locator("section[aria-labelledby=ready]").getByText("Not ready yet.")).toBeVisible();
+});
+
+test("API tokens are listed, and making one needs a person signed in through the provider", async ({ page }) => {
+  await signedIn(page, "/tokens");
+  await expect(page.getByText("e2e", { exact: true })).toBeVisible();
+
+  // These tests sign in with a token, and a token may not make tokens.
+  await page.getByLabel("Name of the new token").fill("Desktop app");
+  await page.getByRole("button", { name: "Make token" }).click();
+  await expect(page.getByRole("alert")).toContainText("only a signed-in person can manage tokens");
+  await expect(page.getByTestId("secret")).toHaveCount(0);
+});

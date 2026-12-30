@@ -22,6 +22,9 @@ import kotlinx.serialization.json.Json
 /** The request is well-formed but does not make sense for this project. The message says why. */
 class InvalidException(message: String) : Exception(message)
 
+/** The thing cannot be deleted because something still depends on it. The message says what. */
+class InUseException(message: String) : Exception(message)
+
 /** Colors, a project's options, its colorways, and what a set of choices resolves to. */
 class Options(
   private val db: PrintdeskDb,
@@ -57,6 +60,26 @@ class Options(
       db.optionsQueries.updateColor(name, hex, request.materialId, colorId)
     }
     return Color(colorId, name, hex, request.materialId)
+  }
+
+  /**
+   * Deletes a color nothing offers. False when there is no such color; refused, naming the first
+   * project that uses it, while any project's options or colorways still do.
+   */
+  fun deleteColor(id: String): Boolean {
+    val color = db.optionsQueries.colorById(id).executeAsOneOrNull() ?: return false
+    fun projectName(projectId: String) = db.projectQueries.projectNameById(projectId).executeAsOneOrNull() ?: "a project"
+    for (row in db.optionsQueries.allOptionDocuments().executeAsList()) {
+      val option = Json.decodeFromString(optionList, row.document_json).firstOrNull { id in it.allowedColors } ?: continue
+      throw InUseException("'${color.name}' is offered by '${option.name}' in ${projectName(row.project_id)}; take it out of that option first")
+    }
+    for (row in db.optionsQueries.allColorways().executeAsList()) {
+      if (id in Json.decodeFromString(stringMap, row.choices_json).values) {
+        throw InUseException("'${color.name}' is used by colorway '${row.name}' in ${projectName(row.project_id)}")
+      }
+    }
+    db.optionsQueries.deleteColor(id)
+    return true
   }
 
   // Options

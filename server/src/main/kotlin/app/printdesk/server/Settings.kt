@@ -112,6 +112,46 @@ class Settings(
     return printer(printerId)
   }
 
+  /**
+   * Deletes a printer and, with it, the preset each material and recipe had for it: those mean
+   * nothing without the printer. False when there is no such printer.
+   */
+  fun deletePrinter(id: String): Boolean {
+    printer(id) ?: return false
+    db.transaction {
+      q.deleteMaterialPresetsOfPrinter(id)
+      q.deleteRecipePresetsOfPrinter(id)
+      q.deletePrinter(id)
+    }
+    return true
+  }
+
+  /** Deletes a material no color is made of. Refused, naming a color, while one still is. */
+  fun deleteMaterial(id: String): Boolean {
+    val material = material(id) ?: return false
+    db.optionsQueries.colors().executeAsList().firstOrNull { it.material_id == id }?.let {
+      throw InUseException("color '${it.name}' is made of '${material.name}'; give it another material first")
+    }
+    db.transaction {
+      q.clearMaterialPresets(id)
+      q.deleteMaterial(id)
+    }
+    return true
+  }
+
+  /** Deletes a recipe no job prints with. Refused, naming a job, while one still does. */
+  fun deleteRecipe(id: String): Boolean {
+    val recipe = recipe(id) ?: return false
+    q.jobsUsingRecipe(id).executeAsList().firstOrNull()?.let {
+      throw InUseException("job '${it.job_name}' of ${it.project_name} prints with '${recipe.name}'; give it another recipe first")
+    }
+    db.transaction {
+      q.clearRecipePresets(id)
+      q.deleteRecipe(id)
+    }
+    return true
+  }
+
   private fun checkAssignments(presets: Map<String, String>, kind: PresetKind, what: String) {
     for ((printerId, presetId) in presets) {
       val printer = printer(printerId) ?: throw InvalidException("$what has a preset for a printer that does not exist")

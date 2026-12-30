@@ -153,3 +153,21 @@ DELETE FROM job_recipe WHERE project_id = ?;
 
 insertJobRecipe:
 INSERT INTO job_recipe (project_id, job_name, recipe_id) VALUES (?, ?, ?);
+
+deletePrinter:
+DELETE FROM printer WHERE id = ?;
+
+deleteMaterialPresetsOfPrinter:
+DELETE FROM material_preset WHERE printer_id = ?;
+
+deleteRecipePresetsOfPrinter:
+DELETE FROM recipe_preset WHERE printer_id = ?;
+
+deleteMaterial:
+DELETE FROM material WHERE id = ?;
+
+deleteRecipe:
+DELETE FROM recipe WHERE id = ?;
+
+jobsUsingRecipe:
+SELECT project.name AS project_name, job_recipe.job_name FROM job_recipe JOIN project ON project.id = job_recipe.project_id WHERE recipe_id = ? ORDER BY project.name, job_recipe.job_name;

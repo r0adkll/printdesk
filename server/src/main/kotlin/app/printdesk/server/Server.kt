@@ -217,6 +217,9 @@ fun Application.printdesk(graph: ServerGraph) {
     exception<InvalidException> { call, cause ->
       call.respond(HttpStatusCode.UnprocessableEntity, ApiError(cause.message ?: "that does not fit this project"))
     }
+    exception<InUseException> { call, cause ->
+      call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "something still uses that"))
+    }
     exception<AlreadyConfirmedException> { call, cause ->
       call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "already confirmed"))
     }
@@ -363,6 +366,11 @@ fun Application.printdesk(graph: ServerGraph) {
           call.respond(color)
         }
 
+        delete("/colors/{id}") { call.deleted(graph.options.deleteColor(call.parameters["id"].orEmpty()), "color") }
+        delete("/printers/{id}") { call.deleted(graph.settings.deletePrinter(call.parameters["id"].orEmpty()), "printer") }
+        delete("/materials/{id}") { call.deleted(graph.settings.deleteMaterial(call.parameters["id"].orEmpty()), "material") }
+        delete("/recipes/{id}") { call.deleted(graph.settings.deleteRecipe(call.parameters["id"].orEmpty()), "recipe") }
+
         get("/presets") { call.respond(graph.settings.presets()) }
 
         // The desktop app sends presets here after pulling them from a slicer. Same settings, no new version.
@@ -470,6 +478,11 @@ private suspend fun ApplicationCall.project(graph: ServerGraph): Project? =
     respond(HttpStatusCode.NotFound, ApiError("no such project"))
     null
   }
+
+/** Answers a delete: nothing to say when it happened, not-found when there was no such thing. */
+private suspend fun ApplicationCall.deleted(found: Boolean, what: String) {
+  if (found) respond(HttpStatusCode.NoContent) else respond(HttpStatusCode.NotFound, ApiError("no such $what"))
+}
 
 private fun ApplicationCall.caller(): Caller = principal<Caller>() ?: error("route is not behind authentication")
 

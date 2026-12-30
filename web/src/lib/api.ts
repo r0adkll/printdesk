@@ -27,6 +27,8 @@ export type PresetKind = Schemas["PresetKind"];
 export type Printer = Schemas["Printer"];
 export type Recipe = Schemas["Recipe"];
 export type ResolvedJob = Schemas["ResolvedJob"];
+export type ApiToken = Schemas["ApiToken"];
+export type CreatedToken = Schemas["CreatedToken"];
 
 /** The server said no. `message` is its own explanation, written to be shown as it is. */
 export class ApiFailure extends Error {
@@ -81,6 +83,12 @@ export const api = {
   updateColorway: (projectId: string, id: string, name: string, choices: Record<string, string>) =>
     json<Colorway>("PUT", `${v1}/projects/${projectId}/colorways/${id}`, { name, choices }),
   deleteColorway: (projectId: string, id: string) => json<void>("DELETE", `${v1}/projects/${projectId}/colorways/${id}`),
+
+  tokens: () => json<ApiToken[]>("GET", `${v1}/tokens`),
+  createToken: (name: string) => json<CreatedToken>("POST", `${v1}/tokens`, { name }),
+  revokeToken: (id: string) => json<void>("DELETE", `${v1}/tokens/${id}`),
+  /** Deletes a color, material, recipe or printer. The server refuses, with the reason, while something still uses it. */
+  remove: (kind: "colors" | "materials" | "recipes" | "printers", id: string) => json<void>("DELETE", `${v1}/${kind}/${id}`),
 
   colors: () => json<Color[]>("GET", `${v1}/colors`),
   createColor: (color: SaveColor) => json<Color>("POST", `${v1}/colors`, color),

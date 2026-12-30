@@ -58,3 +58,12 @@ SELECT * FROM colorway WHERE project_id = ? ORDER BY name, id;
 
 colorwayById:
 SELECT * FROM colorway WHERE id = ? AND project_id = ?;
+
+deleteColor:
+DELETE FROM color WHERE id = ?;
+
+allOptionDocuments:
+SELECT project_id, document_json FROM project_options;
+
+allColorways:
+SELECT * FROM colorway;

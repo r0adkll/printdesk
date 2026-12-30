@@ -83,3 +83,6 @@ SELECT * FROM job WHERE version_id = ? ORDER BY plate_index;
 
 partsOf:
 SELECT * FROM job_part WHERE job_id = ? ORDER BY position;
+
+projectNameById:
+SELECT name FROM project WHERE id = ?;
