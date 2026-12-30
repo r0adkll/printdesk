@@ -72,10 +72,13 @@ Progress (2026-12-29):
   `printdesk snapshot` takes one on demand. 115 tests. Run on the real
   binary: taken by command while the server ran, passed SQLite's integrity
   check, and taken again by the schedule.
+- Nightly snapshot merged (pull request 2).
+- Project versions (D51): `POST /projects/{id}/versions` adds the next
+  version from an import draft and lists what no longer lines up. 121
+  tests.
 - Still open in this milestone: purge volumes computed from colours (D31,
   waits on OQ2); Metro
-  wiring in place of the hand-built graph (D39); OpenAPI output (D19); adding a second version to an existing
-  project; a home in the model for project-level process
+  wiring in place of the hand-built graph (D39); OpenAPI output (D19); a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh
   import (D3); a first deploy and sign-in against the real provider.
 

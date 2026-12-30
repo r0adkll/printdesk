@@ -1,12 +1,16 @@
 package app.printdesk.server
 
+import app.printdesk.model.AddVersion
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.ImportDraft
 import app.printdesk.model.Job
+import app.printdesk.model.JobChoice
 import app.printdesk.model.JobPart
 import app.printdesk.model.Project
 import app.printdesk.model.ProjectVersion
 import app.printdesk.model.Slot
+import app.printdesk.model.SlotChoice
+import app.printdesk.server.db.Import_draft
 import app.printdesk.server.db.PrintdeskDb
 import java.util.UUID
 import kotlinx.serialization.builtins.MapSerializer
@@ -30,62 +34,83 @@ class Projects(
    * Returns null when there is no such draft. Either everything is created or nothing is.
    */
   fun confirm(draftId: String, answers: ConfirmImport): Project? {
-    val row = db.importDraftQueries.byId(draftId).executeAsOneOrNull() ?: return null
-    if (row.confirmed_version != null) throw AlreadyConfirmedException()
-    val draft = Json.decodeFromString(ImportDraft.serializer(), row.draft_json)
-    validate(draft, answers)
+    val (row, draft) = openDraft(draftId) ?: return null
+    if (answers.projectName.isBlank()) throw InvalidConfirmationException("the project needs a name")
+    validate(draft, answers.slots, answers.jobs)
 
     val projectId = newId()
-    val versionId = newId()
-    val now = clock()
     db.transaction {
-      db.projectQueries.insertProject(projectId, answers.projectName.trim(), now)
-      db.projectQueries.insertVersion(versionId, projectId, 1, row.template_file, row.layout_json, now)
-
-      val slotIds = answers.slots.associate { choice ->
-        val id = newId()
-        db.projectQueries.insertSlot(id, versionId, choice.filamentSlot.toLong(), choice.name.trim())
-        choice.filamentSlot to id
-      }
-      for (choice in answers.jobs) {
-        val plate = draft.plates.first { it.index == choice.plateIndex }
-        val jobId = newId()
-        db.projectQueries.insertJob(
-          jobId, versionId, plate.index.toLong(), choice.name.trim(), Json.encodeToString(stringMap, plate.settings),
-        )
-        var position = 0L
-        for (obj in plate.objects) {
-          for (part in obj.parts) {
-            db.projectQueries.insertPart(
-              id = newId(),
-              job_id = jobId,
-              position = position++,
-              object_id = obj.id,
-              part_id = part.id,
-              object_name = obj.name,
-              name = part.name,
-              slot_id = slotIds.getValue(part.slot ?: DEFAULT_FILAMENT_SLOT),
-              overrides_json = Json.encodeToString(stringMap, obj.overrides + part.overrides),
-            )
-          }
-        }
-      }
-      db.importDraftQueries.markConfirmed(versionId, draftId)
+      db.projectQueries.insertProject(projectId, answers.projectName.trim(), clock())
+      insertVersion(projectId, 1, row, draft, answers.slots, answers.jobs)
     }
     return get(projectId)
   }
 
-  private fun validate(draft: ImportDraft, answers: ConfirmImport) {
-    if (answers.projectName.isBlank()) throw InvalidConfirmationException("the project needs a name")
-    if (answers.jobs.isEmpty()) throw InvalidConfirmationException("choose at least one plate to keep")
+  /**
+   * Confirms a draft as the next version of an existing project: new geometry, the same project.
+   * Earlier versions are kept as they were (D30). Returns null when there is no such draft.
+   */
+  fun addVersion(project: Project, answers: AddVersion): Project? {
+    val (row, draft) = openDraft(answers.draftId) ?: return null
+    validate(draft, answers.slots, answers.jobs)
+    db.transaction {
+      val next = db.projectQueries.versionsOf(project.id).executeAsList().maxOf { it.number } + 1
+      insertVersion(project.id, next, row, draft, answers.slots, answers.jobs)
+    }
+    return get(project.id)
+  }
 
-    requireDistinct(answers.jobs.map { it.plateIndex }, "plate")
-    requireDistinctNames(answers.jobs.map { it.name }, "job")
-    requireDistinct(answers.slots.map { it.filamentSlot }, "filament slot")
-    requireDistinctNames(answers.slots.map { it.name }, "slot")
+  private fun openDraft(draftId: String): Pair<Import_draft, ImportDraft>? {
+    val row = db.importDraftQueries.byId(draftId).executeAsOneOrNull() ?: return null
+    if (row.confirmed_version != null) throw AlreadyConfirmedException()
+    return row to Json.decodeFromString(ImportDraft.serializer(), row.draft_json)
+  }
 
-    val named = answers.slots.map { it.filamentSlot }.toSet()
-    for (choice in answers.jobs) {
+  /** Call inside a transaction. */
+  private fun insertVersion(projectId: String, number: Long, row: Import_draft, draft: ImportDraft, slots: List<SlotChoice>, jobs: List<JobChoice>) {
+    val versionId = newId()
+    db.projectQueries.insertVersion(versionId, projectId, number, row.template_file, row.layout_json, clock())
+    val slotIds = slots.associate { choice ->
+      val id = newId()
+      db.projectQueries.insertSlot(id, versionId, choice.filamentSlot.toLong(), choice.name.trim())
+      choice.filamentSlot to id
+    }
+    for (choice in jobs) {
+      val plate = draft.plates.first { it.index == choice.plateIndex }
+      val jobId = newId()
+      db.projectQueries.insertJob(
+        jobId, versionId, plate.index.toLong(), choice.name.trim(), Json.encodeToString(stringMap, plate.settings),
+      )
+      var position = 0L
+      for (obj in plate.objects) {
+        for (part in obj.parts) {
+          db.projectQueries.insertPart(
+            id = newId(),
+            job_id = jobId,
+            position = position++,
+            object_id = obj.id,
+            part_id = part.id,
+            object_name = obj.name,
+            name = part.name,
+            slot_id = slotIds.getValue(part.slot ?: DEFAULT_FILAMENT_SLOT),
+            overrides_json = Json.encodeToString(stringMap, obj.overrides + part.overrides),
+          )
+        }
+      }
+    }
+    db.importDraftQueries.markConfirmed(versionId, row.id)
+  }
+
+  private fun validate(draft: ImportDraft, slots: List<SlotChoice>, jobs: List<JobChoice>) {
+    if (jobs.isEmpty()) throw InvalidConfirmationException("choose at least one plate to keep")
+
+    requireDistinct(jobs.map { it.plateIndex }, "plate")
+    requireDistinctNames(jobs.map { it.name }, "job")
+    requireDistinct(slots.map { it.filamentSlot }, "filament slot")
+    requireDistinctNames(slots.map { it.name }, "slot")
+
+    val named = slots.map { it.filamentSlot }.toSet()
+    for (choice in jobs) {
       val plate = draft.plates.firstOrNull { it.index == choice.plateIndex }
         ?: throw InvalidConfirmationException("the file has no plate ${choice.plateIndex}")
       if (plate.objects.isEmpty()) throw InvalidConfirmationException("plate ${plate.index} has nothing on it")

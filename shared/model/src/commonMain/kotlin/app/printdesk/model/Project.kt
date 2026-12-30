@@ -65,6 +65,20 @@ data class ConfirmImport(
   val jobs: List<JobChoice>,
 )
 
+/**
+ * Confirms a draft as the next version of an existing project. Options, colorways and recipes
+ * refer to slots and jobs by name, so reusing the previous version's names carries them over.
+ */
+@Serializable
+data class AddVersion(val draftId: String, val slots: List<SlotChoice>, val jobs: List<JobChoice>)
+
+@Serializable
+data class AddedVersion(
+  val project: Project,
+  /** What no longer lines up with the new version, such as an option for a slot it does not have. Empty means nothing to fix. */
+  val toFix: List<String>,
+)
+
 @Serializable
 data class SlotChoice(val filamentSlot: Int, val name: String)
 

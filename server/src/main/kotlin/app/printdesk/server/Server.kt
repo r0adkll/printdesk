@@ -1,6 +1,8 @@
 package app.printdesk.server
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import app.printdesk.model.AddVersion
+import app.printdesk.model.AddedVersion
 import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.CreateToken
@@ -364,6 +366,13 @@ fun Application.printdesk(graph: ServerGraph) {
           val recipe = graph.settings.saveRecipe(call.parameters["id"].orEmpty(), call.receive<SaveRecipe>())
             ?: return@put call.respond(HttpStatusCode.NotFound, ApiError("no such recipe"))
           call.respond(recipe)
+        }
+
+        post("/projects/{id}/versions") {
+          val project = call.project(graph) ?: return@post
+          val updated = graph.projects.addVersion(project, call.receive<AddVersion>())
+            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
+          call.respond(HttpStatusCode.Created, AddedVersion(updated, graph.options.audit(updated)))
         }
 
         put("/projects/{id}/recipes") {
