@@ -1,4 +1,4 @@
-package app.printdesk.cli
+package app.printdesk.desktop
 
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavedPreset
@@ -35,12 +35,14 @@ class PresetSync(private val userRoot: File, private val systemRoot: File, priva
   private val source = DirectoryPresetSource(listOf(userRoot), systemRoot)
   private val flattener = PresetFlattener(source)
 
-  /** The user's own presets, by kind then name. A user's `base` presets are parents, not things to print with. */
-  fun userPresets(): List<PresetName> = PresetKind.entries.flatMap { kind ->
-    File(userRoot, kind.key).listFiles { file -> file.isFile && file.extension == "json" }.orEmpty()
-      .map { PresetName(kind, it.nameWithoutExtension) }
-      .sortedBy { it.name.lowercase() }
-  }
+  /** The user's own presets, by kind then name. */
+  fun userPresets(): List<PresetName> = PresetKind.entries.flatMap { kind -> source.userNames(kind).map { PresetName(kind, it) } }
+
+  /** The slicer's folders, for looking presets up without sending them. */
+  val presets: DirectoryPresetSource get() = source
+
+  /** [preset] with everything it inherits filled in. Throws with the reason when a parent is missing. */
+  fun flatten(preset: PresetName) = flattener.flatten(preset.kind, preset.name)
 
   /** What would be sent for [preset]. Throws with the reason when the preset or one of its parents is missing. */
   fun prepare(preset: PresetName): SavePreset {

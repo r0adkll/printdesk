@@ -1,5 +1,9 @@
 package app.printdesk.cli
 
+import app.printdesk.desktop.PresetName
+import app.printdesk.desktop.PresetSync
+import app.printdesk.desktop.PresetUploader
+import app.printdesk.desktop.SyncResult
 import app.printdesk.model.ApiError
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavedPreset

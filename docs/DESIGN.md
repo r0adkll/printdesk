@@ -517,3 +517,30 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   Nothing is hidden or refused: the slicer has the final say, and a preset
   that names no printers fits any. The grouping itself has no browser
   test.
+- **D66. Presets are brought over from the desktop app, printer by printer**
+  (2026-12-30, owner's decision; implements D29 and replaces D54 as the
+  usual way).
+  - The desktop app's Presets screen reads Bambu Studio's folders (never
+    its configuration file, and never writing) and the server's presets.
+  - It starts from printers. Adding one sends its machine preset and
+    creates the printer on the server. For each printer the screen lists
+    what was made for it: a user's copy of a machine gets what was made for
+    the machine it copies.
+  - Always sent: each printer's machine preset, the print settings made
+    for it (built in and the user's), and every preset the user made.
+    Sent when ticked: the slicer's built-in filaments. One that is on the
+    server stays ticked. Unticking does not remove it from the server.
+  - Each line says new, up to date, or changed with the settings that
+    differ. Nothing is sent until Send is pressed. A preset that cannot be
+    read whole says why and is left out.
+  - Only presets a person can pick in the slicer are listed, not its
+    internal parents.
+  - The preset reader now searches the slicer's sub-folders, where it keeps
+    some built-in presets by brand or printer. Presets that inherit from
+    one of those used to be refused as "parent not found".
+  - `printdesk-cli presets push` stays for scripting; it does not send
+    built-in presets.
+  - Checked against a real install, reading only: 66 machine presets, and
+    for a P2S 0.4 seven built-in print settings and 73 built-in filaments,
+    listed in half a second; all 33 of the owner's own presets read whole.
+    Not checked: the screen against the real server.

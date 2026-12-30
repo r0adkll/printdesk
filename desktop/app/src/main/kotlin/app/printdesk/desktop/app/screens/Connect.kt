@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.app.Connection
 import app.printdesk.desktop.app.Services
-import app.printdesk.desktop.app.Session
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
 import app.printdesk.desktop.app.ui.Card
@@ -70,7 +69,8 @@ class ConnectPresenter(private val navigator: Navigator, private val services: S
               error = null
               scope.launch {
                 val connection = Connection(address, token.trim())
-                val api = services.apiFor(connection)
+                val opened = services.open(connection)
+                val api = opened.api
                 val problem = withContext(services.io) {
                   try {
                     api.projects()
@@ -86,7 +86,7 @@ class ConnectPresenter(private val navigator: Navigator, private val services: S
                   error = problem
                 } else {
                   services.store.save(connection)
-                  services.session = Session(connection, api)
+                  services.session = opened
                   navigator.resetRoot(ProjectsScreen)
                 }
               }

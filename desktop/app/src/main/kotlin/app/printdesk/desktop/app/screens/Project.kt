@@ -125,6 +125,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         when (command) {
           Command.Reload -> load++
           Command.Back -> navigator.pop()
+          Command.Presets -> navigator.goTo(PresetsScreen)
           Command.Disconnect -> {
             services.store.forget()
             services.session = null

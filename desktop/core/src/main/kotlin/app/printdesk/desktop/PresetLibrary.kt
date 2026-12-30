@@ -1,0 +1,146 @@
+package app.printdesk.desktop
+
+import app.printdesk.model.Preset
+import app.printdesk.model.PresetVersion
+import app.printdesk.model.Printer
+import app.printdesk.model.SavePreset
+import app.printdesk.model.SavePrinter
+import app.printdesk.model.SavedPreset
+import app.printdesk.presets.PresetKind
+import app.printdesk.presets.PresetOrigin
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/** A preset in the slicer's folders. [custom] is one the user made; the rest ship with the slicer. */
+data class LocalPreset(val kind: PresetKind, val name: String, val custom: Boolean) {
+  val id get() = PresetName(kind, name)
+}
+
+/** The presets that go with one machine preset. */
+data class MachinePresets(val machine: LocalPreset, val process: List<LocalPreset>, val filaments: List<LocalPreset>)
+
+/**
+ * What the slicer has, arranged for choosing: machine presets, and for each the process and
+ * filament presets made for it (D66). Only presets a person can pick in the slicer are listed;
+ * its internal parents and templates are not.
+ */
+class PresetLibrary(private val sync: PresetSync) {
+  private val source = sync.presets
+  private val compatible = HashMap<PresetName, List<String>?>()
+
+  /** Every machine preset that can be printed with: the user's own first, then the slicer's. */
+  fun machines(): List<LocalPreset> = pickable(PresetKind.MACHINE)
+
+  /** Every preset the user made, of any kind. */
+  fun custom(): List<LocalPreset> = PresetKind.entries.flatMap { kind -> source.userNames(kind).map { LocalPreset(kind, it, custom = true) } }
+
+  /** Null when the slicer has no machine preset of that name. */
+  fun forMachine(machineName: String): MachinePresets? {
+    val machine = machines().firstOrNull { it.name == machineName } ?: return null
+    // A preset made for the built-in machine also fits a user's copy of it.
+    val names = try {
+      sync.flatten(machine.id).chain.map { it.name }.toSet() + machineName
+    } catch (e: Exception) {
+      setOf(machineName)
+    }
+    fun fitting(kind: PresetKind) = pickable(kind).filter { preset -> compatibleWith(preset.id)?.any { it in names } == true }
+    return MachinePresets(machine, fitting(PresetKind.PROCESS), fitting(PresetKind.FILAMENT))
+  }
+
+  /** What would be sent for [preset]. Throws with the reason when it cannot be read whole. */
+  fun prepare(preset: LocalPreset): SavePreset = sync.prepare(preset.id)
+
+  private fun pickable(kind: PresetKind): List<LocalPreset> {
+    val own = source.userNames(kind)
+    val builtIn = source.systemNames(kind).filter { name ->
+      name !in own && source.find(kind, name)?.takeIf { it.origin == PresetOrigin.SYSTEM }?.document?.text("instantiation") == "true"
+    }
+    return own.map { LocalPreset(kind, it, custom = true) } + builtIn.map { LocalPreset(kind, it, custom = false) }
+  }
+
+  /** The machine presets a preset says it is for, its parents' say included. Null when it cannot be read. */
+  @Synchronized
+  private fun compatibleWith(preset: PresetName): List<String>? = compatible.getOrPut(preset) {
+    try {
+      when (val value = sync.flatten(preset).document["compatible_printers"]) {
+        is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        is JsonPrimitive -> listOfNotNull(value.contentOrNull)
+        else -> emptyList()
+      }
+    } catch (e: Exception) {
+      null
+    }
+  }
+
+  private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
+}
+
+/** The part of the server that keeps presets and printers. The real one speaks HTTP; tests use a fake. */
+interface PresetServer {
+  fun presets(): List<Preset>
+  fun version(presetId: String, number: Int): PresetVersion
+  fun save(preset: SavePreset): SavedPreset
+  fun printers(): List<Printer>
+  fun addPrinter(printer: SavePrinter): Printer
+}
+
+/** One setting that differs between the server's copy and the slicer's. Values are as the slicer writes them. */
+data class SettingChange(val key: String, val before: String?, val after: String?)
+
+sealed interface SyncStatus {
+  /** The server has never seen it. */
+  data object New : SyncStatus
+  data object UpToDate : SyncStatus
+  data class Changed(val changes: List<SettingChange>) : SyncStatus
+  /** The slicer's copy cannot be read whole, usually because a preset it inherits from is gone. */
+  data class Unreadable(val reason: String) : SyncStatus
+}
+
+/** Compares what the slicer has with what the server has. */
+class PresetComparison(private val library: PresetLibrary, private val server: PresetServer, onServer: List<Preset>) {
+  private val known = onServer.associateBy { it.kind.name to it.name }
+
+  fun isOnServer(preset: LocalPreset) = (preset.kind.name to preset.name) in known
+
+  fun status(preset: LocalPreset): SyncStatus {
+    val local = try {
+      library.prepare(preset)
+    } catch (e: Exception) {
+      return SyncStatus.Unreadable(e.message ?: "it could not be read")
+    }
+    val remote = known[preset.kind.name to preset.name] ?: return SyncStatus.New
+    val stored = server.version(remote.id, remote.latestVersion)
+    if (stored.flattened == local.flattened && stored.document == local.document) return SyncStatus.UpToDate
+    val keys = (stored.flattened.keys + local.flattened.keys).filter { stored.flattened[it] != local.flattened[it] }.sorted()
+    // The settings as printed are the same; only how the slicer stores the preset moved (its parent, say).
+    if (keys.isEmpty()) return SyncStatus.Changed(listOf(SettingChange("how the slicer stores it", null, null)))
+    return SyncStatus.Changed(keys.map { SettingChange(it, stored.flattened[it]?.shown(), local.flattened[it]?.shown()) })
+  }
+
+  private fun JsonElement.shown(): String = when (this) {
+    is JsonPrimitive -> content
+    is JsonArray -> joinToString(", ") { (it as? JsonPrimitive)?.content ?: it.toString() }
+    else -> toString()
+  }
+}
+
+/** The slicer's folders could not be found or made sense of. The message says what to do. */
+class SlicerNotFound(message: String) : Exception(message)
+
+/** Finds Bambu Studio's presets on this Mac: the ones it ships with, and the one account's own. */
+fun bambuStudioLibrary(home: java.io.File, app: java.io.File = java.io.File("/Applications/BambuStudio.app")): PresetLibrary {
+  val system = java.io.File(app, "Contents/Resources/profiles/BBL")
+  if (!system.isDirectory) throw SlicerNotFound("Bambu Studio was not found at $app.")
+  val userRoot = java.io.File(home, "Library/Application Support/BambuStudio/user")
+  val accounts = userRoot.listFiles { file -> file.isDirectory && file.name != "default" }.orEmpty()
+  val user = when (accounts.size) {
+    1 -> accounts.single()
+    // Never signed in: presets made without an account live under "default".
+    0 -> java.io.File(userRoot, "default").takeIf { it.isDirectory } ?: throw SlicerNotFound("Bambu Studio has no presets of yours yet. Open it once, then come back.")
+    else -> throw SlicerNotFound("Bambu Studio has presets for ${accounts.size} accounts on this Mac, and Printdesk cannot tell which is yours yet.")
+  }
+  return PresetLibrary(PresetSync(user, system, PresetSync.systemBaseOf(system) ?: "unknown"))
+}
