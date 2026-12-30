@@ -53,6 +53,10 @@ Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
 - Preset sync: `./gradlew :cli:installDist`, then
   `cli/build/install/printdesk-cli/bin/printdesk-cli presets list`. It only
   reads the slicer's folders. Tests: `./gradlew :cli:test`.
+- Dispatch from the terminal: `printdesk-cli print --server URL --project NAME`
+  slices with Bambu Studio and reports; `--send` opens the result in Bambu
+  Connect, so only pass it when the user asks. Core tests:
+  `./gradlew :desktop:core:test`.
 - `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
   module has no JVM-only code in `commonMain`.
 - `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:

@@ -17,6 +17,7 @@ application {
 dependencies {
   implementation(projects.shared.model)
   implementation(projects.shared.presets)
+  implementation(projects.desktop.core)
   implementation(libs.kotlinx.serialization.json)
 
   testImplementation(kotlin("test"))

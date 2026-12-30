@@ -82,6 +82,18 @@ cli/build/install/printdesk-cli/bin/printdesk-cli presets push \
 such as a stock machine preset, are named one by one. Running it again
 after tuning a preset adds a new version of just that preset.
 
+## Printing from the terminal
+
+Until the desktop app has a window, the same tool dispatches prints:
+
+```
+printdesk-cli print --server https://printdesk.example.com --project "Pocket Case" --colorway Royal
+```
+
+It slices each job with Bambu Studio and reports the time and the filaments
+to load, in order. Add `--send` to open each sliced file in Bambu Connect,
+where you choose the printer and start it.
+
 ## Backups
 
 Every night at 02:30 the server writes a complete, consistent copy of the

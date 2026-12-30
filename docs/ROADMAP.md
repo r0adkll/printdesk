@@ -138,8 +138,20 @@ Progress (2026-12-29):
   list, the project page and each colorway. 152 server tests. Drawn for
   the real Chromatic project: the underside view shows the lid's stripes,
   and each picture takes well under a second.
+- Previews merged (pull request 11).
 - Milestone 2 is feature-complete for a first deploy. Left: bare-mesh
   import (D3).
+
+Milestone 3 progress:
+
+- Dispatch core (D57): `desktop/core` and `printdesk-cli print`. 14 new
+  tests. Run for real: with the Chromatic project set up on a local
+  server, one command sliced both jobs with Bambu Studio 2.9.2 in about
+  three seconds: the case for the P2S (3h 53m, four filaments) and the
+  TPU inserts for the P1S (7h 11m, 88.6 g, parts placed again to fit).
+  Nothing was sent to Bambu Connect.
+- Next: the desktop window itself, which waits on the UI toolkit choice
+  (OQ1).
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

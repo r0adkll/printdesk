@@ -1,0 +1,185 @@
+package app.printdesk.desktop
+
+import app.printdesk.model.Color
+import app.printdesk.model.Colorway
+import app.printdesk.model.Job
+import app.printdesk.model.JobPackage
+import app.printdesk.model.PackageFilament
+import app.printdesk.model.PresetRef
+import app.printdesk.model.Printer
+import app.printdesk.model.Project
+import app.printdesk.model.ProjectVersion
+import app.printdesk.model.Resolution
+import app.printdesk.model.ResolveRequest
+import app.printdesk.model.ResolvedJob
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+class DispatchTest {
+  private val root: File = Files.createTempDirectory("printdesk-dispatch").toFile()
+  @AfterTest fun cleanUp() { root.deleteRecursively() }
+
+  private val p2s = Printer("printer-p2s", "P2S", "Bambu Lab P2S", "m")
+  private fun ref(name: String) = PresetRef("id-$name", name, 2)
+  private val casePackage = JobPackage(
+    jobId = "job-case", jobName = "Case / lid", file = "a".repeat(64), plateIndex = 1, printer = p2s,
+    machine = ref("P2S 0.4"), process = ref("Case 0.20"),
+    filaments = listOf(
+      PackageFilament(2, "Logo", Color("c2", "Gold", "#C9A24A", "mat"), "PLA", ref("PLA tuned")),
+      PackageFilament(1, "Body", Color("c1", "Black", "#000000", "mat"), "PLA", ref("PLA tuned")),
+    ),
+    warnings = listOf("purge volumes are a placeholder"),
+  )
+  private val insertsPackage = casePackage.copy(jobId = "job-inserts", jobName = "Inserts", file = "b".repeat(64), plateIndex = 2, filaments = casePackage.filaments.take(1).map { it.copy(position = 1) })
+
+  /** Stands in for the server, with one project that has a colorway and two jobs. */
+  private inner class FakeApi(var ready: Boolean = true) : PrintdeskApi {
+    val asked = mutableListOf<String>()
+    private val version = ProjectVersion("v1", 1, "t", 0, emptyList(), listOf(Job("job-case", 1, "Case / lid", emptyMap(), emptyList()), Job("job-inserts", 2, "Inserts", emptyMap(), emptyList())))
+    override fun projects() = listOf(Project("p1", "Pocket Case", 0, listOf(version), colorways = listOf(Colorway("cw1", "Royal", emptyMap()))))
+    override fun resolve(projectId: String, request: ResolveRequest): Resolution {
+      asked += "resolve colorway=${request.colorway}"
+      val jobs = listOf(ResolvedJob("job-case", "Case / lid", p2s), ResolvedJob("job-inserts", "Inserts", p2s))
+      return Resolution("v1", jobs, emptyList(), emptyList(), if (ready) emptyList() else listOf("job 'Inserts' has no recipe"), ready)
+    }
+    override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage {
+      asked += "package $jobId colorway=${request.colorway}"
+      return if (jobId == "job-case") casePackage else insertsPackage
+    }
+    override fun file(hash: String) = "3mf:$hash".encodeToByteArray()
+    override fun flattenedPreset(ref: PresetRef) = JsonObject(mapOf("name" to JsonPrimitive(ref.name), "version" to JsonPrimitive(ref.version)))
+  }
+
+  /** Stands in for Bambu Studio: records the command and writes the files the real one would. */
+  private class FakeStudio(val failUnlessArranged: Boolean = false, val alwaysFail: Boolean = false) : ProcessRunner {
+    val commands = mutableListOf<List<String>>()
+    override fun run(command: List<String>, log: File): Int {
+      commands += command
+      val out = File(command[command.indexOf("--outputdir") + 1])
+      val arranged = "--arrange" in command
+      val fails = alwaysFail || (failUnlessArranged && !arranged)
+      log.writeText("log")
+      if (fails) {
+        File(out, "result.json").writeText("""{"error_string":"Some objects are located over the boundary of the heated bed.","return_code":-100}""")
+        return 156
+      }
+      File(out, command[command.indexOf("--export-3mf") + 1]).writeText("gcode")
+      File(out, "result.json").writeText(
+        """{"error_string":"Success.","return_code":0,"sliced_plates":[{"main_predication":13985.4,"filaments":[{"id":1,"total_used_g":140.19},{"id":2,"total_used_g":3.06}]}]}""",
+      )
+      return 0
+    }
+  }
+
+  private fun slicer(studio: FakeStudio) = BambuStudioCli(File("/fake/BambuStudio"), studio)
+
+  @Test
+  fun `the slicer is given the job file, the plate, and the package's presets in filament order`() {
+    val studio = FakeStudio()
+
+    val sliced = slicer(studio).slice(casePackage, FakeApi(), File(root, "work"))
+
+    val command = studio.commands.single()
+    val work = File(root, "work").path
+    assertEquals(
+      listOf(
+        "/fake/BambuStudio", "--slice", "1",
+        "--load-settings", "$work/machine.json;$work/process.json",
+        "--load-filaments", "$work/filament1.json;$work/filament2.json",
+        "--export-3mf", "Case _ lid.gcode.3mf", "--outputdir", work, "$work/job.3mf",
+      ),
+      command,
+    )
+    assertEquals("3mf:${"a".repeat(64)}", File(work, "job.3mf").readText())
+    assertEquals("""{"name":"Case 0.20","version":2}""", File(work, "process.json").readText())
+    assertEquals(File(work, "Case _ lid.gcode.3mf"), sliced.file)
+    assertTrue(sliced.file.isFile)
+  }
+
+  @Test
+  fun `the result gives print time and grams per filament in the package's order`() {
+    val sliced = slicer(FakeStudio()).slice(casePackage, FakeApi(), File(root, "work"))
+
+    assertEquals(13985, sliced.printSeconds)
+    assertEquals(listOf(140.19, 3.06), sliced.grams) // Body is filament 1, Logo filament 2
+    assertFalse(sliced.rearranged)
+  }
+
+  @Test
+  fun `a plate that does not fit as laid out is tried once more with the slicer placing the parts`() {
+    val studio = FakeStudio(failUnlessArranged = true)
+
+    val sliced = slicer(studio).slice(casePackage, FakeApi(), File(root, "work"))
+
+    assertEquals(listOf(false, true), studio.commands.map { "--arrange" in it })
+    assertTrue(sliced.rearranged)
+    assertTrue(sliced.file.isFile)
+  }
+
+  @Test
+  fun `when both tries fail, the slicer's own reason for the first is reported`() {
+    val failure = assertFailsWith<SliceFailed> { slicer(FakeStudio(alwaysFail = true)).slice(casePackage, FakeApi(), File(root, "work")) }
+
+    assertEquals("Case / lid could not be sliced for P2S: Some objects are located over the boundary of the heated bed.", failure.message)
+  }
+
+  @Test
+  fun `a run slices every job the colorway prints, each in its own folder`() {
+    val api = FakeApi()
+    val said = mutableListOf<String>()
+
+    val sliced = Dispatcher(api, slicer(FakeStudio()), root).prepare(RunRequest("pocket case", "royal"), said::add)
+
+    assertEquals(listOf("Case / lid", "Inserts"), sliced.map { it.job.jobName })
+    assertEquals(listOf("resolve colorway=cw1", "package job-case colorway=cw1", "package job-inserts colorway=cw1"), api.asked)
+    assertEquals(listOf("Slicing Case / lid for P2S…", "Slicing Inserts for P2S…"), said)
+    assertEquals(2, sliced.map { it.file.parentFile }.toSet().size)
+  }
+
+  @Test
+  fun `a run can be narrowed to named jobs, and uses the defaults when no colorway is named`() {
+    val api = FakeApi()
+
+    val sliced = Dispatcher(api, slicer(FakeStudio()), root).prepare(RunRequest("Pocket Case", jobs = listOf("inserts")))
+
+    assertEquals(listOf("Inserts"), sliced.map { it.job.jobName })
+    assertEquals(listOf("resolve colorway=null", "package job-inserts colorway=null"), api.asked)
+  }
+
+  @Test
+  fun `nothing is sliced when the project is not ready, and the reasons are passed on`() {
+    val studio = FakeStudio()
+
+    val failure = assertFailsWith<NotReady> { Dispatcher(FakeApi(ready = false), slicer(studio), root).prepare(RunRequest("Pocket Case")) }
+
+    assertEquals(listOf("job 'Inserts' has no recipe"), failure.reasons)
+    assertTrue(studio.commands.isEmpty())
+  }
+
+  @Test
+  fun `an unknown project, colorway or job is named along with what there is`() {
+    val dispatcher = Dispatcher(FakeApi(), slicer(FakeStudio()), root)
+
+    assertEquals("there is no project named 'Nope'; there are: Pocket Case", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Nope")) }.message)
+    assertEquals("Pocket Case has no colorway named 'Neon'; it has: Royal", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Pocket Case", "Neon")) }.message)
+    assertEquals("these choices print no job named 'Lid'; they print: Case / lid, Inserts", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Pocket Case", jobs = listOf("Lid"))) }.message)
+  }
+
+  @Test
+  fun `the hand-off opens Bambu Connect with the sliced file's path and name encoded`() {
+    val opened = mutableListOf<String>()
+    val file = File("/tmp/Printdesk jobs/Case & lid.gcode.3mf")
+
+    BambuConnectHandoff(opened::add).send(SlicedJob(casePackage, file, 1, listOf(1.0, 1.0), false))
+
+    assertEquals(listOf("bambu-connect://import-file?path=%2Ftmp%2FPrintdesk%20jobs%2FCase%20%26%20lid.gcode.3mf&name=Case%20%26%20lid.gcode.3mf&version=1.0.0"), opened)
+  }
+}
