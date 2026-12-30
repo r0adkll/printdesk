@@ -47,6 +47,9 @@ Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
   `PRINTDESK_API`, default `http://localhost:8080`). `npm run build` type
   checks against `docs/openapi.json` and writes `web/dist`, which the server
   bundles on its next build.
+- Web tests: `cd web && npm run build && (cd .. && ./gradlew :server:installDist) && npm run e2e`.
+  They start their own server. Fixtures are made up in `web/e2e/support.ts`;
+  never put a real print file in the repo.
 - Preset sync: `./gradlew :cli:installDist`, then
   `cli/build/install/printdesk-cli/bin/printdesk-cli presets list`. It only
   reads the slicer's folders. Tests: `./gradlew :cli:test`.
