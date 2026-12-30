@@ -173,13 +173,57 @@ class DispatchTest {
     assertEquals("these choices print no job named 'Lid'; they print: Case / lid, Inserts", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Pocket Case", jobs = listOf("Lid"))) }.message)
   }
 
+  /** A Mac where Bambu Connect takes [startsAfter] checks to appear, or never does. */
+  private class FakeMac(var running: Boolean, val startsAfter: Int? = 2) : BambuConnectHandoff.Mac {
+    val did = mutableListOf<String>()
+    private var checks = 0
+    private var started = false
+    override fun isRunning(): Boolean {
+      if (started && startsAfter != null && ++checks > startsAfter) running = true
+      return running
+    }
+    override fun start() { did += "start"; started = true }
+    override fun open(url: String) { did += "open $url" }
+    override fun pause(millis: Long) { did += "pause $millis" }
+  }
+
+  private val handedOver = SlicedJob(casePackage, File("/tmp/Printdesk jobs/Case & lid.gcode.3mf"), 1, listOf(1.0, 1.0), false)
+  private val link = "bambu-connect://import-file?path=%2Ftmp%2FPrintdesk%20jobs%2FCase%20%26%20lid.gcode.3mf&name=Case%20%26%20lid.gcode.3mf&version=1.0.0"
+
   @Test
-  fun `the hand-off opens Bambu Connect with the sliced file's path and name encoded`() {
-    val opened = mutableListOf<String>()
-    val file = File("/tmp/Printdesk jobs/Case & lid.gcode.3mf")
+  fun `when Bambu Connect is already open, the file's link is opened at once, path and name encoded`() {
+    val mac = FakeMac(running = true)
 
-    BambuConnectHandoff(opened::add).send(SlicedJob(casePackage, file, 1, listOf(1.0, 1.0), false))
+    BambuConnectHandoff(mac).send(handedOver)
 
-    assertEquals(listOf("bambu-connect://import-file?path=%2Ftmp%2FPrintdesk%20jobs%2FCase%20%26%20lid.gcode.3mf&name=Case%20%26%20lid.gcode.3mf&version=1.0.0"), opened)
+    assertEquals(listOf("open $link"), mac.did)
+  }
+
+  @Test
+  fun `when Bambu Connect is closed, it is started and left to settle before the link, or it drops the file`() {
+    val mac = FakeMac(running = false)
+
+    BambuConnectHandoff(mac).send(handedOver)
+
+    // Waits in half-second steps until it is running, then a longer pause for it to be ready.
+    assertEquals(listOf("start", "pause 500", "pause 500", "pause 4000", "open $link"), mac.did)
+  }
+
+  @Test
+  fun `when Bambu Connect never starts, sending fails with what to check and no link is opened`() {
+    val mac = FakeMac(running = false, startsAfter = null)
+
+    val failure = assertFailsWith<IllegalStateException> { BambuConnectHandoff(mac).send(handedOver) }
+
+    assertEquals("Bambu Connect did not start. Is it installed in Applications?", failure.message)
+    assertEquals(40, mac.did.count { it == "pause 500" })
+    assertTrue(mac.did.none { it.startsWith("open") })
+  }
+
+  /** Runs only when given a real sliced file: starts or reuses the real Bambu Connect on this Mac. */
+  @Test
+  fun `a real hand-off, when asked for`() {
+    val file = System.getenv("PRINTDESK_REAL_HANDOFF")?.let(::File)?.takeIf { it.isFile } ?: return
+    BambuConnectHandoff().send(SlicedJob(casePackage, file, 1, listOf(1.0, 1.0), false))
   }
 }

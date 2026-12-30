@@ -17,13 +17,49 @@ interface DispatchDriver {
  * Hands the sliced file to Bambu Connect, which is Bambu Lab's sanctioned route for third-party
  * software. Bambu Connect opens with the file loaded; choosing the printer and AMS slots, and
  * pressing print, happen there. Nothing can do those steps for the user.
+ *
+ * Bambu Connect drops the file when the link is also what starts it (seen with 2.4.0-beta.10: it
+ * opened empty), so when it is not running it is started first and given time to settle.
  */
-class BambuConnectHandoff(private val open: (String) -> Unit = { url -> ProcessBuilder("open", url).start().waitFor() }) : DispatchDriver {
+class BambuConnectHandoff(private val mac: Mac = RealMac) : DispatchDriver {
   override val name = "Bambu Connect"
 
-  override fun send(job: SlicedJob) = open(urlFor(job.file))
+  /** What the hand-off needs from the computer. Replaced in tests. */
+  interface Mac {
+    fun isRunning(): Boolean
+    fun start()
+    fun open(url: String)
+    fun pause(millis: Long)
+  }
+
+  override fun send(job: SlicedJob) {
+    if (!mac.isRunning()) {
+      mac.start()
+      var waited = 0L
+      while (!mac.isRunning() && waited < START_TIMEOUT_MS) {
+        mac.pause(POLL_MS)
+        waited += POLL_MS
+      }
+      if (!mac.isRunning()) throw IllegalStateException("Bambu Connect did not start. Is it installed in Applications?")
+      // Running is not yet ready: its window and link handling come up a little later.
+      mac.pause(SETTLE_MS)
+    }
+    mac.open(urlFor(job.file))
+  }
+
+  private object RealMac : Mac {
+    private fun run(vararg command: String) = ProcessBuilder(*command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor()
+    override fun isRunning() = run("pgrep", "-f", "Bambu Connect.app/Contents/MacOS/Bambu Connect") == 0
+    override fun start() { run("open", "-a", "Bambu Connect") }
+    override fun open(url: String) { run("open", url) }
+    override fun pause(millis: Long) = Thread.sleep(millis)
+  }
 
   companion object {
+    const val START_TIMEOUT_MS = 20_000L
+    const val POLL_MS = 500L
+    const val SETTLE_MS = 4_000L
+
     fun urlFor(file: File): String {
       fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
       return "bambu-connect://import-file?path=${encode(file.absolutePath)}&name=${encode(file.name)}&version=1.0.0"
