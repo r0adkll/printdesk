@@ -8,7 +8,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Check, CircleCheck, Plus, Trash2 } from "lucide-react";
 import { api, offeredBy } from "@/lib/api";
 import type { Color, Colorway, Job, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution } from "@/lib/api";
-import { ColorPick } from "@/components/ColorPicker";
+import { ColorPick, MaterialPickerDialog, matchesColor } from "@/components/ColorPicker";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Preview, Select, Swatch } from "@/components/ui";
 
 const DEFAULTS = "";
@@ -23,6 +23,8 @@ const colorOption = (options: ProjectOption[], slot: string) => options.find((op
 const shapeOf = (options: ProjectOption[], job: string) => options.find((option) => option.kind === "SHAPE" && option.choices.some((choice) => choice.jobs.includes(job)));
 /** A change to the options, given the latest ones: the new options, why it cannot be done, or null for none. */
 type Edit = (options: ProjectOption[]) => ProjectOption[] | string | null;
+/** More than this many, and a list gets a search instead of showing everything. */
+const MANY = 8;
 const blank = { slot: null, materials: [], excludedColors: [], allowedColors: [], defaultColor: null, choices: [], defaultChoice: null };
 
 export function ProjectDetail() {
@@ -282,6 +284,9 @@ function SlotPane({ slot, options, colors, materials, onEdit }: { slot: string; 
   // Everything that could be offered: the materials' colors, left out or not, and any picked one by one.
   const shown = option ? colors.filter((color) => (color.materialId && option.materials.includes(color.materialId)) || option.allowedColors.includes(color.id)) : [];
   const materialName = (color: Color) => materials.find((material) => material.id === color.materialId)?.name;
+  const [finding, setFinding] = useState(false);
+  const [search, setSearch] = useState("");
+  const listed = shown.filter((color) => matchesColor(color, materials.find((material) => material.id === color.materialId), search));
 
   /** Puts [next] in place of the slot's option, with a default still among what it offers; with nothing left to offer, the slot has no option. */
   const put = (latest: ProjectOption[], next: ProjectOption) => {
@@ -322,7 +327,8 @@ function SlotPane({ slot, options, colors, materials, onEdit }: { slot: string; 
         <div className="mb-1.5 text-sm font-medium">Printed in</div>
         {materials.length === 0 && <p className="text-sm text-muted">There are no materials yet. <Link to="/materials" className="text-fg underline">Add some</Link>, with their colors, then choose which this slot is printed in.</p>}
         <div role="group" aria-label={`Materials for ${slot}`} className="flex flex-wrap gap-2">
-          {materials.map((material) => {
+          {/* With many materials only the chosen ones are listed; the rest are found in the picker. */}
+          {materials.filter((material) => materials.length <= MANY || option?.materials.includes(material.id)).map((material) => {
             const has = option?.materials.includes(material.id) ?? false;
             return (
               <button
@@ -335,7 +341,9 @@ function SlotPane({ slot, options, colors, materials, onEdit }: { slot: string; 
               </button>
             );
           })}
+          <button type="button" onClick={() => setFinding(true)} className="rounded-full border border-dashed border-border px-3 py-1 text-sm text-muted hover:border-subtle hover:text-fg">Find a material…</button>
         </div>
+        {finding && <MaterialPickerDialog title={`Materials for ${slot}`} materials={materials} colors={colors} chosen={option?.materials ?? []} onToggle={toggleMaterial} onClose={() => setFinding(false)} />}
         <p className="mt-2 text-sm text-muted">
           {!option
             ? "Choose at least one material. The slot then offers every color of it."
@@ -350,9 +358,11 @@ function SlotPane({ slot, options, colors, materials, onEdit }: { slot: string; 
             <span className="font-normal text-subtle">used when a colorway does not say</span>
           </div>
           <div>
-            <div className="mb-2 flex flex-wrap items-baseline gap-3"><span className="text-sm font-medium">Colors offered</span><span className="text-sm text-muted">click one to leave it out of this project</span></div>
+            <div className="mb-2 flex flex-wrap items-baseline gap-3"><span className="text-sm font-medium">Colors offered</span><span className="text-sm text-muted">click one to leave it out of this project</span>
+              {shown.length > MANY && <input value={search} onChange={(e) => setSearch(e.target.value)} aria-label={`Search the colors offered for ${slot}`} placeholder="Search…" className="ml-auto h-8 w-52 rounded-lg border border-border bg-raised px-2.5 text-sm outline-none placeholder:text-subtle focus:border-accent" />}
+            </div>
             <div role="group" aria-label={`Colors offered for ${slot}`} className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
-              {shown.map((color) => {
+              {listed.map((color) => {
                 const isOffered = offered.some((each) => each.id === color.id);
                 const byHand = option.allowedColors.includes(color.id) && !(color.materialId && option.materials.includes(color.materialId));
                 return (

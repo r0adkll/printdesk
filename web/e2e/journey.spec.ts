@@ -140,7 +140,14 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
   await expect(picker).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Default color for Logo" })).toContainText("Gold");
   await part("Slot Insert").click();
-  await page.getByRole("group", { name: "Materials for Insert" }).getByRole("button", { name: "TPU" }).click();
+  // A material can also be found by search, in a picker that stays open while several are ticked.
+  await page.getByRole("button", { name: "Find a material…" }).click();
+  const finder = page.getByRole("dialog", { name: "Materials for Insert" });
+  await finder.getByLabel("Search materials").fill("tp");
+  await expect(finder.getByRole("option")).toHaveCount(1);
+  await finder.getByRole("option", { name: "TPU" }).click();
+  await expect(finder.getByRole("option", { name: "TPU" })).toHaveAttribute("aria-selected", "true");
+  await finder.getByRole("button", { name: "Done" }).click();
   await expect(part("Slot Insert")).toContainText("1 color");
 
   await expect(line(ready, "Body", "Black")).toBeVisible();

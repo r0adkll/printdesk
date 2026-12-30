@@ -819,6 +819,9 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - It lists only what can be picked there: what the slot offers.
   - Used for a slot's default, a colorway's color per slot, and, on the
     desktop, a run's own color. The same component in each app.
-  - Not changed: the chips that say which materials a slot is printed
-    in, and the grid where colors are left out; both show everything at
-    once on purpose.
+  - A slot's materials have the same dialog for several at once: a row
+    a material with its type, color count and a tick, staying open while
+    they are ticked. With more than eight materials the slot lists only
+    the chosen ones as chips; the rest are found in the dialog.
+  - The grid where a slot's colors are left out gets a search box once
+    it shows more than eight colors.

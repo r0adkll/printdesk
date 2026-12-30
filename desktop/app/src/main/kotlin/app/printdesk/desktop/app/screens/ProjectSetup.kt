@@ -52,6 +52,7 @@ import app.printdesk.desktop.app.ui.Tone
 import app.printdesk.desktop.app.ui.Type
 import app.printdesk.desktop.colorOf
 import app.printdesk.desktop.deciding
+import app.printdesk.desktop.matches
 import app.printdesk.model.Colorway
 import app.printdesk.model.OptionKind
 import app.printdesk.model.Project
@@ -197,6 +198,11 @@ private fun SlotPane(slot: String, project: Project, setup: ProjectScreen.Setup,
   val offered = option?.offered(setup.colors).orEmpty().sortedBy { it.name.lowercase() }
   // Everything that could be offered: the materials' colors, left out or not, and any picked one by one.
   val shown = setup.colors.filter { option != null && ((it.materialId != null && it.materialId in option.materials) || it.id in option.allowedColors) }.sortedBy { it.name.lowercase() }
+  var finding by remember { mutableStateOf(false) }
+  var search by remember { mutableStateOf("") }
+  if (finding) {
+    MaterialPickerDialog("Materials for $slot", setup.materials, setup.colors, option?.materials.orEmpty(), onToggle = { sink(Event.ToggleMaterial(slot, it.id)) }, onClose = { finding = false })
+  }
   Column {
     Text("SLOT", style = Type.label)
     Text(slot, style = Type.title)
@@ -205,9 +211,11 @@ private fun SlotPane(slot: String, project: Project, setup: ProjectScreen.Setup,
     Text("PRINTED IN", style = Type.label)
     if (setup.materials.isEmpty()) Text("There are no materials yet. Add some under Materials, with their colors, then choose which this slot is printed in.", style = Type.muted)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-      for (material in setup.materials.sortedBy { it.name.lowercase() }) {
+      // With many materials only the chosen ones are listed; the rest are found in the picker.
+      for (material in setup.materials.sortedBy { it.name.lowercase() }.filter { setup.materials.size <= MANY || (option != null && it.id in option.materials) }) {
         Chip("${material.name} · ${setup.colors.count { it.materialId == material.id }}", on = option != null && material.id in option.materials) { sink(Event.ToggleMaterial(slot, material.id)) }
       }
+      Button("Find a material…", { finding = true })
     }
     Text(
       if (option == null) "Choose at least one material. The slot then offers every color of it."
@@ -228,8 +236,9 @@ private fun SlotPane(slot: String, project: Project, setup: ProjectScreen.Setup,
       Text("COLORS OFFERED", style = Type.label)
       Text("click one to leave it out of this project", style = Type.label)
     }
+    if (shown.size > MANY) Field("", search, { search = it }, Modifier.width(260.dp), placeholder = "Search…", description = "Search the colors offered")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-      for (color in shown) {
+      for (color in shown.filter { color -> color.matches(setup.materials.firstOrNull { it.id == color.materialId }, search) }) {
         val on = offered.any { it.id == color.id }
         val byHand = color.id in option.allowedColors && color.materialId !in option.materials
         val shape = RoundedCornerShape(8.dp)
@@ -418,3 +427,6 @@ private fun ChoicePane(choice: ProjectOption?, project: Project, version: Projec
     if (!named) Text("Name the choice and each alternative first.", style = Type.muted)
   }
 }
+
+/** More than this many, and a list gets a search instead of showing everything. */
+private const val MANY = 8

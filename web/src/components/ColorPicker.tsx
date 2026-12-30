@@ -117,3 +117,57 @@ export function ColorPickerDialog({ title, colors, materials, chosen, onPick, on
     </>
   );
 }
+
+/**
+ * Picks several materials: the same dialog, with a row a material and a tick on the ones chosen.
+ * It stays open while materials are ticked and unticked.
+ */
+export function MaterialPickerDialog({ title, materials, colors, chosen, onToggle, onClose }: { title: string; materials: Material[]; colors: Color[]; chosen: string[]; onToggle: (material: Material) => void; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [type, setType] = useState<string | null>(null);
+  const types = useMemo(() => [...new Set(materials.map((each) => each.type))].sort(), [materials]);
+  const shown = materials
+    .filter((each) => (!type || each.type === type) && query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => `${each.name} ${each.type}`.toLowerCase().includes(word)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const chip = (on: boolean) => clsx("rounded-full border px-2.5 py-0.5 text-xs", on ? "border-accent text-accent" : "border-border text-muted hover:text-fg");
+  return (
+    <>
+      <div className="fixed inset-0 z-40 bg-black/50" onClick={onClose} />
+      <div role="dialog" aria-modal aria-label={title} className="fixed inset-x-0 bottom-12 top-12 z-50 mx-auto flex w-[min(560px,94vw)] flex-col rounded-2xl border border-border bg-bg shadow-2xl">
+        <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
+          <span className="min-w-0 flex-1 truncate font-display font-semibold">{title}</span>
+          <button type="button" onClick={onClose} className="rounded-md border border-border px-2.5 py-1 text-sm text-muted hover:text-fg">Done</button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3">
+          <input
+            autoFocus value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }} aria-label="Search materials" placeholder="Search: name, type…"
+            className="h-9 w-full rounded-lg border border-border bg-raised px-3 text-sm outline-none placeholder:text-subtle focus:border-accent"
+          />
+          {types.length > 1 && (
+            <div role="group" aria-label="Type" className="flex w-full flex-wrap gap-1.5">
+              <button type="button" aria-pressed={type === null} onClick={() => setType(null)} className={chip(type === null)}>All</button>
+              {types.map((each) => <button key={each} type="button" aria-pressed={type === each} onClick={() => setType(type === each ? null : each)} className={chip(type === each)}>{each}</button>)}
+            </div>
+          )}
+        </div>
+        <div role="listbox" aria-multiselectable aria-label="Materials" className="flex-1 overflow-y-auto px-3 py-2">
+          {shown.length === 0 && <p className="px-2 py-6 text-center text-sm text-muted">Nothing matches.</p>}
+          {shown.map((each) => {
+            const on = chosen.includes(each.id);
+            const has = colors.filter((color) => color.materialId === each.id);
+            return (
+              <button key={each.id} type="button" role="option" aria-selected={on} aria-label={each.name} onClick={() => onToggle(each)} className={clsx("flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-hover", on && "bg-accent/10")}>
+                <span className={clsx("flex size-4 shrink-0 items-center justify-center rounded border text-[10px]", on ? "border-accent bg-accent text-bg" : "border-border")}>{on ? "✓" : ""}</span>
+                <span className="min-w-0 flex-1 truncate">{each.name}</span>
+                <span className="flex shrink-0 items-center gap-0.5">{has.slice(0, 8).map((color) => <span key={color.id} className="size-3 rounded-full border border-white/20" style={{ background: color.hex }} />)}</span>
+                <span className="w-20 shrink-0 text-right text-xs text-subtle">{has.length} color{has.length === 1 ? "" : "s"}</span>
+                <span className="w-12 shrink-0 text-right text-xs text-muted">{each.type}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="border-t border-border px-5 py-2.5 text-xs text-subtle">{chosen.length} chosen · {shown.length} of {materials.length} materials</div>
+      </div>
+    </>
+  );
+}
