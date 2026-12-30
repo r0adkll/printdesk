@@ -25,3 +25,10 @@ data class CreateToken(val name: String)
 /** Returned once, when a token is made. The secret cannot be read again. */
 @Serializable
 data class CreatedToken(val token: ApiToken, val secret: String)
+
+/** How a person can sign in to this server. Readable without signing in. */
+@Serializable
+data class SignInOptions(
+  /** True when browser sign-in through the provider is set up; go to /auth/login. */
+  val provider: Boolean,
+)

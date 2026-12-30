@@ -1,0 +1,37 @@
+import { useQuery } from "@tanstack/react-query";
+import { Navigate, Route, Routes } from "react-router";
+import { ApiFailure, api } from "@/lib/api";
+import { Shell } from "@/components/Shell";
+import { SignIn } from "@/pages/SignIn";
+import { Projects } from "@/pages/Projects";
+import { ProjectDetail } from "@/pages/ProjectDetail";
+import { Imports } from "@/pages/Imports";
+import { ImportReview } from "@/pages/ImportReview";
+import { Notice } from "@/components/ui";
+
+export default function App() {
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
+
+  if (me.isPending) return null;
+  if (me.error instanceof ApiFailure && me.error.status === 401) return <SignIn />;
+  if (me.error) {
+    return (
+      <div className="mx-auto max-w-md p-10">
+        <Notice tone="danger">Printdesk could not reach its server. {me.error.message}</Notice>
+      </div>
+    );
+  }
+
+  return (
+    <Shell me={me.data}>
+      <Routes>
+        <Route path="/" element={<Navigate to="/projects" replace />} />
+        <Route path="/projects" element={<Projects />} />
+        <Route path="/projects/:id" element={<ProjectDetail />} />
+        <Route path="/imports" element={<Imports />} />
+        <Route path="/imports/:id" element={<ImportReview />} />
+        <Route path="*" element={<Notice tone="warn">There is no page at this address.</Notice>} />
+      </Routes>
+    </Shell>
+  );
+}

@@ -345,3 +345,18 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     time in its DSL would drift the same way, without the test.
   - `Resolution.ready` is now a sent field instead of something each client
     works out.
+- **D53. How the web app is built and served** (2026-12-29, implements D11, D19).
+  - `web/` is React, TypeScript, Vite, Tailwind and TanStack Query, as
+    Armarium. Its API types are generated from `docs/openapi.json` on every
+    build and are not checked in, so a server change that the pages do not
+    follow fails the web build.
+  - The server serves the built app from its own classpath and answers any
+    unknown `/api/...` path with an API error, never the app's page.
+  - Sign-in page: the provider button when one is configured. When none is,
+    it accepts an API token instead, kept for the browser tab's lifetime;
+    this is for local development and first setup. `GET /auth/options`
+    tells the page which to show.
+  - Plate pictures in the import review and on project pages are the ones
+    the slicer saved in the file. Server-drawn previews (D35) come later.
+  - Importing a new version starts from the project's current slot and job
+    names, matched by filament number and plate number.

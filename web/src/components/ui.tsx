@@ -1,0 +1,105 @@
+import clsx from "clsx";
+import { useEffect, useState } from "react";
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import { ImageOff } from "lucide-react";
+import { api } from "@/lib/api";
+
+export function Button({ variant = "secondary", className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" }) {
+  return (
+    <button
+      {...props}
+      className={clsx(
+        "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        variant === "primary" && "bg-accent text-accent-fg hover:brightness-110",
+        variant === "secondary" && "border border-border bg-raised text-fg hover:bg-hover",
+        variant === "ghost" && "text-muted hover:bg-hover hover:text-fg",
+        className,
+      )}
+    />
+  );
+}
+
+export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <input
+      {...props}
+      className={clsx(
+        "h-9 w-full rounded-lg border border-border bg-bg px-3 text-sm text-fg placeholder:text-subtle",
+        "aria-[invalid=true]:border-danger",
+        className,
+      )}
+    />
+  );
+}
+
+export function Card({ className, children }: { className?: string; children: ReactNode }) {
+  return <div className={clsx("rounded-xl border border-border bg-raised", className)}>{children}</div>;
+}
+
+export function PageHeader({ title, detail, actions }: { title: string; detail?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0">
+        <h1 className="font-display text-2xl font-semibold tracking-tight">{title}</h1>
+        {detail && <p className="mt-1 text-muted">{detail}</p>}
+      </div>
+      {actions && <div className="flex gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function Notice({ tone, children }: { tone: "danger" | "warn" | "ok"; children: ReactNode }) {
+  return (
+    <div
+      role={tone === "danger" ? "alert" : "status"}
+      className={clsx(
+        "rounded-lg border px-3.5 py-2.5 text-sm",
+        tone === "danger" && "border-danger/40 bg-danger/10 text-danger",
+        tone === "warn" && "border-warn/40 bg-warn/10 text-warn",
+        tone === "ok" && "border-ok/40 bg-ok/10 text-ok",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A filament colour as the file recorded it. */
+export function Swatch({ colour, className }: { colour?: string | null; className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={clsx("inline-block size-4 shrink-0 rounded-full border border-white/15", className)}
+      style={{ background: colour ?? "repeating-linear-gradient(45deg,#333 0 3px,#222 3px 6px)" }}
+    />
+  );
+}
+
+/** A picture that sits behind sign-in. Shows a quiet placeholder when there is none. */
+export function Picture({ path, alt, className }: { path: string; alt: string; className?: string }) {
+  const [state, setState] = useState<{ url?: string; missing?: boolean }>({});
+  useEffect(() => {
+    let url: string | undefined;
+    let cancelled = false;
+    setState({});
+    api
+      .image(path)
+      .then((made) => {
+        url = made;
+        if (cancelled) URL.revokeObjectURL(made);
+        else setState({ url: made });
+      })
+      .catch(() => !cancelled && setState({ missing: true }));
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [path]);
+
+  return (
+    <div className={clsx("flex items-center justify-center overflow-hidden rounded-lg bg-bg", className)}>
+      {state.url && <img src={state.url} alt={alt} className="size-full object-contain" />}
+      {state.missing && <ImageOff aria-label={`No picture of ${alt}`} className="size-6 text-subtle" />}
+    </div>
+  );
+}

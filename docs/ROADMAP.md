@@ -81,7 +81,18 @@ Progress (2026-12-29):
   against the real routes by tests. 126 tests. TypeScript types generate
   from it with openapi-typescript 7, and Redocly's linter passes it with
   one warning (no licence named yet).
-- Still open in this milestone: purge volumes computed from colours (D31,
+- OpenAPI merged (pull request 4). Milestone 2 started.
+- Web app, first slice (D53): sign-in, the projects list, a project page
+  with what is still to set up, and the import flow (upload, review,
+  name slots and jobs, create a project or add a version). Driven in
+  headless Chrome with the real Chromatic files: a refused upload, a new
+  project from the Volt file, and the Midnight file added as version 2.
+  130 server tests. The web app has no tests of its own yet. The container
+  image with the web stage was not built locally (Docker Desktop would not
+  start); CI builds it on `main`.
+- Next in milestone 2: editing colors, options and colorways; materials,
+  recipes and printers; tokens.
+- Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`); bare-mesh

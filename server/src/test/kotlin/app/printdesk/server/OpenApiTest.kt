@@ -48,7 +48,8 @@ class OpenApiTest {
 
   @Test
   fun `the document lists exactly the API routes the server has`() {
-    val real = realRoutes().filter { it.substringAfter(' ').startsWith("/api/v1/") }.toSet()
+    // The sign-in redirects under /auth are for browsers, not clients; only /auth/options is described.
+    val real = realRoutes().filter { it.substringAfter(' ').startsWith("/api/v1/") || it == "GET /auth/options" }.toSet()
     val described = OpenApi.operations.map { "${it.method} ${it.path}" }.toSet()
 
     assertTrue(real.size > 30, "route discovery found only $real")

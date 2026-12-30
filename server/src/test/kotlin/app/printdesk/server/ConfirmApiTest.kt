@@ -158,6 +158,8 @@ class ConfirmApiTest {
     val second = client.confirm(draft, goodAnswers.copy(projectName = "Again"))
 
     assertEquals(HttpStatusCode.Conflict, second.status)
+    assertEquals(true, Json.decodeFromString(ImportDraft.serializer(), client.get("/api/v1/imports/${draft.id}").bodyAsText()).confirmed)
+    assertEquals(false, draft.confirmed)
     assertEquals(1, Json.decodeFromString(ListSerializer(Project.serializer()), client.get("/api/v1/projects").bodyAsText()).size)
   }
 

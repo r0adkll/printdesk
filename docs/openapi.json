@@ -477,6 +477,63 @@
         }
       }
     },
+    "/api/v1/imports/{id}/plates/{plate}/thumbnail": {
+      "get": {
+        "operationId": "getImportsByIdPlatesByPlateThumbnail",
+        "summary": "The slicer's picture of one plate of the uploaded file (PNG)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "plate",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/materials": {
       "get": {
         "operationId": "getMaterials",
@@ -1390,6 +1447,63 @@
         }
       }
     },
+    "/api/v1/projects/{id}/jobs/{job}/thumbnail": {
+      "get": {
+        "operationId": "getProjectsByIdJobsByJobThumbnail",
+        "summary": "The slicer's picture of the plate a job prints (PNG)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/options": {
       "put": {
         "operationId": "putProjectsByIdOptions",
@@ -2024,6 +2138,25 @@
           }
         }
       }
+    },
+    "/auth/options": {
+      "get": {
+        "operationId": "getAuthOptions",
+        "security": [],
+        "summary": "How a person can sign in to this server",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInOptions"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2449,6 +2582,9 @@
                 "type": "null"
               }
             ]
+          },
+          "confirmed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -2462,7 +2598,8 @@
           "printerPreset",
           "processPreset",
           "bedType",
-          "slicerVersion"
+          "slicerVersion",
+          "confirmed"
         ]
       },
       "Job": {
@@ -3378,6 +3515,17 @@
         "required": [
           "name",
           "jobs"
+        ]
+      },
+      "SignInOptions": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider"
         ]
       },
       "Slot": {

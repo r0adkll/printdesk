@@ -29,6 +29,7 @@ import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SavedPreset
+import app.printdesk.model.SignInOptions
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -68,12 +69,15 @@ object OpenApi {
     val query: List<String> = emptyList(),
     /** A second normal answer, such as 200 beside 201. */
     val alsoOk: Int? = null,
+    /** True when no session or token is needed. */
+    val open: Boolean = false,
   )
 
   private fun <T> list(serializer: KSerializer<T>) = ListSerializer(serializer)
   private const val P = "/api/v1"
 
   val operations: List<Operation> = listOf(
+    Operation("GET", "/auth/options", "How a person can sign in to this server", response = SignInOptions.serializer(), open = true),
     Operation("GET", "$P/openapi.json", "This document"),
     Operation("GET", "$P/me", "Who the server thinks is calling", response = Me.serializer()),
 
@@ -84,6 +88,7 @@ object OpenApi {
     Operation("POST", "$P/imports", "Upload a slicer file and get a draft to review", response = ImportDraft.serializer(), status = 201, alsoAnswers = mapOf(400 to "The file's name is missing", 413 to "The file is too large", 422 to "The file is not a slicer project"), binaryBody = true, query = listOf("name")),
     Operation("GET", "$P/imports", "List import drafts, newest first", response = list(ImportDraft.serializer())),
     Operation("GET", "$P/imports/{id}", "One import draft", response = ImportDraft.serializer()),
+    Operation("GET", "$P/imports/{id}/plates/{plate}/thumbnail", "The slicer's picture of one plate of the uploaded file (PNG)", binaryResponse = true),
     Operation("POST", "$P/imports/{id}/confirm", "Turn a draft into a new project", ConfirmImport.serializer(), Project.serializer(), 201, mapOf(409 to "The draft was already confirmed")),
 
     Operation("GET", "$P/projects", "List projects", response = list(Project.serializer())),
@@ -94,6 +99,7 @@ object OpenApi {
     Operation("POST", "$P/projects/{id}/colorways", "Save a colorway", SaveColorway.serializer(), Colorway.serializer(), 201),
     Operation("PUT", "$P/projects/{id}/colorways/{colorway}", "Change a colorway", SaveColorway.serializer(), Colorway.serializer()),
     Operation("DELETE", "$P/projects/{id}/colorways/{colorway}", "Delete a colorway", status = 204),
+    Operation("GET", "$P/projects/{id}/jobs/{job}/thumbnail", "The slicer's picture of the plate a job prints (PNG)", binaryResponse = true),
     Operation("POST", "$P/projects/{id}/resolve", "What a set of choices would print, and what is missing", ResolveRequest.serializer(), Resolution.serializer()),
     Operation("POST", "$P/projects/{id}/jobs/{job}/package", "Build the job file and name the presets to slice it with", ResolveRequest.serializer(), JobPackage.serializer()),
 
@@ -138,6 +144,7 @@ object OpenApi {
       val pathParameters = Regex("\\{([^}]+)}").findAll(op.path).map { it.groupValues[1] }.toList()
       val item = buildJsonObject {
         put("operationId", operationId(op))
+        if (op.open) put("security", JsonArray(emptyList()))
         put("summary", op.summary)
         if (pathParameters.isNotEmpty() || op.query.isNotEmpty()) {
           putJsonArray("parameters") {
@@ -169,7 +176,7 @@ object OpenApi {
           }
           answers[op.status] = ok
           op.alsoOk?.let { answers[it] = ok }
-          answers[401] = errorAnswer("No session and no API token")
+          if (!op.open) answers[401] = errorAnswer("No session and no API token")
           if (pathParameters.isNotEmpty()) answers[404] = errorAnswer("No such thing")
           if (op.body != null) {
             answers[400] = errorAnswer("The body could not be read")
