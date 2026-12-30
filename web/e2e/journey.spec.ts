@@ -23,7 +23,7 @@ test("signing in with a token: a wrong one is refused, the right one opens the a
 test("a file that is not a slicer project is refused with the server's reason", async ({ page }) => {
   await signedIn(page, "/imports");
   await page.getByLabel("Slicer file").setInputFiles({ name: "notes.3mf", mimeType: "application/octet-stream", buffer: Buffer.from("hello") });
-  await expect(page.getByRole("alert")).toHaveText("notes.3mf was not imported: the upload is not a 3mf (zip) file");
+  await expect(page.getByRole("alert")).toHaveText("notes.3mf was not imported: the file is neither a 3mf nor an STL");
 });
 
 test("importing a slicer file: review, name what matters, create the project", async ({ page }) => {

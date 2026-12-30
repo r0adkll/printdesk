@@ -7,7 +7,12 @@ import app.printdesk.model.DraftPlate
 import app.printdesk.model.ImportDraft
 import app.printdesk.server.db.Import_draft
 import app.printdesk.server.db.PrintdeskDb
+import app.printdesk.threemf.BareMesh
 import app.printdesk.threemf.JobFile
+import app.printdesk.threemf.MeshGroup
+import app.printdesk.threemf.NotAMeshException
+import app.printdesk.threemf.PlainThreeMf
+import app.printdesk.threemf.Stl
 import app.printdesk.threemf.ThreeMfArchive
 import app.printdesk.threemf.ThreeMfProject
 import app.printdesk.threemf.ThreeMfReader
@@ -18,7 +23,7 @@ import kotlinx.serialization.json.JsonObject
 
 class NotASlicerFileException(message: String) : Exception(message)
 
-/** First step of import (D3): read an uploaded slicer file and keep it as a draft for review. */
+/** First step of import (D3): read an uploaded slicer file or bare mesh and keep it as a draft for review. */
 class Imports(
   private val db: PrintdeskDb,
   private val files: FileStore,
@@ -27,13 +32,23 @@ class Imports(
 ) {
 
   fun create(sourceName: String, upload: ByteArray): ImportDraft {
+    // A slicer file is used as it is. Bare geometry (an STL, or a 3mf from a CAD program) is first
+    // wrapped as a slicer project with one plate, so everything after import treats both alike.
+    val baseName = sourceName.substringAfterLast('/').substringBeforeLast('.').ifBlank { "Model" }
+    val zipped = upload.size >= 4 && upload[0] == 'P'.code.toByte() && upload[1] == 'K'.code.toByte()
     val archive = try {
-      ZipIo.read(upload)
-    } catch (e: Exception) {
-      throw NotASlicerFileException("the upload is not a 3mf (zip) file")
-    }
-    if (archive[ThreeMfArchive.MODEL_SETTINGS] == null) {
-      throw NotASlicerFileException("the 3mf has no slicer project data; bare meshes are not supported yet")
+      if (zipped) {
+        val read = try {
+          ZipIo.read(upload)
+        } catch (e: Exception) {
+          throw NotASlicerFileException("the upload is not a 3mf (zip) file")
+        }
+        if (read[ThreeMfArchive.MODEL_SETTINGS] != null) read else BareMesh.toSlicerFile(PlainThreeMf.read(read, baseName))
+      } else {
+        BareMesh.toSlicerFile(listOf(MeshGroup(baseName, listOf(Stl.read(upload, baseName)))))
+      }
+    } catch (e: NotAMeshException) {
+      throw NotASlicerFileException(e.message ?: "the file could not be read")
     }
     val project = try {
       ThreeMfReader.read(archive)

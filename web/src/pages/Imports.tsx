@@ -55,10 +55,10 @@ export function Imports() {
         )}
       >
         <FileUp className="size-7 text-muted" />
-        <span className="font-medium">{busy ? "Reading the file…" : "Drop a .3mf file here, or choose one"}</span>
+        <span className="font-medium">{busy ? "Reading the file…" : "Drop a .3mf or .stl file here, or choose one"}</span>
         <span className="text-sm text-muted">The file is kept as uploaded. Its print settings are not imported: those come from your presets.</span>
       </button>
-      <input ref={picker} type="file" accept=".3mf" className="sr-only" tabIndex={-1} aria-label="Slicer file" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+      <input ref={picker} type="file" accept=".3mf,.stl" className="sr-only" tabIndex={-1} aria-label="Slicer file" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
 
       {error && <div className="mt-4"><Notice tone="danger">{error}</Notice></div>}
       {drafts.error && <div className="mt-4"><Notice tone="danger">{drafts.error.message}</Notice></div>}

@@ -156,7 +156,9 @@ Milestone 3 progress:
   system on Compose Foundation with Compose Unstyled (D59).
 - Purge volumes calculated (D60): job packages no longer carry a
   placeholder or a warning.
-- Next: bare-mesh import (D3), then the desktop window.
+- Bare-mesh import (D61): STL and plain 3mf files import like slicer
+  files. Milestone 2 is complete.
+- Next: the desktop window.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process
