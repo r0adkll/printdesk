@@ -348,51 +348,96 @@ class AppTest {
     waitForIdle()
   }
 
+  /** Adds the Box printer from the list a fresh server starts with. */
+  private fun ComposeUiTest.addBox() {
+    onNodeWithText("Box 0.4 nozzle").performClick()
+    waitForIdle()
+  }
+
   @Test
   fun `presets start with adding a printer, which sends its preset and makes the printer`() = runComposeUiTest {
     val presets = FakePresets()
     openPresets(services(FakeServer(), presets = presets))
 
     onNodeWithText("Start with a printer").assertExists()
-    // Before any printer, the user's own presets are still offered.
-    onNodeWithText("Your other presets").assertExists()
-    onNodeWithText("2 printer presets. Scroll for more, or type to narrow the list.").assertExists()
+    onNodeWithText("None yet. Add one to see what goes with it.").assertExists()
+    // Before any printer, the user's own presets are still offered, on the left.
+    onNodeWithContentDescription("Show 3 presets of yours").assertExists()
     shot("9-presets-empty")
 
-    onNodeWithText("Box 0.4 nozzle").performClick()
-    waitForIdle()
+    addBox()
 
     assertEquals(listOf(Printer("printer-1", "Box 0.4 nozzle", "Box", "MACHINE/Box 0.4 nozzle")), presets.printers)
+    onNodeWithText("Added Box 0.4 nozzle as a printer. Its print settings and your filaments for it are ready to review.").assertExists()
     // With a printer there, the list closes; it opens again to add another, and can be searched.
     onNodeWithContentDescription("Find a printer").assertDoesNotExist()
-    onNodeWithText("Add a printer").performClick()
+    onNodeWithText("+ Add a printer…").performClick()
     waitForIdle()
     onNodeWithText("Tower 0.4 nozzle").assertExists()
     onNodeWithContentDescription("Find a printer").performTextInput("nothing like this")
     waitForIdle()
     onNodeWithText("No printer preset matches.").assertExists()
-    onNodeWithText("Done").performClick()
+    onNodeWithText("Cancel").performClick()
     waitForIdle()
-    onNodeWithText("Added Box 0.4 nozzle as a printer. Its print settings are listed below, ready to send.").assertExists()
-    onNodeWithText("PRINTER AND PRINT SETTINGS").assertExists()
-    onNodeWithContentDescription("Included: 0.20mm Standard @Box").assertExists()
-    onNodeWithContentDescription("Included: PLA tuned").assertExists()
-    onNodeWithContentDescription("Left out: PETG HF @Box").assertExists()
+
+    // The printer is on the left with what it owes, and opens on the filaments in use: the user's own, never the built-in list.
+    onNodeWithContentDescription("Show Box 0.4 nozzle").assertExists()
+    onNodeWithText("2 to send").assertExists()
+    onNodeWithText("Filaments · 1").assertExists()
+    onNodeWithContentDescription("Always synced: PLA tuned").assertExists()
+    onNodeWithText("Will be added").assertExists()
+    onNodeWithText("PETG HF @Box").assertDoesNotExist()
     // Print settings, the two readable presets of the user's; not the machine (just sent), built-in filaments or the unreadable one.
-    onNodeWithText("Send 3 presets").assertIsEnabled()
+    onNodeWithText("Review 3 changes…").assertIsEnabled()
     shot("10-presets-printer-added")
+
+    // The other kinds are a tab away and have nothing to tick.
+    onNodeWithText("Print settings · 1").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Always synced: 0.20mm Standard @Box").assertExists()
+    onNodeWithText("Machine").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Always synced: Box 0.4 nozzle").assertExists()
+    onNodeWithText("On server").assertExists()
+  }
+
+  @Test
+  fun `nothing is sent before the review, which lists exactly what will go`() = runComposeUiTest {
+    val presets = FakePresets()
+    openPresets(services(FakeServer(), presets = presets))
+    addBox()
+    val before = presets.presets().map { it.name }.toSet()
+
+    onNodeWithText("Review 3 changes…").performClick()
+    waitForIdle()
+
+    assertEquals(before, presets.presets().map { it.name }.toSet())
+    onNodeWithText("3 presets will be sent to the server").assertExists()
+    onNodeWithText("0.20mm Standard @Box").assertExists()
+    onNodeWithText("PLA tuned").assertExists()
+    onNodeWithText("Tower PLA").assertExists()
+    onNodeWithText("Orphan").assertDoesNotExist()
+    shot("11-presets-review")
+
+    onNodeWithText("‹ Keep choosing").performClick()
+    waitForIdle()
+    assertEquals(before, presets.presets().map { it.name }.toSet())
+    onNodeWithText("Review 3 changes…").assertIsEnabled()
   }
 
   @Test
   fun `sending takes what is always sent plus the ticked built-in filaments, and then nothing is left`() = runComposeUiTest {
     val presets = FakePresets()
     openPresets(services(FakeServer(), presets = presets))
-    onNodeWithText("Box 0.4 nozzle").performClick()
-    waitForIdle()
+    addBox()
 
+    onNodeWithText("All built in · 3").performClick()
+    waitForIdle()
     onNodeWithText("PETG HF @Box").performClick()
     waitForIdle()
-    onNodeWithContentDescription("Included: PETG HF @Box").assertExists()
+    onNodeWithContentDescription("Ticked: PETG HF @Box").assertExists()
+    onNodeWithText("Review 4 changes…").performClick()
+    waitForIdle()
     onNodeWithText("Send 4 presets").performClick()
     waitForIdle()
 
@@ -402,12 +447,24 @@ class AppTest {
     )
     onNodeWithText("Sent 4 presets.").assertExists()
     onNodeWithText("Nothing to send").assertIsNotEnabled()
+    onNodeWithContentDescription("Show Box 0.4 nozzle").assertExists()
     // The ticked built-in stays ticked because the server has it; the others stay out.
-    onNodeWithContentDescription("Included: PETG HF @Box").assertExists()
-    onNodeWithContentDescription("Left out: PLA Basic @Box").assertExists()
+    onNodeWithContentDescription("Ticked: PETG HF @Box").assertExists()
+    onNodeWithContentDescription("Not ticked: PLA Basic @Box").assertExists()
+    // And it now counts as in use, beside the user's own.
+    onNodeWithText("In use · 2").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Ticked: PETG HF @Box").assertExists()
+    onNodeWithContentDescription("Always synced: PLA tuned").assertExists()
+    shot("12-presets-sent")
+
     // The preset whose parent is gone says why, and is not counted.
-    onNodeWithText("cannot be sent", substring = true).assertExists()
-    shot("11-presets-sent")
+    onNodeWithText("1 can't be read").assertExists()
+    onNodeWithContentDescription("Show 2 presets of yours").performClick()
+    waitForIdle()
+    onNodeWithText("Can't be read").assertExists()
+    onNodeWithText("not found (needed by 'Orphan')", substring = true).assertExists()
+    shot("13-presets-others")
   }
 
   @Test
@@ -422,28 +479,52 @@ class AppTest {
 
     openPresets(services(FakeServer(), presets = presets, library = library))
 
-    onNodeWithText("Workshop Box").assertExists()
-    onNodeWithText("changed · nozzle_temperature: 215 → 225").assertExists()
-    shot("12-presets-changed")
+    // The printer goes by the name it has on the server, with its preset's name under it.
+    onNodeWithContentDescription("Show Workshop Box").assertExists()
+    onNodeWithText("Changed · nozzle_temperature 215 → 225").assertExists()
+    shot("14-presets-changed")
   }
 
   @Test
   fun `the filament search narrows the list, and a refused preset is reported without stopping the rest`() = runComposeUiTest {
     val presets = FakePresets().apply { refuse = "PLA tuned" }
     openPresets(services(FakeServer(), presets = presets))
-    onNodeWithText("Box 0.4 nozzle").performClick()
-    waitForIdle()
+    addBox()
 
+    onNodeWithText("All built in · 3").performClick()
+    waitForIdle()
     onNodeWithContentDescription("Find a filament").performTextInput("tpu brand")
     waitForIdle()
     onNodeWithText("Brand TPU @Box").assertExists()
     onNodeWithText("PETG HF @Box").assertDoesNotExist()
 
+    onNodeWithText("Review 3 changes…").performClick()
+    waitForIdle()
     onNodeWithText("Send 3 presets").performClick()
     waitForIdle()
     onNodeWithText("Sent 2 presets.").assertExists()
     onNodeWithText("PLA tuned was not sent: the server would not take it").assertExists()
-    onNodeWithText("Send 1 preset").assertIsEnabled() // still owed
+    onNodeWithText("Review 1 change…").assertIsEnabled() // still owed
+  }
+
+  /** Runs only when pointed at a real home folder: draws the screen with the slicer's real presets, sending nothing anywhere. */
+  @Test
+  fun `the presets screen with the real slicer's presets, when asked for`() = runComposeUiTest {
+    val home = System.getenv("PRINTDESK_REAL_HOME")?.let(::File)?.takeIf { it.isDirectory } ?: return@runComposeUiTest
+    val machine = System.getenv("PRINTDESK_REAL_MACHINE") ?: return@runComposeUiTest
+    openPresets(services(FakeServer(), library = { app.printdesk.desktop.bambuStudioLibrary(home) }))
+    shot("real-0-start")
+    onNodeWithContentDescription("Find a printer").performTextInput(machine)
+    waitForIdle()
+    onAllNodesWithTextCompat(machine)[1].performClick() // the row; the first is the search field itself
+    waitForIdle()
+    shot("real-1-in-use")
+    onNodeWithText("All built in", substring = true).performClick()
+    waitForIdle()
+    shot("real-2-all-built-in")
+    onNodeWithText("Print settings", substring = true).performClick()
+    waitForIdle()
+    shot("real-3-print-settings")
   }
 
   @Test

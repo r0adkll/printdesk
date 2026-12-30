@@ -1,5 +1,18 @@
 package app.printdesk.desktop.app.screens
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.MutableState
+import androidx.compose.foundation.layout.height
+import app.printdesk.desktop.app.Divider
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -210,7 +223,7 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
                   val model = (prepared.flattened["printer_model"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: machine.name
                   session.presets.addPrinter(SavePrinter(machine.name, model, saved.preset.id))
                 }
-                results = listOf("Added ${machine.name} as a printer. Its print settings are listed below, ready to send.")
+                results = listOf("Added ${machine.name} as a printer. Its print settings and your filaments for it are ready to review.")
               } catch (e: Exception) {
                 error = "${machine.name} was not added: ${e.message ?: e::class.simpleName}"
               }
@@ -245,160 +258,324 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
   }
 }
 
-private fun describe(status: SyncStatus): Pair<String, Tone> = when (status) {
-  SyncStatus.New -> "new" to Tone.Good
-  SyncStatus.UpToDate -> "up to date" to Tone.Plain
-  is SyncStatus.Unreadable -> "cannot be sent: ${status.reason}" to Tone.Bad
+/** A status in plain words, and how loudly to say it. [full] spells out every changed setting. */
+private fun describe(status: SyncStatus, full: Boolean = false): Pair<String, Tone> = when (status) {
+  SyncStatus.New -> "Will be added" to Tone.Good
+  SyncStatus.UpToDate -> "On server" to Tone.Plain
+  is SyncStatus.Unreadable -> "Can't be read" to Tone.Bad
   is SyncStatus.Changed -> {
-    val shown = status.changes.take(3).joinToString("; ") { change ->
-      if (change.before == null && change.after == null) change.key else "${change.key}: ${change.before ?: "unset"} → ${change.after ?: "unset"}"
+    val shown = (if (full) status.changes else status.changes.take(2)).joinToString("; ") { change ->
+      if (change.before == null && change.after == null) change.key else "${change.key} ${change.before ?: "unset"} → ${change.after ?: "unset"}"
     }
-    val more = status.changes.size - 3
-    ("changed · $shown" + if (more > 0) "; and $more more" else "") to Tone.Warning
+    val more = status.changes.size - 2
+    ("Changed · $shown" + if (!full && more > 0) "; and $more more" else "") to Tone.Warning
   }
 }
+
+private fun toneColor(tone: Tone) = when (tone) { Tone.Good -> Ink.accentText; Tone.Warning -> Ink.warn; Tone.Bad -> Ink.danger; Tone.Plain -> Ink.ok }
+
+private val MATERIALS = listOf("PLA", "PETG", "TPU", "ABS", "ASA", "PVA", "PET", "PA", "PC", "PPS", "PPA", "PP", "PE", "HIPS", "BVOH", "EVA")
+
+/** The material a filament preset is for, read off its name; blank when the name does not say. */
+private fun materialOf(name: String): String {
+  val words = name.uppercase().split(Regex("[^A-Z0-9+]+"))
+  if ("SUPPORT" in words) return "SUP"
+  if (words.any { Regex("PA(\\d+|HT)").matches(it) }) return "PA"
+  return MATERIALS.firstOrNull { it in words } ?: ""
+}
+
+private enum class Tab { Filaments, Settings, Machine }
+private enum class Show { InUse, Yours, All }
+private const val OTHERS = "\u0000others"
 
 @Composable
 fun PresetsUi(state: PresetsScreen.State, modifier: Modifier = Modifier) {
-  val pending = state.pending.size
+  var reviewing by remember { mutableStateOf(false) }
+  var adding by remember { mutableStateOf(false) }
+  var chosen by remember { mutableStateOf<String?>(null) }
+  // Kept up here so that a reload, which empties the screen for a moment, does not lose the user's place.
+  val tab = remember { mutableStateOf(Tab.Filaments) }
+  val show = remember { mutableStateOf(Show.InUse) }
+  val pending = state.pending
+  if (pending.isEmpty() && reviewing) reviewing = false
   Toolbar(
-    "Presets",
+    *(if (reviewing) arrayOf("Presets", "Review") else arrayOf("Presets")),
     note = state.busy,
-    action = if (pending == 0) "Nothing to send" else "Send ${count(pending, "preset")}",
-    enabled = pending > 0 && state.busy == null,
-    onAction = { state.eventSink(PresetsScreen.Event.Sync) },
+    action = when {
+      pending.isEmpty() -> "Nothing to send"
+      reviewing -> "Send ${count(pending.size, "preset")}"
+      else -> "Review ${count(pending.size, "change")}…"
+    },
+    enabled = pending.isNotEmpty() && state.busy == null,
+    onAction = { if (reviewing) { reviewing = false; state.eventSink(PresetsScreen.Event.Sync) } else reviewing = true },
   )
-  Column(modifier.fillMaxSize().padding(start = Space.l, end = Space.l, top = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-    state.error?.let { Notice(listOf(it), Tone.Bad) }
-    if (state.results.isNotEmpty()) Notice(state.results, if (state.results.size > 1) Tone.Warning else Tone.Good)
-    if (state.loading) {
-      Text("Reading Bambu Studio's presets and the server's…", style = Type.muted)
-      return@Column
+  if (state.loading || (state.error != null && state.sections.isEmpty() && state.others.isEmpty())) {
+    Column(modifier.fillMaxSize().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+      state.error?.let { Notice(listOf(it), Tone.Bad) } ?: Text("Reading Bambu Studio's presets and the server's…", style = Type.muted)
     }
-
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s), contentPadding = PaddingValues(bottom = Space.xl)) {
-      item("printers") { PrinterPicker(state) }
-      for (section in state.sections) {
-        heading("h-${section.printer}", section.printer, if (section.machine == section.printer) null else section.machine)
-        label("s-${section.printer}", "PRINTER AND PRINT SETTINGS")
-        lines("s-${section.printer}", section.settings, state)
-        item("f-${section.printer}") {
-          Row(Modifier.fillMaxWidth().padding(top = Space.m), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            Text("FILAMENTS", Modifier.weight(1f), style = Type.label)
-            if (section == state.sections.first()) {
-              Field("Find a filament", state.search, { state.eventSink(PresetsScreen.Event.Search(it)) }, Modifier.width(260.dp), placeholder = "PLA, PETG, a brand…")
-            }
-          }
+    return
+  }
+  if (reviewing) {
+    Review(pending, modifier) { reviewing = false }
+    return
+  }
+  val section = state.sections.firstOrNull { it.printer == chosen } ?: state.sections.firstOrNull().takeIf { chosen != OTHERS }
+  // With no printer yet, the first thing to do is to add one.
+  val choosingPrinter = adding || (state.sections.isEmpty() && state.addable.isNotEmpty() && chosen != OTHERS)
+  Row(modifier.fillMaxSize()) {
+    // Which printer, and what else there is.
+    Column(Modifier.width(250.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(Space.m), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text("YOUR PRINTERS", Modifier.padding(horizontal = Space.s), style = Type.label)
+      if (state.sections.isEmpty()) Text("None yet. Add one to see what goes with it.", Modifier.padding(horizontal = Space.s), style = Type.muted)
+      for (each in state.sections) {
+        Pick(each.printer, each.machine.takeIf { it != each.printer }, standing(each.settings + each.filaments), selected = !choosingPrinter && section == each) {
+          adding = false
+          if (section != each) { tab.value = Tab.Filaments; show.value = Show.InUse }
+          chosen = each.printer
         }
-        val words = state.search.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        lines("f-${section.printer}", section.filaments.filter { line -> words.all { it in line.preset.name.lowercase() } }, state)
       }
+      if (state.addable.isNotEmpty()) Button("+ Add a printer…", { adding = true }, Modifier.fillMaxWidth())
       if (state.others.isNotEmpty()) {
-        heading("h-others", "Your other presets", "made for printers that are not above")
-        lines("o", state.others, state)
+        Text("NOT TIED TO A PRINTER HERE", Modifier.padding(start = Space.s, top = Space.m), style = Type.label)
+        Pick("${count(state.others.size, "preset")} of yours", null, standing(state.others), selected = !choosingPrinter && section == null) { adding = false; chosen = OTHERS }
       }
     }
-  }
-}
-
-private fun LazyListScope.heading(key: String, title: String, detail: String?) = item(key) {
-  Row(Modifier.padding(top = Space.l), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-    Text(title, style = Type.title.copy(fontSize = Type.heading.fontSize * 1.25f))
-    detail?.let { Text(it, style = Type.muted) }
-  }
-}
-
-private fun LazyListScope.label(key: String, text: String) = item("l-$key") { Text(text, Modifier.padding(top = Space.s), style = Type.label) }
-
-private fun LazyListScope.lines(key: String, lines: List<PresetsScreen.Line>, state: PresetsScreen.State) {
-  items(lines, key = { "$key/${it.preset.kind}/${it.preset.name}" }) { line -> PresetRow(line) { state.eventSink(PresetsScreen.Event.Toggle(line.preset.id)) } }
-}
-
-@Composable
-private fun PresetRow(line: PresetsScreen.Line, onToggle: () -> Unit) {
-  val shape = RoundedCornerShape(6.dp)
-  Row(
-    Modifier.fillMaxWidth().clip(shape)
-      .then(if (line.optional) Modifier.clickable(role = Role.Checkbox, onClickLabel = if (line.chosen) "Leave out" else "Include", onClick = onToggle) else Modifier)
-      .padding(horizontal = Space.s, vertical = 5.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(Space.s),
-  ) {
-    // A filled box is sent; a locked one is always sent.
-    val on = !line.optional || line.chosen
-    Box(
-      Modifier.size(14.dp).clip(RoundedCornerShape(4.dp))
-        .background(if (on) (if (line.optional) Ink.accent else Ink.subtle) else Ink.ground)
-        .border(1.dp, if (on) androidx.compose.ui.graphics.Color.Transparent else Ink.border, RoundedCornerShape(4.dp))
-        .semantics { contentDescription = (if (on) "Included: " else "Left out: ") + line.preset.name },
-    )
-    Text(line.preset.name, style = Type.body.copy(color = if (on) Ink.text else Ink.muted), maxLines = 1)
-    Text(
+    Divider(vertical = true)
+    Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+      Box(Modifier.height(Space.xs))
+      state.error?.let { Notice(listOf(it), Tone.Bad) }
+      if (state.results.isNotEmpty()) Notice(state.results, if (state.results.size > 1) Tone.Warning else Tone.Good)
       when {
-        line.preset.custom -> "yours"
-        line.preset.kind == PresetKind.FILAMENT -> "built in"
-        else -> "built in · always sent"
-      },
-      style = Type.label,
-    )
-    if (on) {
-      val (words, tone) = describe(line.status)
-      val color = when (tone) { Tone.Good -> Ink.ok; Tone.Warning -> Ink.warn; Tone.Bad -> Ink.danger; Tone.Plain -> Ink.subtle }
-      Text(words, Modifier.weight(1f), style = Type.body.copy(color = color), maxLines = 1)
+        choosingPrinter -> AddPrinter(state) { adding = false }
+        section != null -> PrinterPresets(section, state, tab, show)
+        else -> {
+          Text("Your other presets", style = Type.title)
+          Text("Presets you made for printers that are not in the list on the left. They always sync, so nothing here is left behind.", style = Type.muted)
+          PresetList(state.others, state)
+        }
+      }
     }
   }
 }
 
-/** The printers card: what adding one does, and a searchable list of the slicer's machine presets to add from. */
+/** One choice in the left-hand list: a printer, or the presets that belong to none. */
 @Composable
-private fun PrinterPicker(state: PresetsScreen.State) {
-  // Open from the start when there is no printer yet: choosing one is the only thing to do.
-  var picking by remember(state.sections.isEmpty()) { mutableStateOf(state.sections.isEmpty()) }
+private fun Pick(title: String, detail: String?, standing: Pair<String, Color>, selected: Boolean, onClick: () -> Unit) {
+  val shape = RoundedCornerShape(8.dp)
+  Column(
+    Modifier.fillMaxWidth().clip(shape).background(if (selected) Ink.accent.copy(alpha = 0.07f) else Color.Transparent)
+      .border(1.dp, if (selected) Ink.accent else Ink.border, shape)
+      .clickable(role = Role.Tab, onClick = onClick)
+      .semantics { this.selected = selected; contentDescription = "Show $title" }
+      .padding(horizontal = 10.dp, vertical = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
+    Text(title, style = Type.heading, maxLines = 1)
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+      Text(detail ?: "", Modifier.weight(1f), style = Type.muted, maxLines = 1)
+      Text(standing.first, style = Type.body.copy(color = standing.second), maxLines = 1)
+    }
+  }
+}
+
+/** A printer's presets, a kind at a time. Only filaments have anything to choose. */
+@Composable
+private fun PrinterPresets(section: PresetsScreen.Section, state: PresetsScreen.State, tabState: MutableState<Tab>, showState: MutableState<Show>) {
+  var tab by tabState
+  var show by showState
+  val inUse = section.filaments.filter { !it.optional || it.chosen || it.status !is SyncStatus.New }
+  val yours = section.filaments.filter { !it.optional }
+  val builtIn = section.filaments.filter { it.optional }
+  val process = section.settings.drop(1)
+  Text(section.printer, style = Type.title, maxLines = 1)
+  Row {
+    Segments(listOf(Tab.Filaments to "Filaments · ${inUse.size}", Tab.Settings to "Print settings · ${process.size}", Tab.Machine to "Machine"), tab) { tab = it }
+  }
+  when (tab) {
+    Tab.Filaments -> {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Chip("In use · ${inUse.size}", show == Show.InUse) { show = Show.InUse }
+        Chip("Yours · ${yours.size}", show == Show.Yours) { show = Show.Yours }
+        Chip("All built in · ${builtIn.size}", show == Show.All) { show = Show.All }
+        Box(Modifier.weight(1f))
+        Field("", state.search, { state.eventSink(PresetsScreen.Event.Search(it)) }, Modifier.width(230.dp), placeholder = "Find: PLA, PETG, a brand…", description = "Find a filament")
+      }
+      Text(
+        when (show) {
+          Show.InUse -> "What ${section.printer} prints with today: your own filaments, which always sync, and the built-in ones you have ticked."
+          Show.Yours -> "Filaments you made in Bambu Studio for this printer. They always sync; there is nothing to tick."
+          Show.All -> "Every filament Bambu Studio ships for this printer. Tick the ones you stock."
+        },
+        style = Type.muted,
+      )
+      val words = state.search.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+      val lines = when (show) { Show.InUse -> inUse; Show.Yours -> yours; Show.All -> builtIn }.filter { line -> words.all { it in line.preset.name.lowercase() } }
+      if (lines.isEmpty()) Text(if (words.isEmpty()) "None." else "No filament here matches.", style = Type.muted) else PresetList(lines, state, material = true)
+    }
+    Tab.Settings -> {
+      Text("Every print setting made for this printer, Bambu Studio's and yours. They all sync, so a recipe can use any of them.", style = Type.muted)
+      PresetList(process, state)
+    }
+    Tab.Machine -> {
+      Text("The printer's own preset: its bed size, nozzle, speeds and start code. It always syncs.", style = Type.muted)
+      PresetList(section.settings.take(1), state)
+    }
+  }
+}
+
+@Composable
+private fun <T> Segments(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit) {
+  val shape = RoundedCornerShape(8.dp)
+  Row(Modifier.clip(shape).background(Ink.sunken).border(1.dp, Ink.border, shape).padding(2.dp)) {
+    for ((value, label) in options) {
+      val on = value == chosen
+      Text(
+        label,
+        Modifier.clip(RoundedCornerShape(6.dp)).background(if (on) Ink.border else Color.Transparent)
+          .clickable(role = Role.Tab) { onChoose(value) }.semantics { selected = on }.padding(horizontal = 12.dp, vertical = 5.dp),
+        style = Type.body.copy(color = if (on) Ink.text else Ink.muted, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal),
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
+private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
+  val shape = RoundedCornerShape(14.dp)
+  Text(
+    label,
+    Modifier.clip(shape).background(if (on) Ink.accent.copy(alpha = 0.08f) else Color.Transparent).border(1.dp, if (on) Ink.accent else Ink.border, shape)
+      .clickable(role = Role.Tab, onClick = onClick).semantics { selected = on }.padding(horizontal = 12.dp, vertical = 6.dp),
+    style = Type.body.copy(color = if (on) Ink.accentText else Ink.text),
+    maxLines = 1,
+  )
+}
+
+@Composable
+private fun PresetList(lines: List<PresetsScreen.Line>, state: PresetsScreen.State, material: Boolean = false) {
+  LazyColumn(contentPadding = PaddingValues(bottom = Space.l)) {
+    items(lines, key = { "${it.preset.kind}/${it.preset.name}" }) { line ->
+      PresetRow(line, material) { state.eventSink(PresetsScreen.Event.Toggle(line.preset.id)) }
+      Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
+    }
+  }
+}
+
+@Composable
+private fun PresetRow(line: PresetsScreen.Line, material: Boolean, onToggle: () -> Unit) {
+  val on = !line.optional || line.chosen
+  Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+      .then(if (line.optional) Modifier.clickable(role = Role.Checkbox, onClickLabel = if (line.chosen) "Leave out" else "Include", onClick = onToggle) else Modifier)
+      .semantics { contentDescription = (if (!line.optional) "Always synced: " else if (on) "Ticked: " else "Not ticked: ") + line.preset.name }
+      .padding(horizontal = Space.s, vertical = 9.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(Space.m),
+  ) {
+    val box = RoundedCornerShape(5.dp)
+    if (line.optional) {
+      Box(Modifier.size(18.dp).clip(box).background(if (on) Ink.accent else Color.Transparent).border(1.5.dp, if (on) Ink.accent else Ink.subtle, box), contentAlignment = Alignment.Center) {
+        if (on) Text("✓", style = Type.label.copy(color = Ink.onAccent, fontWeight = FontWeight.Bold))
+      }
+    } else {
+      // A lock, not a box: your own presets are not a choice.
+      Lock()
+    }
+    if (material) {
+      val shape = RoundedCornerShape(4.dp)
+      Box(Modifier.width(40.dp).border(1.dp, Ink.border, shape).padding(vertical = 1.dp), contentAlignment = Alignment.Center) {
+        Text(materialOf(line.preset.name).ifEmpty { "·" }, style = Type.label.copy(fontSize = Type.label.fontSize * 0.9f), maxLines = 1)
+      }
+    }
+    Column(Modifier.weight(1f)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text(line.preset.name, Modifier.weight(1f, fill = false), style = Type.body.copy(color = if (on) Ink.text else Ink.muted), maxLines = 1)
+        Text(if (line.preset.custom) "yours" else "built in", style = Type.label, maxLines = 1)
+      }
+      (line.status as? SyncStatus.Unreadable)?.let { Text(it.reason, style = Type.body.copy(color = Ink.danger)) }
+    }
+    val (words, tone) = when {
+      on -> describe(line.status)
+      line.status !is SyncStatus.New -> "On server · no longer ticked" to Tone.Plain
+      else -> "" to Tone.Plain
+    }
+    if (words.isNotEmpty()) Text(words, Modifier.widthIn(max = 320.dp), style = Type.body.copy(color = if (on) toneColor(tone) else Ink.subtle, textAlign = TextAlign.End), maxLines = 1)
+  }
+}
+
+@Composable
+private fun Lock() {
+  Canvas(Modifier.size(18.dp)) {
+    val w = size.width
+    val h = size.height
+    drawArc(Ink.muted, 180f, 180f, false, topLeft = Offset(w * 0.33f, h * 0.16f), size = Size(w * 0.34f, h * 0.46f), style = Stroke(width = w * 0.09f))
+    drawRoundRect(Ink.muted, topLeft = Offset(w * 0.22f, h * 0.42f), size = Size(w * 0.56f, h * 0.42f), cornerRadius = CornerRadius(w * 0.09f))
+  }
+}
+
+/** What a group of presets owes, in a few words: something to send, something broken, or nothing. */
+private fun standing(lines: List<PresetsScreen.Line>): Pair<String, Color> {
+  val owed = lines.count { it.pending }
+  val broken = lines.count { it.status is SyncStatus.Unreadable }
+  return when {
+    owed > 0 -> "$owed to send" to Ink.warn
+    broken > 0 -> "$broken can't be read" to Ink.danger
+    else -> "In sync" to Ink.ok
+  }
+}
+
+/** Exactly what the next send will do, a preset a row, with every setting that changed. */
+@Composable
+private fun Review(pending: List<PresetsScreen.Line>, modifier: Modifier, onBack: () -> Unit) {
+  Column(modifier.fillMaxSize().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+      Button("‹ Keep choosing", onBack)
+      Text("${count(pending.size, "preset")} will be sent to the server", style = Type.title)
+    }
+    Text("New ones are added. Changed ones get a new version; the old version stays on the server. Nothing is removed.", style = Type.muted)
+    LazyColumn {
+      items(pending, key = { "${it.preset.kind}/${it.preset.name}" }) { line ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+          Text(when (line.preset.kind) { PresetKind.MACHINE -> "Machine"; PresetKind.PROCESS -> "Print setting"; PresetKind.FILAMENT -> "Filament" }, Modifier.width(100.dp), style = Type.label)
+          Text(line.preset.name, Modifier.weight(1f), style = Type.heading)
+          val (words, tone) = describe(line.status, full = true)
+          Text(words, Modifier.weight(1.4f), style = Type.body.copy(color = toneColor(tone)))
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
+      }
+    }
+  }
+}
+
+/** A searchable list of the slicer's machine presets to make a printer from. */
+@Composable
+private fun AddPrinter(state: PresetsScreen.State, onDone: () -> Unit) {
   var find by remember { mutableStateOf("") }
-  Card(Modifier.fillMaxWidth()) {
-    Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-          Text(if (state.sections.isEmpty()) "Start with a printer" else "Printers", style = Type.heading)
-          Text(
-            "Adding a printer sends its preset and creates the printer on the server. Its print settings and your own presets are then sent with it; tick the built-in filaments you use.",
-            style = Type.muted,
-          )
-        }
-        if (state.addable.isNotEmpty() && state.sections.isNotEmpty()) {
-          Button(if (picking) "Done" else "Add a printer", { picking = !picking })
-        }
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    Text(if (state.sections.isEmpty()) "Start with a printer" else "Add a printer", Modifier.weight(1f), style = Type.title)
+    if (state.sections.isNotEmpty()) Button("Cancel", onDone)
+  }
+  Text("Pick the Bambu Studio printer preset you print with. That creates the printer on the server and lines up the filaments and print settings made for it.", style = Type.muted)
+  Field("", find, { find = it }, placeholder = "Find: P1S, A1 mini, 0.6…", description = "Find a printer")
+  val words = find.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+  val matching = state.addable.filter { machine -> words.all { it in machine.name.lowercase() } }
+  if (matching.isEmpty()) Text("No printer preset matches.", style = Type.muted)
+  LazyColumn(contentPadding = PaddingValues(bottom = Space.l)) {
+    items(matching, key = { it.name }) { machine ->
+      val interaction = remember(machine.name) { MutableInteractionSource() }
+      val hovered by interaction.collectIsHoveredAsState()
+      Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else Color.Transparent).hoverable(interaction)
+          .clickable(enabled = state.busy == null, role = Role.Button, onClickLabel = "Add ${machine.name}") { state.eventSink(PresetsScreen.Event.AddPrinter(machine.name)); onDone() }
+          .padding(horizontal = Space.s, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+      ) {
+        Text(machine.name, Modifier.weight(1f), maxLines = 1)
+        Text(if (machine.custom) "yours" else "built in", style = Type.label)
       }
-      if (picking && state.addable.isNotEmpty()) {
-        Field("Find a printer", find, { find = it }, placeholder = "P1S, A1 mini, 0.6…")
-        val words = find.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val matching = state.addable.filter { machine -> words.all { it in machine.name.lowercase() } }
-        val shape = RoundedCornerShape(Space.radius)
-        Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
-          val scroll = rememberScrollState()
-          Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(Space.xs)) {
-            if (matching.isEmpty()) Text("No printer preset matches.", Modifier.padding(Space.s), style = Type.muted)
-            for (machine in matching) {
-              val interaction = remember(machine.name) { MutableInteractionSource() }
-              val hovered by interaction.collectIsHoveredAsState()
-              Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else androidx.compose.ui.graphics.Color.Transparent)
-                  .hoverable(interaction)
-                  .clickable(enabled = state.busy == null, role = Role.Button, onClickLabel = "Add ${machine.name}") { state.eventSink(PresetsScreen.Event.AddPrinter(machine.name)) }
-                  .padding(horizontal = Space.s, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.s),
-              ) {
-                Text(machine.name, Modifier.weight(1f), maxLines = 1)
-                Text(if (machine.custom) "yours" else "built in", style = Type.label)
-              }
-            }
-          }
-          // Sized to the list, so a short list is not stretched to the tallest it may be.
-          Box(Modifier.matchParentSize()) { VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight()) }
-        }
-        Text("${count(matching.size, "printer preset")}. Scroll for more, or type to narrow the list.", style = Type.label)
-      }
+      Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
     }
   }
 }
