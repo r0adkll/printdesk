@@ -841,3 +841,14 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     folders and nothing else under the work folder.
   - A sliced project has "Slice again", which slices every job anew
     whatever is on disk: the app's form of `print --fresh`.
+- **D83. A job's printer can be chosen in the desktop app**
+  (2026-12-30, owner asked how the printer is selected). The server
+  picks the first printer with every setting a job needs (D34); the app
+  only showed the pick.
+  - With more than one printer, each job in Print mode has a picker:
+    "Auto", which says the server's pick, or a printer by name.
+  - The choice is this run's alone and is sent as the request's printer
+    for that job. A printer without what the job needs makes the run not
+    ready, with the server's reasons.
+  - This chooses the kind of printer the job is sliced for. Which machine
+    of that kind prints it is still chosen in Bambu Connect.

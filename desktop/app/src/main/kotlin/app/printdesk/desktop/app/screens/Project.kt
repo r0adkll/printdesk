@@ -104,12 +104,14 @@ data class ProjectScreen(val projectId: String) : Screen {
     val saving: Boolean = false,
     /** This run's own answers, by option name, over the colorway's: a variant, or a slot's color. */
     val picks: Map<String, String> = emptyMap(),
+    /** The printer chosen for a job, by job name; a job not named gets the server's pick. */
+    val printers: Map<String, String> = emptyMap(),
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
   enum class Mode { Print, SetUp }
 
-  data class Setup(val colors: List<app.printdesk.model.Color>, val materials: List<Material>, val recipes: List<Recipe>)
+  data class Setup(val colors: List<app.printdesk.model.Color>, val materials: List<Material>, val recipes: List<Recipe>, val printers: List<app.printdesk.model.Printer> = emptyList())
 
   sealed interface Part {
     data class Slot(val name: String) : Part
@@ -132,6 +134,8 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class Colorway(val id: String?) : Event
     /** Answer one option for this run only. */
     data class Choose(val option: String, val value: String) : Event
+    /** Print a job on this printer; null leaves the pick to the server. */
+    data class Printer(val job: String, val printerId: String?) : Event
     /** [fresh] slices each job anew, whatever was sliced before. */
     data class Slice(val fresh: Boolean = false) : Event
     data class Send(val jobId: String) : Event
@@ -173,6 +177,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     var saving by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf<Map<String, String>?>(null) }
     var picks by remember { mutableStateOf(emptyMap<String, String>()) }
+    var printers by remember { mutableStateOf(emptyMap<String, String>()) }
     // Changes are made one after another, each starting from what the last one left.
     val changes = remember { Mutex() }
     val scope = rememberCoroutineScope()
@@ -206,7 +211,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     // Printing uses them too, to offer each slot's colors; only the editor cannot do without.
     LaunchedEffect(load, mode) {
       try {
-        setup = withContext(services.io) { ProjectScreen.Setup(session.editor.colors(), session.editor.materials(), session.editor.recipes()) }
+        setup = withContext(services.io) { ProjectScreen.Setup(session.editor.colors(), session.editor.materials(), session.editor.recipes(), runCatching { session.presets.printers() }.getOrDefault(emptyList())) }
       } catch (e: Exception) {
         if (mode == ProjectScreen.Mode.SetUp) error = e.message ?: "The colors, materials and recipes could not be loaded."
       }
@@ -225,14 +230,14 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     }
 
     // What would print, and its picture, follow the chosen colorway. A slice made for other colours no longer applies.
-    LaunchedEffect(project, colorway, draft, picks) {
+    LaunchedEffect(project, colorway, draft, picks, printers) {
       val current = project ?: return@LaunchedEffect
       run = ProjectScreen.Run.Idle
       sent = emptySet()
       // An answer for an option the project no longer has is dropped.
       val own = picks.filterKeys { name -> current.options.any { it.name == name } }
       if (own != picks) { picks = own; return@LaunchedEffect }
-      val request = draft?.let { ResolveRequest(choices = it) } ?: ResolveRequest(colorway = colorway, choices = picks)
+      val request = draft?.let { ResolveRequest(choices = it) } ?: ResolveRequest(colorway = colorway, choices = picks, printers = printers)
       try {
         resolution = withContext(services.io) { session.api.resolve(current.id, request) }
         picture = withContext(services.io) { session.api.preview(current.id, null, request) }?.let(::Picture)
@@ -258,8 +263,9 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
-    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks) { event ->
+    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers) { event ->
       when (event) {
+        is ProjectScreen.Event.Printer -> printers = if (event.printerId == null) printers - event.job else printers + (event.job to event.printerId)
         is ProjectScreen.Event.Choose -> picks = picks + (event.option to event.value)
         is ProjectScreen.Event.Mode -> { mode = event.mode; draft = null; refusal = null }
         is ProjectScreen.Event.Pick -> {
@@ -315,7 +321,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
             scope.launch {
               run = try {
                 val own = picks
-                val jobs = withContext(services.io) { services.dispatcher(session, event.fresh).prepare(current, chosen, choices = own) { run = ProjectScreen.Run.Slicing(it) } }
+                val on = printers
+                val jobs = withContext(services.io) { services.dispatcher(session, event.fresh).prepare(current, chosen, choices = own, printers = on) { run = ProjectScreen.Run.Slicing(it) } }
                 // The queue says what was asked for: the colorway, then this run's own answers.
                 val asked = listOfNotNull(chosen?.name) + own.map { (option, value) -> setup?.colors?.firstOrNull { it.id == value && current.options.any { o -> o.name == option && o.kind == OptionKind.COLOR } }?.name ?: value }
                 services.enqueue(current, asked.joinToString(" · ").ifEmpty { null }, jobs)
@@ -410,7 +417,7 @@ private fun JobsTable(state: ProjectScreen.State) {
   Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m)) {
     Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
       Text("JOB", Modifier.weight(1f), style = Type.label)
-      Text("PRINTER", Modifier.width(84.dp), style = Type.label)
+      Text("PRINTER", Modifier.width(PRINTER_WIDTH), style = Type.label)
       Text("TIME", Modifier.width(64.dp), style = Type.label)
       Text("FILAMENT", Modifier.width(72.dp), style = Type.label)
       Box(Modifier.width(ACTION_WIDTH))
@@ -422,7 +429,18 @@ private fun JobsTable(state: ProjectScreen.State) {
       Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
       Row(Modifier.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         Text(job.name, Modifier.weight(1f), style = Type.heading, maxLines = 1)
-        Text(job.printer?.name ?: "none yet", Modifier.width(84.dp), style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
+        val known = state.setup?.printers.orEmpty()
+        if (known.size > 1 && done == null) {
+          // More than one printer: this job can be given one, in place of the server's pick.
+          Box(Modifier.width(PRINTER_WIDTH)) {
+            Select(
+              "Printer for ${job.name}", listOf<Pair<String?, String>>(null to "Auto · ${job.printer?.name ?: "none yet"}") + known.map { it.id to it.name },
+              state.printers[job.name], { state.eventSink(ProjectScreen.Event.Printer(job.name, it)) }, labelled = false,
+            )
+          }
+        } else {
+          Text(job.printer?.name ?: "none yet", Modifier.width(PRINTER_WIDTH), style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
+        }
         Text(done?.let { duration(it.printSeconds) } ?: "—", Modifier.width(64.dp), style = Type.mono, maxLines = 1)
         Text(done?.let { "%.1f g".format(java.util.Locale.ROOT, it.grams.sum()) } ?: "—", Modifier.width(72.dp), style = Type.mono, maxLines = 1)
         Box(Modifier.width(ACTION_WIDTH), contentAlignment = Alignment.CenterEnd) {
@@ -450,6 +468,7 @@ private fun JobsTable(state: ProjectScreen.State) {
 }
 
 private val ACTION_WIDTH = 176.dp
+private val PRINTER_WIDTH = 132.dp
 
 /** The right-hand pane: the choices, and what follows from them. */
 @Composable
