@@ -4,6 +4,7 @@ import app.printdesk.model.ApiError
 import app.printdesk.model.ImportDraft
 import app.printdesk.threemf.ThreeMfArchive
 import app.printdesk.threemf.ThreeMfReader
+import app.printdesk.threemf.ThreeMfMeshes
 import app.printdesk.threemf.ZipIo
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -118,21 +119,98 @@ class ImportApiTest {
   }
 
   @Test
-  fun `a file that is not a 3mf is refused with a reason and nothing is stored`() = withServer {
+  fun `a file that is neither a 3mf nor an STL is refused with a reason and nothing is stored`() = withServer {
     val response = client.post("/api/v1/imports?name=notes.txt") { setBody("hello".encodeToByteArray()) }
 
     assertEquals(HttpStatusCode.UnprocessableEntity, response.status)
-    assertEquals("the upload is not a 3mf (zip) file", Json.decodeFromString(ApiError.serializer(), response.bodyAsText()).error)
+    assertEquals("the file is neither a 3mf nor an STL", Json.decodeFromString(ApiError.serializer(), response.bodyAsText()).error)
     assertEquals(0L, graph.db.storedFileQueries.count().executeAsOne())
   }
 
+  /** A text STL of a tetrahedron sitting away from the origin. */
+  private val stl = """
+    solid t
+    facet normal 0 0 0
+     outer loop
+      vertex 10 10 5
+      vertex 30 10 5
+      vertex 10 30 5
+     endloop
+    endfacet
+    facet normal 0 0 0
+     outer loop
+      vertex 10 10 5
+      vertex 30 10 5
+      vertex 10 10 25
+     endloop
+    endfacet
+    facet normal 0 0 0
+     outer loop
+      vertex 10 10 5
+      vertex 10 30 5
+      vertex 10 10 25
+     endloop
+    endfacet
+    facet normal 0 0 0
+     outer loop
+      vertex 30 10 5
+      vertex 10 30 5
+      vertex 10 10 25
+     endloop
+    endfacet
+    endsolid t
+  """.trimIndent().encodeToByteArray()
+
   @Test
-  fun `a bare-mesh 3mf is refused for now`() = withServer {
+  fun `an STL becomes a draft with one plate, one object named after the file, and one filament`() = withServer {
+    val response = client.post("/api/v1/imports?name=Cable%20clip.stl") { setBody(stl) }
+    val draft = response.draft()
+
+    assertEquals(HttpStatusCode.Created, response.status)
+    val obj = draft.plates.single().objects.single()
+    assertEquals("Cable clip", obj.name)
+    assertEquals(listOf("Cable clip" to 1), obj.parts.map { it.name to it.slot })
+    assertEquals(listOf(1), draft.filaments.map { it.slot })
+    assertEquals(true, draft.filaments.single().used)
+    assertEquals(null, draft.printerPreset)
+    assertEquals("Textured PEI Plate", draft.bedType)
+
+    // The stored template holds the geometry in the middle of the bed, resting on it.
+    val template = ZipIo.read(client.get("/api/v1/files/${draft.templateFile}").readRawBytes())
+    val mesh = ThreeMfMeshes.read(template, setOf(obj.id)).single()
+    val xs = mesh.vertices.filterIndexed { i, _ -> i % 3 == 0 }; val zs = mesh.vertices.filterIndexed { i, _ -> i % 3 == 2 }
+    assertEquals(listOf(118f, 138f), listOf(xs.min(), xs.max()))
+    assertEquals(listOf(0f, 20f), listOf(zs.min(), zs.max()))
+    assertEquals(4, mesh.vertices.size / 3)
+    // The original upload is kept as it came.
+    assertEquals(stl.toList(), client.get("/api/v1/files/${draft.originalFile}").readRawBytes().toList())
+  }
+
+  @Test
+  fun `a 3mf without slicer data is read as bare geometry`() = withServer {
+    val model = """
+      <model unit="millimeter"><resources>
+        <object id="1" name="Bracket" type="model"><mesh>
+          <vertices><vertex x="0" y="0" z="0"/><vertex x="20" y="0" z="0"/><vertex x="0" y="20" z="0"/><vertex x="0" y="0" z="20"/></vertices>
+          <triangles><triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/><triangle v1="0" v2="2" v3="3"/><triangle v1="1" v2="2" v3="3"/></triangles>
+        </mesh></object>
+      </resources><build><item objectid="1"/></build></model>
+    """.trimIndent()
+    val bare = ZipIo.write(ThreeMfArchive(linkedMapOf("3D/3dmodel.model" to model.encodeToByteArray())))
+
+    val draft = client.post("/api/v1/imports?name=export.3mf") { setBody(bare) }.draft()
+
+    assertEquals(listOf("Bracket"), draft.plates.single().objects.map { it.name })
+  }
+
+  @Test
+  fun `a 3mf with no geometry is refused with a reason`() = withServer {
     val bare = ZipIo.write(ThreeMfArchive(linkedMapOf("3D/3dmodel.model" to "<model/>".encodeToByteArray())))
 
     val response = client.post("/api/v1/imports?name=mesh.3mf") { setBody(bare) }
 
     assertEquals(HttpStatusCode.UnprocessableEntity, response.status)
+    assertEquals("the 3mf has no geometry in it", Json.decodeFromString(ApiError.serializer(), response.bodyAsText()).error)
   }
 
   @Test

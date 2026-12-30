@@ -450,3 +450,22 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     filament pairs, which can raise a value. Volumes edited by hand in the
     slicer are not carried over either: 6 of the 55 values in the owner's
     files were hand-set or measured and differ from the calculation.
+- **D61. Bare meshes are wrapped as a slicer project at import** (2026-12-29,
+  implements the rest of D3).
+  - An STL (binary or text) or a 3mf without slicer data is turned into a
+    slicer-style project before anything else sees it: one plate, one
+    object per item the file places (an STL is one object), one part per
+    mesh, all on filament 1. Everything after import treats it like any
+    slicer file. The upload itself is kept unchanged as the original.
+  - Geometry keeps its arrangement and orientation, is centred on a 256 mm
+    bed and rests on it. It is not turned to a better printing
+    orientation: do that in the CAD program or the slicer.
+  - The plate is recorded as Textured PEI, the plate the owner's printers
+    carry, because the file says nothing about plates.
+  - Units in a 3mf are honoured. An STL has no units and is read as
+    millimetres.
+  - Checked: a made-up 60 x 40 x 12 mm STL placed far from the origin was
+    imported, set up and sliced by Bambu Studio 2.9.2 as laid out: 60
+    layers, 12 mm tall, centred on the bed.
+  - Not done: several STL files into one project (each upload is its own
+    draft), and colours or materials a CAD 3mf may carry.
