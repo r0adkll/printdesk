@@ -1,10 +1,29 @@
 package app.printdesk.cli
 
+import app.printdesk.desktop.BambuConnectHandoff
+import app.printdesk.desktop.BambuStudioCli
+import app.printdesk.desktop.DispatchDriver
+import app.printdesk.desktop.Dispatcher
+import app.printdesk.desktop.HttpPrintdeskApi
+import app.printdesk.desktop.NoSuch
+import app.printdesk.desktop.NotReady
+import app.printdesk.desktop.PrintdeskApi
+import app.printdesk.desktop.RunRequest
+import app.printdesk.desktop.ServerRefusal
+import app.printdesk.desktop.SliceFailed
+import app.printdesk.desktop.SlicerEngine
 import app.printdesk.presets.PresetKind
 import java.io.File
 import kotlin.system.exitProcess
 
-private const val USAGE = """printdesk-cli: copies slicer presets to a Printdesk server.
+private const val USAGE = """printdesk-cli: works with a Printdesk server from the computer that has the slicer.
+
+  printdesk-cli print --server URL --project NAME [--colorway NAME] [--job NAME]... [--send]
+      Slice what a project needs, in the colors of a saved colorway (its defaults when none is
+      named), and say how long each job takes and what it uses. With --send, each sliced file is
+      then opened in Bambu Connect, where you pick the printer and start it.
+      --slicer PATH   Bambu Studio's program; default: inside /Applications/BambuStudio.app
+      --out DIR       where sliced files are kept; default: ~/Library/Caches/Printdesk
 
   printdesk-cli presets list
       Show your own presets in Bambu Studio.
@@ -70,12 +89,19 @@ fun main(args: Array<String>) {
 }
 
 /** Returns the exit code: 0 when everything asked for was done, 1 when a preset could not be sent. */
-fun run(args: List<String>, env: Map<String, String>, out: (String) -> Unit, uploaderFor: (String, String) -> PresetUploader = ::HttpUploader): Int {
-  val parsed = Arguments(args, flags = setOf("--all"))
+fun run(
+  args: List<String>,
+  env: Map<String, String>,
+  out: (String) -> Unit,
+  uploaderFor: (String, String) -> PresetUploader = ::HttpUploader,
+  printing: Printing = Printing(),
+): Int {
+  val parsed = Arguments(args, flags = setOf("--all", "--send"))
   if (parsed.words.isEmpty()) {
     out(USAGE)
     return 0
   }
+  if (parsed.words == listOf("print")) return print(parsed, env, out, printing)
   if (parsed.words.first() != "presets" || parsed.words.size != 2) throw UsageException("unknown command '${parsed.words.joinToString(" ")}'")
 
   val userDir = parsed.one("--user-dir")?.let(::File) ?: defaultUserDir(File(env["HOME"] ?: System.getProperty("user.home")))
@@ -118,4 +144,61 @@ fun run(args: List<String>, env: Map<String, String>, out: (String) -> Unit, upl
     }
     else -> throw UsageException("unknown command 'presets ${parsed.words[1]}'")
   }
+}
+
+/** What `print` is made of, so tests can stand in for the server, the slicer and Bambu Connect. */
+class Printing(
+  val api: (server: String, token: String) -> PrintdeskApi = ::HttpPrintdeskApi,
+  val slicer: (binary: File) -> SlicerEngine = { BambuStudioCli(it) },
+  val driver: DispatchDriver = BambuConnectHandoff(),
+)
+
+private fun duration(seconds: Long) = if (seconds >= 3600) "${seconds / 3600}h ${"%02d".format(seconds % 3600 / 60)}m" else "${seconds / 60}m"
+
+private fun print(parsed: Arguments, env: Map<String, String>, out: (String) -> Unit, printing: Printing): Int {
+  val server = parsed.one("--server") ?: throw UsageException("print needs --server, such as --server https://printdesk.example.com")
+  val project = parsed.one("--project") ?: throw UsageException("print needs --project, the project's name")
+  val token = env["PRINTDESK_TOKEN"]?.takeIf { it.isNotBlank() } ?: throw UsageException("set PRINTDESK_TOKEN to an API token for $server")
+  val binary = File(parsed.one("--slicer") ?: "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio")
+  val home = File(env["HOME"] ?: System.getProperty("user.home"))
+  val workRoot = File(parsed.one("--out") ?: File(home, "Library/Caches/Printdesk").path)
+
+  val dispatcher = Dispatcher(printing.api(server, token), printing.slicer(binary), workRoot)
+  val sliced = try {
+    dispatcher.prepare(RunRequest(project, parsed.one("--colorway"), parsed.all("--job")), out)
+  } catch (e: NotReady) {
+    out("Not ready to print. Still to set up:")
+    e.reasons.forEach { out("  - $it") }
+    return 1
+  } catch (e: NoSuch) {
+    out(e.message ?: "not found")
+    return 1
+  } catch (e: SliceFailed) {
+    out(e.message ?: "slicing failed")
+    return 1
+  } catch (e: ServerRefusal) {
+    out("The server refused: ${e.message}")
+    return 1
+  }
+
+  out("")
+  for (job in sliced) {
+    out("${job.job.jobName} on ${job.job.printer.name}: ${duration(job.printSeconds)}" + if (job.rearranged) " (parts were placed again to fit this printer)" else "")
+    job.job.filaments.sortedBy { it.position }.forEachIndexed { i, filament ->
+      out("  ${filament.position}. ${filament.slot}: ${filament.color.name} (${filament.material}), ${"%.1f".format(java.util.Locale.ROOT, job.grams[i])} g")
+    }
+    job.job.warnings.forEach { out("  note: $it") }
+    out("  ${job.file}")
+  }
+  if (parsed.has("--send")) {
+    out("")
+    for (job in sliced) {
+      printing.driver.send(job)
+      out("Opened ${job.job.jobName} in ${printing.driver.name}. Load the filaments in the order above, choose ${job.job.printer.name}, and start it there.")
+    }
+  } else {
+    out("")
+    out("Nothing was sent. Run again with --send to open ${if (sliced.size == 1) "it" else "these"} in ${printing.driver.name}.")
+  }
+  return 0
 }

@@ -1,0 +1,65 @@
+package app.printdesk.desktop
+
+import app.printdesk.model.ApiError
+import app.printdesk.model.JobPackage
+import app.printdesk.model.PresetRef
+import app.printdesk.model.PresetVersion
+import app.printdesk.model.Project
+import app.printdesk.model.Resolution
+import app.printdesk.model.ResolveRequest
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+
+/** The server said no. The message is its own explanation. */
+class ServerRefusal(val status: Int, message: String) : Exception(message)
+
+/** The part of the server a dispatch needs. The real one speaks HTTP; tests use a fake. */
+interface PrintdeskApi {
+  fun projects(): List<Project>
+  fun resolve(projectId: String, request: ResolveRequest): Resolution
+  fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage
+  fun file(hash: String): ByteArray
+  fun flattenedPreset(ref: PresetRef): JsonObject
+}
+
+class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi {
+  private val base = server.trimEnd('/') + "/api/v1"
+  private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+  private val json = Json { ignoreUnknownKeys = true }
+
+  override fun projects() = get("/projects", ListSerializer(Project.serializer()))
+  override fun resolve(projectId: String, request: ResolveRequest) = post("/projects/$projectId/resolve", request, Resolution.serializer())
+  override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest) = post("/projects/$projectId/jobs/$jobId/package", request, JobPackage.serializer())
+  override fun file(hash: String): ByteArray = send(request("/files/$hash").GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+  override fun flattenedPreset(ref: PresetRef) = get("/presets/${ref.presetId}/versions/${ref.version}", PresetVersion.serializer()).flattened
+
+  private fun request(path: String) = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(60)).header("Authorization", "Bearer $token")
+
+  private fun <T> get(path: String, serializer: KSerializer<T>): T =
+    json.decodeFromString(serializer, send(request(path).GET().build(), HttpResponse.BodyHandlers.ofString()))
+
+  private fun <T> post(path: String, body: ResolveRequest, serializer: KSerializer<T>): T {
+    val request = request(path).header("Content-Type", "application/json")
+      .POST(HttpRequest.BodyPublishers.ofString(json.encodeToString(ResolveRequest.serializer(), body))).build()
+    return json.decodeFromString(serializer, send(request, HttpResponse.BodyHandlers.ofString()))
+  }
+
+  private fun <T> send(request: HttpRequest, handler: HttpResponse.BodyHandler<T>): T {
+    val response = http.send(request, handler)
+    if (response.statusCode() in 200..299) return response.body()
+    val body = response.body().let { if (it is ByteArray) it.decodeToString() else it.toString() }
+    val said = try {
+      json.decodeFromString(ApiError.serializer(), body).error
+    } catch (e: Exception) {
+      "the server answered ${response.statusCode()}"
+    }
+    throw ServerRefusal(response.statusCode(), if (response.statusCode() == 401) "the server did not accept the token" else said)
+  }
+}

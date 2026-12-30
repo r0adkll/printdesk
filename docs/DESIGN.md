@@ -404,3 +404,23 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     a lid, the small part shows.
   - The import review still shows the slicer's own pictures: there is no
     project to colour yet.
+- **D57. The dispatch core and its command** (2026-12-29, implements D5,
+  D12, D13).
+  - `desktop/core` holds what the desktop app does apart from its windows:
+    the server client, the slicer engine and the dispatch driver, each
+    behind an interface. The command-line tool uses the same code, so
+    dispatch works before any desktop window exists.
+  - `printdesk-cli print --project NAME [--colorway NAME] [--job NAME]`
+    resolves the choices on the server, slices each job with Bambu Studio's
+    command line, and reports time and grams per filament in loading order.
+    It sends nothing unless `--send` is given, which opens each sliced file
+    in Bambu Connect.
+  - A plate is first sliced as laid out. Only if that fails is the slicer
+    asked to place the parts again, and the result says so. The server does
+    not need to know which printers a layout fits.
+  - Sliced files are kept per job file hash and printer under
+    `~/Library/Caches/Printdesk`. Reusing a finished slice instead of
+    slicing again is not built.
+  - Not verified: `--send` was not run, so what Bambu Connect shows for
+    these files is still unconfirmed (OQ3), and nothing sliced this way has
+    been printed (OQ4).

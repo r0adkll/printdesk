@@ -109,10 +109,13 @@ class PresetSyncTest {
 
   private fun cli(vararg args: String, env: Map<String, String> = mapOf("HOME" to home.path, "PRINTDESK_TOKEN" to "pd_x"), server: FakeServer = FakeServer()): Pair<Int, List<String>> {
     val lines = mutableListOf<String>()
-    val code = run(args.toList() + listOf("--system-dir", system.path), env, { lines += it.lines() }) { url, token ->
-      assertEquals("https://printdesk.test" to "pd_x", url to token)
-      server
-    }
+    val code = run(
+      args.toList() + listOf("--system-dir", system.path), env, { lines += it.lines() },
+      uploaderFor = { url, token ->
+        assertEquals("https://printdesk.test" to "pd_x", url to token)
+        server
+      },
+    )
     return code to lines
   }
 
