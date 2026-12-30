@@ -98,7 +98,20 @@ Progress (2026-12-29):
   headless Chrome on the real Chromatic project, including the refusals
   (a duplicate color, a bad hex value, an option change that would break
   a colorway).
-- Next in milestone 2: materials, recipes and printers; tokens.
+- Editors merged (pull request 6).
+- Printers, materials, recipes and presets in the web app, and a recipe
+  per job on the project page. Presets are listed, not edited: they come
+  from the slicer. Driven in headless Chrome: with real presets sent to
+  the API, the Chromatic project was taken to "ready" entirely in the web
+  app, the case on a P2S and the TPU inserts on a P1S. The inserts job was
+  then packaged and sliced by Bambu Studio 2.9.2 for the P1S (88.6 g, the
+  same as the hand-driven spike).
+- Found while slicing: a job laid out for one printer may need
+  `--arrange` when sent to another (the inserts plate on the P1S does).
+  The package does not say so yet; the desktop app will need to know.
+- Next in milestone 2: a tool that copies presets from Bambu Studio to
+  the server (the only way presets arrive until the desktop app exists);
+  tokens page; web tests in the repo.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

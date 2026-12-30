@@ -22,6 +22,11 @@ export type ShapeChoice = Schemas["ShapeChoice"];
 export type Colorway = Schemas["Colorway"];
 export type ResolveRequest = Partial<Schemas["ResolveRequest"]>;
 export type SaveColor = Schemas["SaveColor"];
+export type Preset = Schemas["Preset"];
+export type PresetKind = Schemas["PresetKind"];
+export type Printer = Schemas["Printer"];
+export type Recipe = Schemas["Recipe"];
+export type ResolvedJob = Schemas["ResolvedJob"];
 
 /** The server said no. `message` is its own explanation, written to be shown as it is. */
 export class ApiFailure extends Error {
@@ -81,6 +86,16 @@ export const api = {
   createColor: (color: SaveColor) => json<Color>("POST", `${v1}/colors`, color),
   updateColor: (id: string, color: SaveColor) => json<Color>("PUT", `${v1}/colors/${id}`, color),
   materials: () => json<Material[]>("GET", `${v1}/materials`),
+  saveMaterial: (id: string | null, material: { name: string; type: string; presets: Record<string, string> }) =>
+    json<Material>(id ? "PUT" : "POST", `${v1}/materials${id ? `/${id}` : ""}`, material),
+  recipes: () => json<Recipe[]>("GET", `${v1}/recipes`),
+  saveRecipe: (id: string | null, recipe: { name: string; presets: Record<string, string> }) =>
+    json<Recipe>(id ? "PUT" : "POST", `${v1}/recipes${id ? `/${id}` : ""}`, recipe),
+  printers: () => json<Printer[]>("GET", `${v1}/printers`),
+  savePrinter: (id: string | null, printer: { name: string; model: string; machinePreset: string | null }) =>
+    json<Printer>(id ? "PUT" : "POST", `${v1}/printers${id ? `/${id}` : ""}`, printer),
+  presets: () => json<Preset[]>("GET", `${v1}/presets`),
+  saveJobRecipes: (projectId: string, jobs: Record<string, string>) => json<Project>("PUT", `${v1}/projects/${projectId}/recipes`, { jobs }),
   addVersion: (projectId: string, draftId: string, slots: SlotChoice[], jobs: JobChoice[]) =>
     json<AddedVersion>("POST", `${v1}/projects/${projectId}/versions`, { draftId, slots, jobs }),
 

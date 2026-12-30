@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { CircleCheck } from "lucide-react";
 import { api, jobPicture } from "@/lib/api";
 import { Card, Notice, PageHeader, Picture, SectionTitle, Select, Swatch } from "@/components/ui";
@@ -17,6 +17,8 @@ export function ProjectDetail() {
   const [colorway, setColorway] = useState(DEFAULTS);
   const project = useQuery({ queryKey: ["project", id], queryFn: () => api.project(id) });
   const colors = useQuery({ queryKey: ["colors"], queryFn: api.colors });
+  const recipes = useQuery({ queryKey: ["recipes"], queryFn: api.recipes });
+  const [recipeRefusal, setRecipeRefusal] = useState<string | null>(null);
   const check = useQuery({
     queryKey: ["project", id, "resolve", colorway],
     queryFn: () => api.resolve(id, colorway === DEFAULTS ? {} : { colorway }),
@@ -24,7 +26,20 @@ export function ProjectDetail() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["project", id] });
 
   if (project.error) return <Notice tone="danger">{project.error.message}</Notice>;
-  if (!project.data || !colors.data) return null;
+  if (!project.data || !colors.data || !recipes.data) return null;
+
+  const setRecipe = async (jobName: string, recipeId: string) => {
+    const next = { ...project.data.jobRecipes };
+    if (recipeId === "") delete next[jobName];
+    else next[jobName] = recipeId;
+    setRecipeRefusal(null);
+    try {
+      await api.saveJobRecipes(project.data.id, next);
+      await refresh();
+    } catch (e) {
+      setRecipeRefusal((e as Error).message);
+    }
+  };
 
   const version = project.data.versions[project.data.versions.length - 1];
   const slotName = new Map(version.slots.map((slot) => [slot.id, slot.name]));
@@ -64,7 +79,15 @@ export function ProjectDetail() {
               <div className="flex flex-wrap gap-x-8 gap-y-3">
                 <div>
                   <div className="mb-1 text-xs font-medium text-subtle">Jobs that print</div>
-                  <ul className="text-sm">{check.data.jobs.map((job) => <li key={job.jobId}>{job.name}</li>)}</ul>
+                  <ul className="space-y-1 text-sm">
+                    {check.data.jobs.map((job) => (
+                      <li key={job.jobId}>
+                        {job.name}
+                        {job.printer && <span className="text-muted"> on {job.printer.name}</span>}
+                        {job.process && <div className="text-xs text-subtle">{job.process.name}, version {job.process.version}</div>}
+                      </li>
+                    ))}
+                  </ul>
                   {check.data.jobs.length === 0 && <span className="text-sm text-muted">None</span>}
                 </div>
                 <div>
@@ -87,7 +110,10 @@ export function ProjectDetail() {
                   <>
                     <p className="text-muted">Not ready yet. Still to set up:</p>
                     <ul className="mt-1 list-disc space-y-0.5 pl-5">{missing.map((line) => <li key={line}>{line}</li>)}</ul>
-                    <p className="mt-3 text-sm text-subtle">Materials, recipes and printers are not editable here yet; they can be set through the API.</p>
+                    <p className="mt-3 text-sm text-subtle">
+                      Recipes are chosen per job below. <Link to="/colors" className="underline">Colors</Link>, <Link to="/materials" className="underline">materials</Link>,{" "}
+                      <Link to="/recipes" className="underline">recipes</Link> and <Link to="/printers" className="underline">printers</Link> are under Setup.
+                    </p>
                   </>
                 )}
               </div>
@@ -101,7 +127,9 @@ export function ProjectDetail() {
       <Colorways project={project.data} colors={colors.data} onChanged={refresh} />
 
       <section aria-labelledby="jobs" className="mb-7">
-        <SectionTitle id="jobs">Jobs</SectionTitle>
+        <SectionTitle id="jobs" detail="Each job prints with a recipe: its process settings on each printer.">Jobs</SectionTitle>
+        {recipeRefusal && <div className="mb-3"><Notice tone="danger">{recipeRefusal}</Notice></div>}
+        {recipes.data.length === 0 && <p className="mb-3 text-sm text-muted">There are no recipes yet. <Link to="/recipes" className="text-fg underline">Add one</Link> to give these jobs their settings.</p>}
         <ul className="grid gap-4 md:grid-cols-2">
           {version.jobs.map((job) => (
             <li key={job.id}>
@@ -110,6 +138,13 @@ export function ProjectDetail() {
                 <div className="min-w-0">
                   <div className="font-medium">{job.name}</div>
                   <div className="text-sm text-subtle">Plate {job.plateIndex}</div>
+                  <label className="mt-2 flex items-center gap-2 text-xs font-medium text-muted">
+                    Recipe
+                    <Select value={project.data.jobRecipes[job.name] ?? ""} onChange={(e) => setRecipe(job.name, e.target.value)} aria-label={`Recipe for ${job.name}`} className="h-8 min-w-0 max-w-56 font-normal">
+                      <option value="">None</option>
+                      {recipes.data.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.name}</option>)}
+                    </Select>
+                  </label>
                   <ul className="mt-2 space-y-0.5 text-sm">
                     {job.parts.map((part) => (
                       <li key={part.id} className="flex gap-2">

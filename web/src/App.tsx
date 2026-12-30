@@ -7,6 +7,7 @@ import { Projects } from "@/pages/Projects";
 import { ProjectDetail } from "@/pages/ProjectDetail";
 import { Imports } from "@/pages/Imports";
 import { Colors } from "@/pages/Colors";
+import { Materials, Presets, Printers, Recipes } from "@/pages/Setup";
 import { ImportReview } from "@/pages/ImportReview";
 import { Notice } from "@/components/ui";
 
@@ -30,6 +31,10 @@ export default function App() {
         <Route path="/projects" element={<Projects />} />
         <Route path="/projects/:id" element={<ProjectDetail />} />
         <Route path="/colors" element={<Colors />} />
+        <Route path="/materials" element={<Materials />} />
+        <Route path="/recipes" element={<Recipes />} />
+        <Route path="/printers" element={<Printers />} />
+        <Route path="/presets" element={<Presets />} />
         <Route path="/imports" element={<Imports />} />
         <Route path="/imports/:id" element={<ImportReview />} />
         <Route path="*" element={<Notice tone="warn">There is no page at this address.</Notice>} />
