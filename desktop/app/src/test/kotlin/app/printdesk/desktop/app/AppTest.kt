@@ -433,6 +433,39 @@ class AppTest {
   }
 
   @Test
+  fun `with more than one printer a job can be given one, and that is what is sliced for`() = runComposeUiTest {
+    val server = FakeServer()
+    val presets = FakePresets()
+    presets.printers += listOf(p2s, Printer("p1s", "P1S", "Bambu Lab P1S", "m2"))
+    val services = services(server, presets = presets)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    // Left alone, the server picks, and the control says which it picked.
+    assertEquals(2, onAllNodesWithTextCompat("Auto · P2S  ▾").fetchSemanticsNodes().size)
+
+    onNodeWithContentDescription("Printer for Inserts").performClick()
+    waitForIdle()
+    onNodeWithText("P1S").performClick()
+    waitForIdle()
+    assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s")), server.resolved)
+    shot("19-pick-printer")
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    assertEquals(mapOf("Inserts" to "p1s"), server.packaged.last().printers)
+
+    // Back to the server's pick.
+    onNodeWithContentDescription("Colorway: Royal").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Printer for Inserts").performClick()
+    waitForIdle()
+    onNodeWithText("Auto · P2S").performClick()
+    waitForIdle()
+    assertEquals(ResolveRequest(colorway = "cw1"), server.resolved)
+  }
+
+  @Test
   fun `sending opens one job and says what to do next`() = runComposeUiTest {
     val sent = Sent()
     val server = FakeServer()

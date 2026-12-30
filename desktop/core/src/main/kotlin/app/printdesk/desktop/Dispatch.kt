@@ -129,11 +129,12 @@ class Dispatcher(
 
   /**
    * The same for a project and colorway already in hand; [jobs] empty means every job the choices
-   * print. [choices] are this run's own answers, by option name, over the colorway's and the defaults.
+   * print. [choices] are this run's own answers, by option name, over the colorway's and the defaults;
+   * [printers] is the printer chosen for a job, by job name, where the server's own pick is not wanted.
    */
-  fun prepare(project: Project, colorway: Colorway?, jobs: List<String> = emptyList(), choices: Map<String, String> = emptyMap(), onProgress: (String) -> Unit = {}): List<SlicedJob> {
+  fun prepare(project: Project, colorway: Colorway?, jobs: List<String> = emptyList(), choices: Map<String, String> = emptyMap(), printers: Map<String, String> = emptyMap(), onProgress: (String) -> Unit = {}): List<SlicedJob> {
     val request = RunRequest(project.name, colorway?.name, jobs)
-    val resolve = ResolveRequest(colorway = colorway?.id, choices = choices)
+    val resolve = ResolveRequest(colorway = colorway?.id, choices = choices, printers = printers)
 
     val resolution = api.resolve(project.id, resolve)
     val wanted = if (request.jobs.isEmpty()) {
