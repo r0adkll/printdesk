@@ -160,8 +160,9 @@ Milestone 3 progress:
   files. Milestone 2 is complete.
 - Desktop window (D62): connect, projects, and a project screen that
   slices and hands off. 9 tests drive it off-screen.
-- Next: menu bar and shortcuts, a packaged build, then trying it against
-  a deployed server.
+- Menu bar, shortcuts and a packaged build (D63).
+- Next: a first deploy, then the desktop app against it and a real print
+  (OQ3, OQ4). These need the owner.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

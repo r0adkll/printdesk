@@ -9,6 +9,10 @@ import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.SlicerEngine
 import java.io.File
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.flow.MutableSharedFlow
+
+/** A menu command, with the shortcut shown beside it. */
+enum class Command { Reload, Back, Disconnect }
 
 /** Everything a screen needs once connected. */
 class Session(val connection: Connection, val api: PrintdeskApi)
@@ -24,6 +28,9 @@ class Services(
   val io: CoroutineContext,
 ) {
   var session: Session? by mutableStateOf(null)
+
+  /** What the menu bar asks for. The screen in front answers what it can. */
+  val commands = MutableSharedFlow<Command>(extraBufferCapacity = 8)
 
   fun dispatcher(session: Session) = Dispatcher(session.api, slicer, workRoot)
 }

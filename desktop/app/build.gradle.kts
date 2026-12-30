@@ -44,6 +44,9 @@ compose.desktop {
       targetFormats(TargetFormat.Dmg)
       packageName = "Printdesk"
       packageVersion = "1.0.0"
+      // The packaged runtime holds only the Java modules named here. java.net.http is the server
+      // client; without it the app starts but cannot connect.
+      modules("java.instrument", "java.net.http", "jdk.unsupported")
       macOS { bundleID = "app.printdesk.desktop" }
     }
   }

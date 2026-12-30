@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.NotReady
 import app.printdesk.desktop.SlicedJob
+import app.printdesk.desktop.app.Command
 import app.printdesk.desktop.app.Services
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
@@ -116,6 +117,20 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       } catch (e: Exception) {
         resolution = null
         error = e.message ?: "The server could not work out what would print."
+      }
+    }
+
+    LaunchedEffect(Unit) {
+      services.commands.collect { command ->
+        when (command) {
+          Command.Reload -> load++
+          Command.Back -> navigator.pop()
+          Command.Disconnect -> {
+            services.store.forget()
+            services.session = null
+            navigator.resetRoot(ConnectScreen)
+          }
+        }
       }
     }
 

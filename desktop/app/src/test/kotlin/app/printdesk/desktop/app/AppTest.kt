@@ -254,6 +254,26 @@ class AppTest {
   }
 
   @Test
+  fun `menu commands reach the screen in front`() = runComposeUiTest {
+    val services = services(FakeServer())
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithText("Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").assertExists()
+
+    services.commands.tryEmit(Command.Back)
+    waitForIdle()
+    onNodeWithText("Projects").assertExists()
+    onNodeWithText("Slice 2 jobs").assertDoesNotExist()
+
+    services.commands.tryEmit(Command.Disconnect)
+    waitForIdle()
+    onNodeWithText("Connect to Printdesk").assertExists()
+    assertNull(services.store.load())
+  }
+
+  @Test
   fun `the real wiring builds, with every screen known to it`() {
     val graph = dev.zacsweers.metro.createGraph<AppGraph>()
 

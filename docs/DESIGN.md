@@ -490,3 +490,15 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     D43: a packaged build. Fonts are the system's, not the web app's.
   - Not verified: the real app was started and ran without errors, but
     nobody has used it against a real server yet.
+- **D63. Menu bar and packaged build** (2026-12-29, completes D42 and D43
+  for what exists).
+  - Menu bar: File > Disconnect from Server; View > Reload (Cmd-R) and
+    Back to Projects (Cmd-[). Commands go to the screen in front.
+  - `./gradlew :desktop:app:createDistributable` builds `Printdesk.app`
+    (about 120 MB, with its own Java runtime); `packageDmg` wraps it in a
+    disk image. The runtime must name `java.net.http`, or the app starts
+    but cannot connect.
+  - Checked: the packaged app was started against a stand-in server and
+    asked it for projects with its token.
+  - Not done: signing and notarising, so macOS will warn on first open of
+    a copy moved to another Mac; an app icon.
