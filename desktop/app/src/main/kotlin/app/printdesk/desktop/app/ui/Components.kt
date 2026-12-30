@@ -82,7 +82,7 @@ fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, ki
       .then(if (kind == ButtonKind.Quiet) Modifier.border(1.dp, Ink.border, shape) else Modifier)
       .hoverable(interaction),
   ) {
-    Text(label, style = Type.body.copy(color = if (kind == ButtonKind.Primary) Ink.onAccent else Ink.text, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+    Text(label, style = Type.body.copy(color = if (kind == ButtonKind.Primary) Ink.onAccent else Ink.text, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 1)
   }
 }
 

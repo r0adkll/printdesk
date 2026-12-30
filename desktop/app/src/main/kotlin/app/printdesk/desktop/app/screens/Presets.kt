@@ -47,9 +47,9 @@ import app.printdesk.desktop.PresetLibrary
 import app.printdesk.desktop.PresetName
 import app.printdesk.desktop.SyncStatus
 import app.printdesk.desktop.app.Command
+import app.printdesk.desktop.app.Toolbar
 import app.printdesk.desktop.app.Services
 import app.printdesk.desktop.app.ui.Button
-import app.printdesk.desktop.app.ui.ButtonKind
 import app.printdesk.desktop.app.ui.Card
 import app.printdesk.desktop.app.ui.Field
 import app.printdesk.desktop.app.ui.Ink
@@ -166,7 +166,8 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
       services.commands.collect { command ->
         when (command) {
           Command.Reload -> load++
-          Command.Back -> navigator.pop()
+          Command.Back -> navigator.resetRoot(ProjectsScreen)
+          Command.Primary -> services.chrome.act()
           Command.Presets -> Unit
           Command.Disconnect -> {
             services.store.forget()
@@ -192,7 +193,7 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
     )
     return state.copy(eventSink = { event ->
       when (event) {
-        PresetsScreen.Event.Back -> navigator.pop()
+        PresetsScreen.Event.Back -> navigator.resetRoot(ProjectsScreen)
         PresetsScreen.Event.Reload -> { results = emptyList(); load++ }
         is PresetsScreen.Event.Search -> search = event.text
         is PresetsScreen.Event.Toggle -> chosen = if (event.preset in chosen) chosen - event.preset else chosen + event.preset
@@ -259,20 +260,15 @@ private fun describe(status: SyncStatus): Pair<String, Tone> = when (status) {
 
 @Composable
 fun PresetsUi(state: PresetsScreen.State, modifier: Modifier = Modifier) {
-  Column(modifier.fillMaxSize().padding(start = Space.xl, end = Space.xl, top = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-      Button("‹ Projects", { state.eventSink(PresetsScreen.Event.Back) })
-      Text("Presets", Modifier.weight(1f), style = Type.title)
-      state.busy?.let { Text(it, style = Type.muted, maxLines = 1) }
-      Button("Reload", { state.eventSink(PresetsScreen.Event.Reload) }, enabled = state.busy == null)
-      val pending = state.pending.size
-      Button(
-        if (pending == 0) "Nothing to send" else "Send ${count(pending, "preset")}",
-        { state.eventSink(PresetsScreen.Event.Sync) },
-        kind = ButtonKind.Primary,
-        enabled = pending > 0 && state.busy == null,
-      )
-    }
+  val pending = state.pending.size
+  Toolbar(
+    "Presets",
+    note = state.busy,
+    action = if (pending == 0) "Nothing to send" else "Send ${count(pending, "preset")}",
+    enabled = pending > 0 && state.busy == null,
+    onAction = { state.eventSink(PresetsScreen.Event.Sync) },
+  )
+  Column(modifier.fillMaxSize().padding(start = Space.l, end = Space.l, top = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
     state.error?.let { Notice(listOf(it), Tone.Bad) }
     if (state.results.isNotEmpty()) Notice(state.results, if (state.results.size > 1) Tone.Warning else Tone.Good)
     if (state.loading) {

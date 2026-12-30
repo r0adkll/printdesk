@@ -1,12 +1,29 @@
 package app.printdesk.desktop.app.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import app.printdesk.desktop.app.Divider
+import app.printdesk.desktop.app.Toolbar
+import app.printdesk.desktop.app.ui.Ink
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -26,11 +43,9 @@ import app.printdesk.desktop.app.Command
 import app.printdesk.desktop.app.Services
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
-import app.printdesk.desktop.app.ui.Card
 import app.printdesk.desktop.app.ui.Notice
 import app.printdesk.desktop.app.ui.Picture
 import app.printdesk.desktop.app.ui.PictureBox
-import app.printdesk.desktop.app.ui.Select
 import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Swatch
 import app.printdesk.desktop.app.ui.Text
@@ -125,7 +140,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         when (command) {
           Command.Reload -> load++
           Command.Back -> navigator.pop()
-          Command.Presets -> navigator.goTo(PresetsScreen)
+          Command.Presets -> navigator.resetRoot(PresetsScreen)
+          Command.Primary -> services.chrome.act()
           Command.Disconnect -> {
             services.store.forget()
             services.session = null
@@ -148,7 +164,9 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
             sent = emptySet()
             scope.launch {
               run = try {
-                ProjectScreen.Run.Sliced(withContext(services.io) { services.dispatcher(session).prepare(current, chosen) { run = ProjectScreen.Run.Slicing(it) } })
+                val jobs = withContext(services.io) { services.dispatcher(session).prepare(current, chosen) { run = ProjectScreen.Run.Slicing(it) } }
+                services.enqueue(current, chosen?.name, jobs)
+                ProjectScreen.Run.Sliced(jobs)
               } catch (e: NotReady) {
                 ProjectScreen.Run.Failed(listOf("Not ready to print. Still to set up:") + e.reasons.map { "• $it" })
               } catch (e: Exception) {
@@ -162,7 +180,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
           if (job != null) {
             scope.launch {
               try {
-                withContext(services.io) { services.driver.send(job) }
+                val queued = services.queue.firstOrNull { it.sliced === job }
+                withContext(services.io) { if (queued != null) services.send(queued) else services.driver.send(job) }
                 sent = sent + event.jobId
               } catch (e: Exception) {
                 error = "${services.driver.name} could not be opened: ${e.message ?: e::class.simpleName}"
@@ -179,104 +198,142 @@ internal fun duration(seconds: Long) = if (seconds >= 3600) "${seconds / 3600}h 
 
 @Composable
 fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
-  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-      Button("‹ Projects", { state.eventSink(ProjectScreen.Event.Back) })
-      Text(state.project?.name ?: "Project", Modifier.weight(1f), style = Type.title, maxLines = 1)
-      Button("Reload", { state.eventSink(ProjectScreen.Event.Reload) })
+  val project = state.project
+  val resolution = state.resolution
+  val slicing = state.run as? ProjectScreen.Run.Slicing
+  Toolbar(
+    "Projects", project?.name ?: "Project",
+    note = slicing?.message,
+    action = when {
+      resolution == null -> null
+      slicing != null -> "Slicing…"
+      else -> "Slice ${count(resolution.jobs.size, "job")}"
+    },
+    enabled = resolution?.ready == true && slicing == null && resolution.jobs.isNotEmpty(),
+    onAction = { state.eventSink(ProjectScreen.Event.Slice) },
+  )
+  if (project == null) {
+    Column(modifier.fillMaxSize().padding(Space.l)) {
+      state.error?.let { Notice(listOf(it), Tone.Bad) } ?: Text("Loading…", style = Type.muted)
     }
-    state.error?.let { Notice(listOf(it), Tone.Bad) }
-    val project = state.project
-    if (project == null) {
-      if (state.error == null) Text("Loading…", style = Type.muted)
-      return@Column
+    return
+  }
+  Row(modifier.fillMaxSize()) {
+    Column(Modifier.weight(1f).fillMaxHeight()) {
+      // The stage: the project as it will look in the chosen colors.
+      Box(Modifier.weight(1f).fillMaxWidth().heightIn(min = 160.dp), contentAlignment = Alignment.Center) {
+        PictureBox(state.picture, "${project.name} in the chosen colors", Modifier.fillMaxSize().padding(Space.xl))
+      }
+      state.error?.let { Notice(listOf(it), Tone.Bad, Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
+      (state.run as? ProjectScreen.Run.Failed)?.let { Notice(it.lines, Tone.Bad, Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
+      Divider()
+      JobsTable(state)
     }
+    Divider(vertical = true)
+    Inspector(state, project)
+  }
+}
 
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-      PictureBox(state.picture, "${project.name} in the chosen colors", Modifier.size(300.dp))
-      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-        Select(
-          "Colorway",
-          listOf<Pair<String?, String>>(null to "The defaults") + project.colorways.map { it.id to it.name },
-          state.colorway,
-          { state.eventSink(ProjectScreen.Event.Colorway(it)) },
-        )
-        val resolution = state.resolution
-        if (resolution == null) {
-          Text("Working out what would print…", style = Type.muted)
-        } else {
-          Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text("COLORS", style = Type.label)
-            for (slot in resolution.slots) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Swatch(slot.color?.hex ?: "")
-                Text(slot.name, style = Type.muted)
-                Text(slot.color?.name ?: "no color yet")
-              }
-            }
-          }
-          if (!resolution.ready) {
-            Notice(listOf("Not ready to print. Still to set up in the web app:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
-          }
-          val slicing = state.run is ProjectScreen.Run.Slicing
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            Button(
-              if (slicing) "Slicing…" else "Slice ${count(resolution.jobs.size, "job")}",
-              { state.eventSink(ProjectScreen.Event.Slice) },
-              kind = ButtonKind.Primary,
-              enabled = resolution.ready && !slicing && resolution.jobs.isNotEmpty(),
-            )
-            (state.run as? ProjectScreen.Run.Slicing)?.let { Text(it.message, style = Type.muted) }
+/** What prints, one row a job. After slicing, each row gains its time, its filament and the hand-off. */
+@Composable
+private fun JobsTable(state: ProjectScreen.State) {
+  val sliced = (state.run as? ProjectScreen.Run.Sliced)?.jobs.orEmpty().associateBy { it.job.jobId }
+  Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m)) {
+    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+      Text("JOB", Modifier.weight(1f), style = Type.label)
+      Text("PRINTER", Modifier.width(84.dp), style = Type.label)
+      Text("TIME", Modifier.width(64.dp), style = Type.label)
+      Text("FILAMENT", Modifier.width(72.dp), style = Type.label)
+      Box(Modifier.width(ACTION_WIDTH))
+    }
+    val jobs = state.resolution?.jobs
+    if (jobs == null) Text("Working out what would print…", Modifier.padding(vertical = Space.s), style = Type.muted)
+    for (job in jobs.orEmpty()) {
+      val done = sliced[job.jobId]
+      Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
+      Row(Modifier.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Text(job.name, Modifier.weight(1f), style = Type.heading, maxLines = 1)
+        Text(job.printer?.name ?: "none yet", Modifier.width(84.dp), style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
+        Text(done?.let { duration(it.printSeconds) } ?: "—", Modifier.width(64.dp), style = Type.mono, maxLines = 1)
+        Text(done?.let { "%.1f g".format(java.util.Locale.ROOT, it.grams.sum()) } ?: "—", Modifier.width(72.dp), style = Type.mono, maxLines = 1)
+        Box(Modifier.width(ACTION_WIDTH), contentAlignment = Alignment.CenterEnd) {
+          if (done != null) {
+            val sent = job.jobId in state.sent
+            Button(if (sent) "Open again" else "Open in ${state.driverName}", { state.eventSink(ProjectScreen.Event.Send(job.jobId)) }, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary)
           }
         }
       }
+      // A note about the row gets the row's whole width, under it.
+      if (done?.rearranged == true) Text("Parts were placed again to fit this printer.", Modifier.padding(bottom = 7.dp), style = Type.body.copy(color = Ink.warn))
     }
+  }
+}
 
-    when (val run = state.run) {
-      is ProjectScreen.Run.Failed -> Notice(run.lines, Tone.Bad)
-      is ProjectScreen.Run.Sliced -> run.jobs.forEach { JobCard(it, it.job.jobId in state.sent, state.driverName) { state.eventSink(ProjectScreen.Event.Send(it.job.jobId)) } }
-      else -> state.resolution?.jobs?.let { jobs ->
-        Card(Modifier.fillMaxWidth()) {
-          Column(Modifier.padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text("JOBS THAT PRINT", style = Type.label)
-            for (job in jobs) {
-              Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Text(job.name, style = Type.heading)
-                Text(job.printer?.let { "on ${it.name}" } ?: "no printer can print this yet", style = Type.muted)
-              }
-            }
+private val ACTION_WIDTH = 176.dp
+
+/** The right-hand pane: the choices, and what follows from them. */
+@Composable
+private fun Inspector(state: ProjectScreen.State, project: Project) {
+  Column(Modifier.width(280.dp).fillMaxHeight().background(Ink.sunken).verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.l)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+      Text("COLORWAY", style = Type.label)
+      for ((id, name) in listOf<Pair<String?, String>>(null to "The defaults") + project.colorways.map { it.id to it.name }) {
+        Choice(name, chosen = id == state.colorway) { state.eventSink(ProjectScreen.Event.Colorway(id)) }
+      }
+    }
+    val resolution = state.resolution ?: return@Column
+    val sliced = (state.run as? ProjectScreen.Run.Sliced)?.jobs
+    if (sliced == null) {
+      Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text("COLORS", style = Type.label)
+        for (slot in resolution.slots) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            Swatch(slot.color?.hex ?: "")
+            Text(slot.color?.name ?: "no color yet", Modifier.weight(1f), maxLines = 1)
+            Text(slot.name, style = Type.muted, maxLines = 1)
           }
         }
       }
+    } else {
+      // Once sliced, what matters is what to load, and in which position.
+      for (job in sliced) {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+          Text("LOAD FOR ${job.job.jobName.uppercase()}", style = Type.label)
+          job.job.filaments.sortedBy { it.position }.forEachIndexed { index, filament ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+              Text("${filament.position}", Modifier.width(12.dp), style = Type.mono.copy(color = Ink.muted))
+              Swatch(filament.color.hex)
+              Column(Modifier.weight(1f)) {
+                Text(filament.color.name, maxLines = 1)
+                Text("${filament.material} · ${filament.slot}", style = Type.muted, maxLines = 1)
+              }
+              Text("%.1f g".format(java.util.Locale.ROOT, job.grams.getOrElse(index) { 0.0 }), style = Type.mono.copy(color = Ink.muted))
+            }
+          }
+          job.job.warnings.forEach { Text(it, style = Type.muted) }
+        }
+      }
+      if (state.sent.isNotEmpty()) Text("In ${state.driverName}, choose the printer and start it there.", style = Type.muted)
+    }
+    if (resolution.ready) {
+      if (sliced == null) Notice(listOf("Ready to print", "Every job has a printer, a recipe and a material for each color."), Tone.Good)
+    } else {
+      Notice(listOf("Not ready to print. Still to set up in the web app:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
     }
   }
 }
 
 @Composable
-private fun JobCard(sliced: SlicedJob, sent: Boolean, driverName: String, onSend: () -> Unit) {
-  Card(Modifier.fillMaxWidth()) {
-    Row(Modifier.padding(Space.m), horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
-      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
-          Text(sliced.job.jobName, style = Type.heading)
-          Text("on ${sliced.job.printer.name} · ${duration(sliced.printSeconds)}", style = Type.muted)
-        }
-        if (sliced.rearranged) Text("Parts were placed again to fit this printer.", style = Type.body.copy(color = app.printdesk.desktop.app.ui.Ink.warn))
-        Text("LOAD IN THIS ORDER", style = Type.label)
-        sliced.job.filaments.sortedBy { it.position }.forEachIndexed { index, filament ->
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text("${filament.position}.", style = Type.muted)
-            Swatch(filament.color.hex)
-            Text(filament.color.name)
-            Text("${filament.material} · ${filament.slot} · ${"%.1f".format(java.util.Locale.ROOT, sliced.grams.getOrElse(index) { 0.0 })} g", style = Type.muted)
-          }
-        }
-        sliced.job.warnings.forEach { Text(it, style = Type.muted) }
-      }
-      Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.s)) {
-        Button(if (sent) "Open again in $driverName" else "Open in $driverName", onSend, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary)
-        if (sent) Text("Choose ${sliced.job.printer.name} there and start it.", style = Type.muted)
-      }
-    }
+private fun Choice(label: String, chosen: Boolean, onClick: () -> Unit) {
+  val shape = RoundedCornerShape(7.dp)
+  Row(
+    Modifier.fillMaxWidth().clip(shape)
+      .background(if (chosen) Ink.accent.copy(alpha = 0.08f) else Color.Transparent)
+      .border(1.dp, if (chosen) Ink.accent else Ink.border, shape)
+      .clickable(role = Role.RadioButton, onClick = onClick)
+      .semantics { selected = chosen; contentDescription = "Colorway: $label" }
+      .padding(horizontal = 10.dp, vertical = 8.dp),
+  ) {
+    Text(label, style = Type.body.copy(color = if (chosen) Ink.accentText else Ink.text), maxLines = 1)
   }
 }

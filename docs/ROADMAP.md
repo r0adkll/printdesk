@@ -167,6 +167,7 @@ Milestone 3 progress:
   home network, and presets were pushed with the command-line tool.
 - Presets screen in the desktop app (D66): printers first, built-in
   presets included.
+- Desktop layout reworked into one window of panes (D67).
 - Next: the owner sets up a project on the real server and slices it from
   the desktop app; the Bambu Connect hand-off still opens with no file
   (OQ3) and nothing has been printed (OQ4).

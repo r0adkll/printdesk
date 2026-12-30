@@ -1,0 +1,187 @@
+package app.printdesk.desktop.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.printdesk.desktop.app.screens.PresetsScreen
+import app.printdesk.desktop.app.screens.ProjectScreen
+import app.printdesk.desktop.app.screens.ProjectsScreen
+import app.printdesk.desktop.app.screens.QueueScreen
+import app.printdesk.desktop.app.ui.Button
+import app.printdesk.desktop.app.ui.ButtonKind
+import app.printdesk.desktop.app.ui.Ink
+import app.printdesk.desktop.app.ui.Space
+import app.printdesk.desktop.app.ui.Text
+import app.printdesk.desktop.app.ui.Type
+import com.slack.circuit.runtime.Navigator
+import com.slack.circuit.runtime.screen.Screen
+
+/**
+ * What the window's toolbar shows. The window owns the toolbar; the screen in front says what
+ * goes in it: where we are, what is going on, and the one main thing to do here.
+ */
+class Chrome {
+  var crumbs by mutableStateOf(emptyList<String>())
+    internal set
+  var note by mutableStateOf<String?>(null)
+    internal set
+  var actionLabel by mutableStateOf<String?>(null)
+    internal set
+  var actionEnabled by mutableStateOf(false)
+    internal set
+  internal var onAction: () -> Unit = {}
+
+  /** Does the toolbar's main action, as its button or its shortcut would. */
+  fun act() {
+    if (actionLabel != null && actionEnabled) onAction()
+  }
+}
+
+val LocalChrome = staticCompositionLocalOf<Chrome?> { null }
+
+/** Called by a screen to fill in the window's toolbar while it is in front. */
+@Composable
+fun Toolbar(vararg crumbs: String, note: String? = null, action: String? = null, enabled: Boolean = true, onAction: () -> Unit = {}) {
+  val chrome = LocalChrome.current ?: return
+  val path = crumbs.toList()
+  SideEffect {
+    chrome.crumbs = path
+    chrome.note = note
+    chrome.actionLabel = action
+    chrome.actionEnabled = enabled
+    chrome.onAction = onAction
+  }
+}
+
+/** Room left at the toolbar's start for the window's close, minimise and zoom buttons. */
+val WINDOW_BUTTONS: Dp = 78.dp
+
+/** The top of the window: where we are, what is going on, reload, and the screen's main action. Drag it to move the window. */
+@Composable
+fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Modifier) {
+  val chrome = services.chrome
+  Row(
+    modifier.fillMaxWidth().height(52.dp).background(Ink.raised).padding(start = WINDOW_BUTTONS, end = Space.m),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(Space.s),
+  ) {
+    chrome.crumbs.forEachIndexed { index, crumb ->
+      val last = index == chrome.crumbs.lastIndex
+      if (index > 0) Text("›", style = Type.body.copy(color = Ink.subtle))
+      if (last) {
+        Text(crumb, style = Type.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+      } else {
+        // An earlier part of the path goes back to it.
+        Text(crumb, Modifier.clip(RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClickLabel = "Back to $crumb") { navigator?.pop() }, style = Type.muted, maxLines = 1)
+      }
+    }
+    Spacer(Modifier.weight(1f))
+    chrome.note?.let { Text(it, style = Type.muted, maxLines = 1) }
+    if (services.session != null) Button("Reload", { services.commands.tryEmit(Command.Reload) })
+    chrome.actionLabel?.let { Button(it, { chrome.act() }, kind = ButtonKind.Primary, enabled = chrome.actionEnabled) }
+  }
+}
+
+/** The app's places, always in view, and the projects last listed. */
+@Composable
+fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier: Modifier = Modifier) {
+  Column(modifier.width(216.dp).fillMaxHeight().background(Ink.sunken).padding(horizontal = Space.s, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.l)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      val waiting = services.queue.count { !it.sent }
+      Place("Projects", null, current == ProjectsScreen) { navigator.resetRoot(ProjectsScreen) }
+      Place("Queue", if (services.queue.isEmpty()) null else if (waiting > 0) "$waiting waiting" else "all sent", current == QueueScreen) { navigator.resetRoot(QueueScreen) }
+      Place("Presets", null, current == PresetsScreen) { navigator.resetRoot(PresetsScreen) }
+    }
+    if (services.recent.isNotEmpty()) {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("PROJECTS", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = Type.label)
+        for (project in services.recent.take(12)) {
+          val open = (current as? ProjectScreen)?.projectId == project.id
+          Place(project.name, null, open, description = "Open ${project.name}") {
+            navigator.resetRoot(ProjectsScreen)
+            navigator.goTo(ProjectScreen(project.id))
+          }
+        }
+      }
+    }
+    Spacer(Modifier.weight(1f))
+    services.session?.let { session ->
+      Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(Ink.ok))
+        Text(session.connection.server.substringAfter("://"), Modifier.weight(1f), style = Type.muted, maxLines = 1)
+      }
+      Button("Disconnect", { services.commands.tryEmit(Command.Disconnect) })
+    }
+  }
+}
+
+@Composable
+private fun Place(label: String, badge: String?, selected: Boolean, description: String = label, onClick: () -> Unit) {
+  val interaction = remember(label) { MutableInteractionSource() }
+  val hovered by interaction.collectIsHoveredAsState()
+  Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+      .background(if (selected) Ink.accent.copy(alpha = 0.10f) else if (hovered) Ink.hover else Color.Transparent)
+      .hoverable(interaction)
+      .clickable(role = Role.Tab, onClick = onClick)
+      .semantics { this.selected = selected; contentDescription = description }
+      .padding(horizontal = 10.dp, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(label, Modifier.weight(1f), style = Type.body.copy(color = if (selected) Ink.accentText else Ink.text, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal), maxLines = 1)
+    badge?.let { Text(it, style = Type.muted) }
+  }
+}
+
+/** The bottom edge: quiet facts about what the app is talking to. */
+@Composable
+fun StatusBar(services: Services, modifier: Modifier = Modifier) {
+  Row(modifier.fillMaxWidth().height(26.dp).background(Ink.raised).padding(horizontal = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+    Text(services.slicerNote, style = Type.label)
+    Spacer(Modifier.weight(1f))
+    Text("Sends through ${services.driver.name}", style = Type.label)
+  }
+}
+
+/** A one-pixel line between panes. */
+@Composable
+fun Divider(vertical: Boolean = false) {
+  Box(if (vertical) Modifier.width(1.dp).fillMaxHeight().background(Ink.border) else Modifier.height(1.dp).fillMaxWidth().background(Ink.border))
+}
+
+@Composable
+internal fun Fill(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) { content() }

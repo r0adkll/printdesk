@@ -203,8 +203,8 @@ class AppTest {
     start(services)
     connect()
 
-    onNodeWithText("Pocket Case").assertExists()
-    onNodeWithText("2 jobs · 2 slots · v2").assertExists()
+    onNodeWithContentDescription("Open Pocket Case").assertExists()
+    onNodeWithText("v2").assertExists()
     assertEquals(Connection("https://printdesk.test", "pd_good"), services.store.load())
     shot("3-projects")
   }
@@ -215,7 +215,7 @@ class AppTest {
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
 
-    onNodeWithText("Pocket Case").assertExists()
+    onNodeWithContentDescription("Open Pocket Case").assertExists()
     onNodeWithText("Disconnect").performClick()
     waitForIdle()
 
@@ -229,24 +229,37 @@ class AppTest {
     val services = services(FakeServer(), sent)
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
-    onNodeWithText("Pocket Case").performClick()
+    onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
 
     onNodeWithText("Black").assertExists()
     onNodeWithText("Slice 2 jobs").assertIsEnabled()
     shot("4-project")
 
-    onNodeWithContentDescription("Colorway").performClick()
-    waitForIdle()
-    shot("5-colorways-open")
-    onNodeWithText("Royal").performClick()
+    onNodeWithContentDescription("Colorway: Royal").performClick()
     waitForIdle()
     onNodeWithText("Royal Purple").assertExists()
 
     onNodeWithText("Slice 2 jobs").performClick()
     waitForIdle()
-    onNodeWithText("on P2S · 3h 53m").assertExists()
-    assertEquals(2, onAllNodesWithTextCompat("PLA Basic · Body · 140.2 g").fetchSemanticsNodes().size) // one per job
+    onNodeWithText("3h 53m").assertExists()
+    // The inspector turns to what to load, per job.
+    onNodeWithText("LOAD FOR CASE AND LID").assertExists()
+    assertEquals(2, onAllNodesWithTextCompat("PLA Basic · Body").fetchSemanticsNodes().size)
+    assertEquals(2, onAllNodesWithTextCompat("140.2 g").fetchSemanticsNodes().size)
+    // And the jobs are in the queue, whatever screen is in front.
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onNodeWithText("Pocket Case · Case and lid").assertExists()
+    onNodeWithText("Pocket Case · Inserts").assertExists()
+    assertEquals(2, onAllNodesWithTextCompat("Royal").fetchSemanticsNodes().size)
+    shot("5-queue")
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Colorway: Royal").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
     onNodeWithText("Parts were placed again to fit this printer.").assertExists()
     assertEquals(emptyList(), sent.jobs)
     shot("6-sliced")
@@ -260,7 +273,7 @@ class AppTest {
     val services = services(server, sent)
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
-    onNodeWithText("Pocket Case").performClick()
+    onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
     onNodeWithText("Slice 2 jobs").performClick()
     waitForIdle()
@@ -269,9 +282,37 @@ class AppTest {
     waitForIdle()
 
     assertEquals(listOf("Case and lid"), sent.jobs)
-    onNodeWithText("Open again in Bambu Connect").assertExists()
-    onNodeWithText("Choose P2S there and start it.").assertExists()
+    onNodeWithText("Open again").assertExists()
+    onNodeWithText("In Bambu Connect, choose the printer and start it there.").assertExists()
     shot("7-sent")
+  }
+
+  @Test
+  fun `the queue keeps sliced jobs across screens, sends from there, and clears what was sent`() = runComposeUiTest {
+    val sent = Sent()
+    val services = services(FakeServer(), sent)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onNodeWithText("Nothing sliced yet. Open a project and slice it; its jobs wait here until you send them.").assertExists()
+
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onAllNodesWithTextCompat("Open in Bambu Connect")[1].performClick()
+    waitForIdle()
+
+    assertEquals(1, sent.jobs.size)
+    onNodeWithText("Sent").assertExists()
+    onNodeWithText("Open again").assertExists()
+    onNodeWithText("Clear 1 sent job").performClick()
+    waitForIdle()
+    assertEquals(1, services.queue.size)
+    onNodeWithText("Open again").assertDoesNotExist()
   }
 
   @Test
@@ -279,7 +320,7 @@ class AppTest {
     val services = services(FakeServer(ready = false))
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
-    onNodeWithText("Pocket Case").performClick()
+    onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
 
     onNodeWithText("• job 'Inserts' has no recipe").assertExists()
@@ -292,7 +333,7 @@ class AppTest {
     val services = services(FakeServer(), failSlice = true)
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
-    onNodeWithText("Pocket Case").performClick()
+    onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
     onNodeWithText("Slice 2 jobs").performClick()
     waitForIdle()
@@ -303,7 +344,7 @@ class AppTest {
   private fun ComposeUiTest.openPresets(services: Services) {
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
-    onNodeWithText("Presets").performClick()
+    onNodeWithContentDescription("Presets").performClick()
     waitForIdle()
   }
 
@@ -409,7 +450,8 @@ class AppTest {
   fun `without a slicer the presets screen says so`() = runComposeUiTest {
     openPresets(services(FakeServer(), library = { throw SlicerNotFound("Bambu Studio was not found at /Applications/BambuStudio.app.") }))
 
-    onNodeWithText("Bambu Studio was not found at /Applications/BambuStudio.app.").assertExists()
+    // Said on the screen and, quietly, in the status bar.
+    assertEquals(2, onAllNodesWithTextCompat("Bambu Studio was not found at /Applications/BambuStudio.app.").fetchSemanticsNodes().size)
   }
 
   @Test
@@ -417,13 +459,18 @@ class AppTest {
     val services = services(FakeServer())
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
-    onNodeWithText("Pocket Case").performClick()
+    onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
     onNodeWithText("Slice 2 jobs").assertExists()
 
+    // The toolbar's main action is also a menu command with a shortcut.
+    services.commands.tryEmit(Command.Primary)
+    waitForIdle()
+    onNodeWithText("3h 53m").assertExists()
+
     services.commands.tryEmit(Command.Back)
     waitForIdle()
-    onNodeWithText("Projects").assertExists()
+    onNodeWithText("NAME").assertExists()
     onNodeWithText("Slice 2 jobs").assertDoesNotExist()
 
     services.commands.tryEmit(Command.Disconnect)
@@ -437,7 +484,7 @@ class AppTest {
     val graph = dev.zacsweers.metro.createGraph<AppGraph>()
 
     assertEquals(graph.services, graph.services) // one instance, not one per ask
-    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen)) {
+    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen, app.printdesk.desktop.app.screens.QueueScreen)) {
       assertNotNull(graph.circuit.presenter(screen, com.slack.circuit.runtime.Navigator.NoOp), "presenter for $screen")
       assertNotNull(graph.circuit.ui(screen), "ui for $screen")
     }
