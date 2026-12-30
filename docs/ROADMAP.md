@@ -90,8 +90,15 @@ Progress (2026-12-29):
   130 server tests. The web app has no tests of its own yet. The container
   image with the web stage was not built locally (Docker Desktop would not
   start); CI builds it on `main`.
-- Next in milestone 2: editing colors, options and colorways; materials,
-  recipes and printers; tokens.
+- Web app merged (pull request 5); CI built and published the image with
+  the web app in it.
+- Colors, options and colorways in the web app: a colors page, and on the
+  project page the colors each slot offers, choices between jobs, saved
+  colorways, and a check of what any colorway would print. Driven in
+  headless Chrome on the real Chromatic project, including the refusals
+  (a duplicate color, a bad hex value, an option change that would break
+  a colorway).
+- Next in milestone 2: materials, recipes and printers; tokens.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

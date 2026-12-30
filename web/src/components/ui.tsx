@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 import { ImageOff } from "lucide-react";
 import { api } from "@/lib/api";
 
@@ -29,6 +29,19 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
         className,
       )}
     />
+  );
+}
+
+export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <select {...props} className={clsx("h-9 rounded-lg border border-border bg-bg px-2.5 text-sm text-fg", className)} />;
+}
+
+export function SectionTitle({ id, children, detail }: { id?: string; children: ReactNode; detail?: ReactNode }) {
+  return (
+    <div className="mb-2">
+      <h2 id={id} className="font-display text-base font-semibold">{children}</h2>
+      {detail && <p className="text-sm text-muted">{detail}</p>}
+    </div>
   );
 }
 
@@ -69,7 +82,7 @@ export function Swatch({ colour, className }: { colour?: string | null; classNam
   return (
     <span
       aria-hidden
-      className={clsx("inline-block size-4 shrink-0 rounded-full border border-white/15", className)}
+      className={clsx("inline-block size-4 shrink-0 rounded-full border border-white/35", className)}
       style={{ background: colour ?? "repeating-linear-gradient(45deg,#333 0 3px,#222 3px 6px)" }}
     />
   );

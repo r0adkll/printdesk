@@ -2,12 +2,13 @@ import clsx from "clsx";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Boxes, FileUp, LogOut } from "lucide-react";
+import { Boxes, FileUp, LogOut, Palette } from "lucide-react";
 import { api, forgetToken } from "@/lib/api";
 import type { Me } from "@/lib/api";
 
 const links = [
   { to: "/projects", label: "Projects", icon: Boxes },
+  { to: "/colors", label: "Colors", icon: Palette },
   { to: "/imports", label: "Import", icon: FileUp },
 ];
 
