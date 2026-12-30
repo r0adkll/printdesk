@@ -1,76 +1,91 @@
+// A project, edited part by part: its slots, jobs, choices and colorways on the left, the one in
+// hand in the middle, and what would print on the right (D77).
+import clsx from "clsx";
 import { useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { CircleCheck } from "lucide-react";
-import { api } from "@/lib/api";
-import { Card, DeleteButton, Notice, PageHeader, Preview, SectionTitle, Select, Swatch } from "@/components/ui";
-import { OptionsEditor } from "@/components/OptionsEditor";
-import { Colorways } from "@/components/Colorways";
+import { Check, CircleCheck, Plus, Trash2 } from "lucide-react";
+import { api, colorLabel, offeredBy } from "@/lib/api";
+import type { Color, Colorway, Job, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution } from "@/lib/api";
+import { Button, Card, DeleteButton, Input, Notice, PageHeader, Preview, Select, Swatch } from "@/components/ui";
 
 const DEFAULTS = "";
+type Picked =
+  | { kind: "slot" | "job" | "choice" | "colorway"; key: string }
+  | { kind: "new-choice" }
+  | { kind: "new-colorway" }
+  | { kind: "project" };
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const colorOption = (options: ProjectOption[], slot: string) => options.find((option) => option.kind === "COLOR" && option.slot === slot);
+const shapeOf = (options: ProjectOption[], job: string) => options.find((option) => option.kind === "SHAPE" && option.choices.some((choice) => choice.jobs.includes(job)));
+/** A choice that only makes one job optional: print it, or not. */
+const isOptionalOnly = (option: ProjectOption, job: string) =>
+  option.choices.length === 2 && option.choices.some((choice) => choice.jobs.length === 1 && choice.jobs[0] === job) && option.choices.some((choice) => choice.jobs.length === 0);
+const blank = { slot: null, materials: [], excludedColors: [], allowedColors: [], defaultColor: null, choices: [], defaultChoice: null };
 
 export function ProjectDetail() {
   const { id = "" } = useParams();
   // Set by the import page when a new version left something that no longer lines up.
   const toFix = (useLocation().state as { toFix?: string[] } | null)?.toFix ?? [];
   const queryClient = useQueryClient();
-  const [colorway, setColorway] = useState(DEFAULTS);
+  const [checked, setChecked] = useState(DEFAULTS);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const project = useQuery({ queryKey: ["project", id], queryFn: () => api.project(id) });
   const colors = useQuery({ queryKey: ["colors"], queryFn: api.colors });
   const recipes = useQuery({ queryKey: ["recipes"], queryFn: api.recipes });
   const materials = useQuery({ queryKey: ["materials"], queryFn: api.materials });
-  const [recipeRefusal, setRecipeRefusal] = useState<string | null>(null);
-  const [deleteRefusal, setDeleteRefusal] = useState<string | null>(null);
-  const navigate = useNavigate();
-  async function remove() {
-    try {
-      await api.deleteProject(id);
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
-      navigate("/");
-    } catch (e) {
-      setDeleteRefusal(e instanceof Error ? e.message : "The project was not deleted.");
-    }
-  }
-  const recipeChanges = useRef(Promise.resolve());
-  const check = useQuery({
-    queryKey: ["project", id, "resolve", colorway],
-    queryFn: () => api.resolve(id, colorway === DEFAULTS ? {} : { colorway }),
-  });
+  const check = useQuery({ queryKey: ["project", id, "resolve", checked], queryFn: () => api.resolve(id, checked === DEFAULTS ? {} : { colorway: checked }) });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["project", id] });
+  // Changes are sent one after another, each starting from what the last one left.
+  const queue = useRef<Promise<boolean>>(Promise.resolve(true));
 
   if (project.error) return <Notice tone="danger">{project.error.message}</Notice>;
   if (!project.data || !colors.data || !recipes.data || !materials.data) return null;
+  const data = project.data;
+  const version = data.versions[data.versions.length - 1];
 
-  // The server replaces every job's recipe at once, so each change starts from what the server
-  // holds now, and changes made in quick succession are applied one after another.
-  const setRecipe = (jobName: string, recipeId: string) => {
-    recipeChanges.current = recipeChanges.current.then(async () => {
-      setRecipeRefusal(null);
+  // A colorway that was just deleted is no longer a valid thing to check.
+  const viewing = data.colorways.some((saved) => saved.id === checked) ? checked : DEFAULTS;
+  if (viewing !== checked) setChecked(viewing);
+  // Changes whenever a picture of this project might: its geometry, options, colorways or any color's shade.
+  const stamp = JSON.stringify([version.id, data.options, data.colorways, colors.data.map((color) => color.hex)]);
+
+  /** Does one change on the server and looks again. A refusal is shown in the server's own words, and the answer is false. */
+  const change = (action: () => Promise<unknown>) => {
+    queue.current = queue.current.then(async () => {
+      setRefusal(null);
       try {
-        const next = { ...(await api.project(id)).jobRecipes };
-        if (recipeId === "") delete next[jobName];
-        else next[jobName] = recipeId;
-        await api.saveJobRecipes(id, next);
+        await action();
         await refresh();
+        return true;
       } catch (e) {
-        setRecipeRefusal((e as Error).message);
+        setRefusal((e as Error).message);
+        return false;
       }
     });
+    return queue.current;
   };
+  const saveOptions = (next: ProjectOption[]) => change(() => api.saveOptions(id, next));
+  const pick = (next: Picked) => { setRefusal(null); setPicked(next); if (next.kind === "colorway") setChecked(next.key); };
 
-  const version = project.data.versions[project.data.versions.length - 1];
-  const slotName = new Map(version.slots.map((slot) => [slot.id, slot.name]));
-  const missing = check.data ? [...check.data.problems, ...check.data.settingsProblems] : [];
-  // A colorway that was just deleted is no longer a valid thing to check.
-  const chosen = project.data.colorways.some((saved) => saved.id === colorway) ? colorway : DEFAULTS;
-  if (chosen !== colorway) setColorway(chosen);
-  // Changes whenever a picture of this project might: its geometry, options, colorways or any color's shade.
-  const stamp = JSON.stringify([version.id, project.data.options, project.data.colorways, colors.data.map((color) => color.hex)]);
+  const first: Picked = version.slots.length > 0 ? { kind: "slot", key: version.slots[0].name } : { kind: "project" };
+  const stillThere = (at: Picked) =>
+    at.kind === "slot" ? version.slots.some((slot) => slot.name === at.key)
+      : at.kind === "job" ? version.jobs.some((job) => job.name === at.key)
+        : at.kind === "choice" ? data.options.some((option) => option.kind === "SHAPE" && option.name === at.key)
+          : at.kind === "colorway" ? data.colorways.some((colorway) => colorway.id === at.key)
+            : true;
+  const showing = picked && stillThere(picked) ? picked : first;
+  const on = (kind: Picked["kind"], key?: string) => showing.kind === kind && (key === undefined || ("key" in showing && showing.key === key));
+  const shapes = data.options.filter((option) => option.kind === "SHAPE");
+  const hex = (colorId: string | undefined) => colors.data.find((color) => color.id === colorId)?.hex;
 
   return (
     <>
-      <PageHeader title={project.data.name} detail={`Version ${version.number} · imported ${new Date(version.createdAtEpochMillis).toLocaleDateString()}`} />
-
+      <PageHeader title={data.name} detail={`Version ${version.number} · imported ${new Date(version.createdAtEpochMillis).toLocaleDateString()}`} />
       {toFix.length > 0 && (
         <div className="mb-5">
           <Notice tone="warn">
@@ -79,114 +94,455 @@ export function ProjectDetail() {
           </Notice>
         </div>
       )}
+      <div className="grid items-start gap-6 xl:grid-cols-[18rem_minmax(0,1fr)_20rem] lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <nav aria-label="Parts of the project" className="flex flex-col gap-1.5">
+          <Heading>Slots</Heading>
+          {version.slots.map((slot) => {
+            const option = colorOption(data.options, slot.name);
+            const offered = option ? offeredBy(option, colors.data) : [];
+            const names = option?.materials.map((materialId) => materials.data.find((material) => material.id === materialId)?.name).filter(Boolean) ?? [];
+            return (
+              <Entry
+                key={slot.id} label={`Slot ${slot.name}`} selected={on("slot", slot.name)} onClick={() => pick({ kind: "slot", key: slot.name })} title={slot.name}
+                detail={names.length > 0 ? names.join(", ") : offered.length > 0 ? "colors picked one by one" : "no material yet"}
+                note={offered.length > 0 ? count(offered.length, "color") : "needs a material"} warn={offered.length === 0}
+              />
+            );
+          })}
+          <Heading>Jobs</Heading>
+          {version.jobs.map((job) => {
+            const recipe = recipes.data.find((each) => each.id === data.jobRecipes[job.name]);
+            return (
+              <Entry
+                key={job.id} label={`Job ${job.name}`} selected={on("job", job.name)} onClick={() => pick({ kind: "job", key: job.name })} title={job.name}
+                detail={`Plate ${job.plateIndex}${shapeOf(data.options, job.name) ? " · not always printed" : ""}`}
+                note={recipe ? recipe.name : "needs a recipe"} warn={!recipe}
+              />
+            );
+          })}
+          {shapes.length > 0 && <Heading>Choices between jobs</Heading>}
+          {shapes.map((option) => (
+            <Entry key={option.name} label={`Choice ${option.name}`} selected={on("choice", option.name)} onClick={() => pick({ kind: "choice", key: option.name })} title={option.name} detail={option.choices.map((choice) => choice.name).join(" or ")} />
+          ))}
+          <button type="button" onClick={() => pick({ kind: "new-choice" })} className={clsx("rounded-lg px-3 py-1.5 text-left text-sm", on("new-choice") ? "text-accent" : "text-muted hover:text-fg")}>+ Choice between jobs</button>
+          <Heading>Colorways</Heading>
+          {data.colorways.map((colorway) => (
+            <Entry
+              key={colorway.id} label={`Colorway ${colorway.name}`} selected={on("colorway", colorway.id)} onClick={() => pick({ kind: "colorway", key: colorway.id })} title={colorway.name}
+              swatches={data.options.filter((option) => option.kind === "COLOR").map((option) => hex(colorway.choices[option.name]))}
+            />
+          ))}
+          <button type="button" onClick={() => pick({ kind: "new-colorway" })} disabled={data.options.length === 0} className={clsx("rounded-lg px-3 py-1.5 text-left text-sm disabled:opacity-50", on("new-colorway") ? "text-accent" : "text-muted hover:text-fg")}>+ New colorway</button>
+          <button type="button" onClick={() => pick({ kind: "project" })} className={clsx("mt-4 rounded-lg px-3 py-1.5 text-left text-sm", on("project") ? "text-accent" : "text-subtle hover:text-fg")}>Delete this project…</button>
+        </nav>
 
-      <section aria-labelledby="ready" className="mb-7">
-        <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
-          <SectionTitle id="ready" detail="What would print, and anything still missing.">Ready to print?</SectionTitle>
-          <label className="mb-2 flex items-center gap-2 text-sm text-muted">
-            Check
-            <Select value={chosen} onChange={(e) => setColorway(e.target.value)}>
-              <option value={DEFAULTS}>the defaults</option>
-              {project.data.colorways.map((saved) => <option key={saved.id} value={saved.id}>{saved.name}</option>)}
-            </Select>
-          </label>
-        </div>
-        <Card className="p-4">
-          {check.error && <Notice tone="danger">{check.error.message}</Notice>}
-          {check.data && (
-            <>
-              <div className="flex flex-wrap gap-x-8 gap-y-3">
-                <Preview projectId={project.data.id} colorway={chosen === DEFAULTS ? null : chosen} stamp={stamp} alt={`${project.data.name} in these colors`} className="size-40 shrink-0" />
-                <div>
-                  <div className="mb-1 text-xs font-medium text-subtle">Jobs that print</div>
-                  <ul className="space-y-1 text-sm">
-                    {check.data.jobs.map((job) => (
-                      <li key={job.jobId}>
-                        {job.name}
-                        {job.printer && <span className="text-muted"> on {job.printer.name}</span>}
-                        {job.process && <div className="text-xs text-subtle">{job.process.name}, version {job.process.version}</div>}
-                      </li>
-                    ))}
-                  </ul>
-                  {check.data.jobs.length === 0 && <span className="text-sm text-muted">None</span>}
-                </div>
-                <div>
-                  <div className="mb-1 text-xs font-medium text-subtle">Slots</div>
-                  <ul className="space-y-0.5 text-sm">
-                    {check.data.slots.map((slot) => (
-                      <li key={slot.slotId} className="flex items-center gap-2">
-                        <Swatch colour={slot.color?.hex} className="size-3.5" />
-                        {slot.name}
-                        <span className="text-muted">{slot.color?.name ?? "no color"}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-              <div className="mt-4">
-                {check.data.ready ? (
-                  <Notice tone="ok"><span className="inline-flex items-center gap-2"><CircleCheck className="size-4" /> Everything this needs is set up.</span></Notice>
-                ) : (
-                  <>
-                    <p className="text-muted">Not ready yet. Still to set up:</p>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-5">{missing.map((line) => <li key={line}>{line}</li>)}</ul>
-                    <p className="mt-3 text-sm text-subtle">
-                      Recipes are chosen per job below. <Link to="/materials" className="underline">Colors and materials</Link>,{" "}
-                      <Link to="/recipes" className="underline">recipes</Link> and <Link to="/printers" className="underline">printers</Link> are under Setup.
-                    </p>
-                  </>
-                )}
-              </div>
-            </>
+        <div className="flex min-w-0 flex-col gap-4">
+          {refusal && <Notice tone="danger">{refusal}</Notice>}
+          {showing.kind === "slot" && (
+            <SlotPane key={showing.key} slot={showing.key} options={data.options} colors={colors.data} materials={materials.data} onSave={saveOptions} onRefuse={setRefusal} />
           )}
-        </Card>
-      </section>
+          {showing.kind === "job" && (
+            <JobPane
+              job={version.jobs.find((job) => job.name === showing.key)!} project={data} version={version} recipes={recipes.data} resolution={check.data} stamp={stamp} viewing={viewing}
+              onRecipe={(recipeId) => change(async () => {
+                const next = { ...(await api.project(id)).jobRecipes };
+                if (recipeId === "") delete next[showing.key];
+                else next[showing.key] = recipeId;
+                await api.saveJobRecipes(id, next);
+              })}
+              onSave={saveOptions} onOpenChoice={(name) => pick({ kind: "choice", key: name })}
+            />
+          )}
+          {(showing.kind === "choice" || showing.kind === "new-choice") && (
+            <ChoicePane
+              key={showing.kind === "choice" ? showing.key : "new"} option={showing.kind === "choice" ? shapes.find((option) => option.name === showing.key) : undefined} version={version}
+              onSave={async (option, replacing) => {
+                // Turn to it only once it is really there; a refused one stays in the form as typed.
+                if (await saveOptions(replacing ? data.options.map((each) => (each.name === replacing ? option : each)) : [...data.options, option])) setPicked({ kind: "choice", key: option.name });
+              }}
+              onDelete={(name) => saveOptions(data.options.filter((each) => each.name !== name))}
+            />
+          )}
+          {(showing.kind === "colorway" || showing.kind === "new-colorway") && (
+            <ColorwayPane
+              key={showing.kind === "colorway" ? showing.key : "new"} project={data} colors={colors.data} materials={materials.data} stamp={stamp}
+              colorway={showing.kind === "colorway" ? data.colorways.find((each) => each.id === showing.key) : undefined}
+              onSave={async (name, choices, existing) => {
+                let saved: Colorway | undefined;
+                const done = await change(async () => { saved = existing ? await api.updateColorway(id, existing.id, name, choices) : await api.createColorway(id, name, choices); });
+                // Once it is there, it is the one in hand and the one being checked.
+                if (done && saved) { setPicked({ kind: "colorway", key: saved.id }); setChecked(saved.id); }
+              }}
+              onDelete={(colorway) => change(() => api.deleteColorway(id, colorway.id))}
+            />
+          )}
+          {showing.kind === "project" && <DeletePane project={data} />}
+        </div>
 
-      {/* Remounted for a new version, whose slots and jobs may differ. */}
-      <OptionsEditor key={version.id} project={project.data} version={version} colors={colors.data} materials={materials.data} onSaved={refresh} />
-      <Colorways project={project.data} colors={colors.data} materials={materials.data} stamp={stamp} onChanged={refresh} />
+        <section aria-labelledby="ready" className="flex flex-col gap-3 lg:col-span-2 xl:col-span-1">
+          <Card className="flex flex-col gap-3 p-4">
+            <Preview projectId={data.id} colorway={viewing === DEFAULTS ? null : viewing} stamp={stamp} alt={`${data.name} in these colors`} className="aspect-square w-full" />
+            <label className="flex items-center justify-between gap-2 text-sm text-muted">
+              <span id="ready" className="font-display text-base font-semibold text-fg">Ready to print?</span>
+              <span className="flex items-center gap-2">
+                Check
+                <Select value={viewing} onChange={(e) => setChecked(e.target.value)} aria-label="Check">
+                  <option value={DEFAULTS}>the defaults</option>
+                  {data.colorways.map((saved) => <option key={saved.id} value={saved.id}>{saved.name}</option>)}
+                </Select>
+              </span>
+            </label>
+            {check.error && <Notice tone="danger">{check.error.message}</Notice>}
+            {check.data && <Readiness resolution={check.data} />}
+          </Card>
+        </section>
+      </div>
+    </>
+  );
+}
 
-      <section aria-labelledby="jobs" className="mb-7">
-        <SectionTitle id="jobs" detail="Each job prints with a recipe: its process settings on each printer.">Jobs</SectionTitle>
-        {recipeRefusal && <div className="mb-3"><Notice tone="danger">{recipeRefusal}</Notice></div>}
-        {recipes.data.length === 0 && <p className="mb-3 text-sm text-muted">There are no recipes yet. <Link to="/recipes" className="text-fg underline">Add one</Link> to give these jobs their settings.</p>}
-        <ul className="grid gap-4 md:grid-cols-2">
-          {version.jobs.map((job) => (
-            <li key={job.id}>
-              <Card className="flex gap-4 p-3.5">
-                <Preview projectId={project.data.id} jobId={job.id} colorway={chosen === DEFAULTS ? null : chosen} stamp={stamp} alt={job.name} className="size-28 shrink-0" />
-                <div className="min-w-0">
-                  <div className="font-medium">{job.name}</div>
-                  <div className="text-sm text-subtle">Plate {job.plateIndex}</div>
-                  <label className="mt-2 flex items-center gap-2 text-xs font-medium text-muted">
-                    Recipe
-                    <Select value={project.data.jobRecipes[job.name] ?? ""} onChange={(e) => setRecipe(job.name, e.target.value)} aria-label={`Recipe for ${job.name}`} className="h-8 min-w-0 max-w-56 font-normal">
-                      <option value="">None</option>
-                      {recipes.data.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.name}</option>)}
-                    </Select>
-                  </label>
-                  <ul className="mt-2 space-y-0.5 text-sm">
-                    {job.parts.map((part) => (
-                      <li key={part.id} className="flex gap-2">
-                        <span className="truncate text-muted">{part.name}</span>
-                        <span className="shrink-0 rounded bg-hover px-1.5 font-mono text-xs leading-5">{slotName.get(part.slotId)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </Card>
+function Heading({ children }: { children: ReactNode }) {
+  return <div className="px-3 pb-0.5 pt-3 text-xs font-medium text-subtle first:pt-0">{children}</div>;
+}
+
+/** One part of the project in the left-hand list, with what it still needs. */
+function Entry({ label, title, detail, note, warn, swatches, selected, onClick }: { label: string; title: string; detail?: string; note?: string; warn?: boolean; swatches?: (string | undefined)[]; selected: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button" aria-label={label} aria-current={selected} onClick={onClick}
+      className={clsx("flex flex-col gap-0.5 rounded-xl border px-3 py-2 text-left", selected ? "border-accent bg-accent/5" : "border-transparent hover:bg-hover")}
+    >
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="truncate font-medium">{title}</span>
+        {note && <span className={clsx("shrink-0 text-xs", warn ? "text-warn" : "text-muted")}>{note}</span>}
+        {swatches && <span className="flex shrink-0 items-center gap-1">{swatches.map((each, index) => <Swatch key={index} colour={each} className="size-3.5" />)}</span>}
+      </span>
+      {detail && <span className="truncate text-xs text-muted">{detail}</span>}
+    </button>
+  );
+}
+
+/** What would print with the choices being checked, and anything still missing. */
+function Readiness({ resolution }: { resolution: Resolution }) {
+  const missing = [...resolution.problems, ...resolution.settingsProblems];
+  return (
+    <>
+      <div>
+        <div className="mb-1 text-xs font-medium text-subtle">Jobs that print</div>
+        <ul className="space-y-1 text-sm">
+          {resolution.jobs.map((job) => (
+            <li key={job.jobId}>
+              {job.name}
+              {job.printer && <span className="text-muted"> on {job.printer.name}</span>}
             </li>
           ))}
         </ul>
-      </section>
-
-      <section className="mt-10 border-t border-border pt-5">
-        {deleteRefusal && <div className="mb-3"><Notice tone="danger">{deleteRefusal}</Notice></div>}
-        <div className="flex items-center justify-between gap-4">
-          <div className="text-sm text-muted">Delete this project with every version, its options and its colorways. Colors, materials, recipes and printers stay.</div>
-          <DeleteButton what={project.data.name} consequence="This cannot be undone." onDelete={() => void remove()} />
+        {resolution.jobs.length === 0 && <span className="text-sm text-muted">None</span>}
+      </div>
+      <div>
+        <div className="mb-1 text-xs font-medium text-subtle">Slots</div>
+        <ul className="space-y-0.5 text-sm">
+          {resolution.slots.map((slot) => (
+            <li key={slot.slotId} className="flex items-center gap-2">
+              <Swatch colour={slot.color?.hex} className="size-3.5" />
+              {slot.name}
+              <span className="text-muted">{slot.color?.name ?? "no color"}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {resolution.ready ? (
+        <Notice tone="ok"><span className="inline-flex items-center gap-2"><CircleCheck className="size-4" /> Everything this needs is set up.</span></Notice>
+      ) : (
+        <div>
+          <p className="text-sm text-muted">Not ready yet. Still to set up:</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm">{missing.map((line) => <li key={line}>{line}</li>)}</ul>
+          <p className="mt-2 text-xs text-subtle">
+            <Link to="/materials" className="underline">Materials</Link>, <Link to="/recipes" className="underline">recipes</Link> and <Link to="/printers" className="underline">printers</Link> are under Setup.
+          </p>
         </div>
-      </section>
+      )}
+    </>
+  );
+}
+
+/** A slot is printed in materials; it offers their colors, less the ones this project leaves out (D76). */
+function SlotPane({ slot, options, colors, materials, onSave, onRefuse }: { slot: string; options: ProjectOption[]; colors: Color[]; materials: Material[]; onSave: (next: ProjectOption[]) => Promise<unknown>; onRefuse: (why: string) => void }) {
+  const option = colorOption(options, slot);
+  const offered = option ? offeredBy(option, colors) : [];
+  // Everything that could be offered: the materials' colors, left out or not, and any picked one by one.
+  const shown = option ? colors.filter((color) => (color.materialId && option.materials.includes(color.materialId)) || option.allowedColors.includes(color.id)) : [];
+  const materialName = (color: Color) => materials.find((material) => material.id === color.materialId)?.name;
+
+  /** Saves the option with a default that is still among what it offers; with nothing left to offer, the slot has no option. */
+  const put = (next: ProjectOption) => {
+    const still = offeredBy(next, colors);
+    const others = options.filter((each) => each !== option);
+    if (still.length === 0) return void onSave(others);
+    const defaultColor = still.some((color) => color.id === next.defaultColor) ? next.defaultColor : still[0].id;
+    void onSave(option ? options.map((each) => (each === option ? { ...next, defaultColor } : each)) : [...options, { ...next, defaultColor }]);
+  };
+  const toggleMaterial = (material: Material) => {
+    const has = option?.materials.includes(material.id) ?? false;
+    if (!has && !colors.some((color) => color.materialId === material.id)) return onRefuse(`${material.name} has no colors yet. Add some under Materials first.`);
+    const base: ProjectOption = option ?? { ...blank, name: `${slot} color`, kind: "COLOR", slot };
+    put({ ...base, materials: has ? base.materials.filter((each) => each !== material.id) : [...base.materials, material.id] });
+  };
+  const toggleColor = (color: Color) => {
+    if (!option) return;
+    const isOffered = offered.some((each) => each.id === color.id);
+    if (isOffered && offered.length === 1) return onRefuse("A slot has to offer at least one color.");
+    if (option.allowedColors.includes(color.id)) return put({ ...option, allowedColors: option.allowedColors.filter((each) => each !== color.id) });
+    put({ ...option, excludedColors: isOffered ? [...option.excludedColors, color.id] : option.excludedColors.filter((each) => each !== color.id) });
+  };
+
+  return (
+    <>
+      <div>
+        <div className="text-xs font-medium text-subtle">Slot</div>
+        <h2 className="font-display text-xl font-semibold">{slot}</h2>
+      </div>
+      <div>
+        <div className="mb-1.5 text-sm font-medium">Printed in</div>
+        {materials.length === 0 && <p className="text-sm text-muted">There are no materials yet. <Link to="/materials" className="text-fg underline">Add some</Link>, with their colors, then choose which this slot is printed in.</p>}
+        <div role="group" aria-label={`Materials for ${slot}`} className="flex flex-wrap gap-2">
+          {materials.map((material) => {
+            const has = option?.materials.includes(material.id) ?? false;
+            return (
+              <button
+                key={material.id} type="button" aria-pressed={has} onClick={() => toggleMaterial(material)}
+                className={clsx("flex items-center gap-2 rounded-full border px-3 py-1 text-sm", has ? "border-accent bg-accent/10 text-fg" : "border-border text-muted hover:border-subtle")}
+              >
+                {has ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
+                {material.name}
+                <span className="text-xs text-subtle">{colors.filter((color) => color.materialId === material.id).length}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-2 text-sm text-muted">
+          {!option
+            ? "Choose at least one material. The slot then offers every color of it."
+            : `Offers ${count(offered.length, "color")}${shown.length > offered.length ? `, with ${shown.length - offered.length} left out` : ""}. Colors you add to these materials later are offered here too.`}
+        </p>
+      </div>
+      {option && (
+        <>
+          <label className="flex flex-wrap items-center gap-3 text-sm font-medium">
+            Default
+            <Select value={option.defaultColor ?? ""} onChange={(e) => put({ ...option, defaultColor: e.target.value })} aria-label={`Default color for ${slot}`} className="font-normal">
+              {offered.map((color) => <option key={color.id} value={color.id}>{colorLabel(color, materials)}</option>)}
+            </Select>
+            <span className="font-normal text-subtle">used when a colorway does not say</span>
+          </label>
+          <div>
+            <div className="mb-2 flex flex-wrap items-baseline gap-3"><span className="text-sm font-medium">Colors offered</span><span className="text-sm text-muted">click one to leave it out of this project</span></div>
+            <div role="group" aria-label={`Colors offered for ${slot}`} className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
+              {shown.map((color) => {
+                const isOffered = offered.some((each) => each.id === color.id);
+                const byHand = option.allowedColors.includes(color.id) && !(color.materialId && option.materials.includes(color.materialId));
+                return (
+                  <button
+                    key={color.id} type="button" role="checkbox" aria-checked={isOffered} aria-label={color.name} onClick={() => toggleColor(color)}
+                    className={clsx("flex flex-col overflow-hidden rounded-xl border text-left", isOffered ? "border-border hover:border-subtle" : "border-border opacity-40 hover:opacity-80")}
+                  >
+                    <span aria-hidden className="h-9 w-full border-b border-border" style={{ background: color.hex }} />
+                    <span className="flex flex-col bg-raised px-2.5 py-1.5">
+                      <span className="truncate text-sm">{color.name}</span>
+                      <span className="truncate text-xs text-subtle">{!isOffered ? "left out" : byHand ? "picked by hand" : materialName(color)}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/** A job: the recipe it prints with, and whether it prints every time. */
+function JobPane({ job, project, version, recipes, resolution, stamp, viewing, onRecipe, onSave, onOpenChoice }: {
+  job: Job; project: Project; version: ProjectVersion; recipes: Recipe[]; resolution?: Resolution; stamp: string; viewing: string;
+  onRecipe: (recipeId: string) => void; onSave: (next: ProjectOption[]) => Promise<unknown>; onOpenChoice: (name: string) => void;
+}) {
+  const slotName = new Map(version.slots.map((slot) => [slot.id, slot.name]));
+  const governing = shapeOf(project.options, job.name);
+  const simple = governing && isOptionalOnly(governing, job.name);
+  const would = resolution?.jobs.find((each) => each.name === job.name);
+  const makeOptional = () => onSave([...project.options, { ...blank, name: job.name, kind: "SHAPE", choices: [{ name: `With ${job.name}`, jobs: [job.name] }, { name: `Without ${job.name}`, jobs: [] }], defaultChoice: `With ${job.name}` }]);
+  return (
+    <>
+      <div className="flex flex-wrap gap-5">
+        <Preview projectId={project.id} jobId={job.id} colorway={viewing === DEFAULTS ? null : viewing} stamp={stamp} alt={job.name} className="size-36 shrink-0" />
+        <div className="min-w-0">
+          <div className="text-xs font-medium text-subtle">Job</div>
+          <h2 className="font-display text-xl font-semibold">{job.name}</h2>
+          <p className="text-sm text-muted">Plate {job.plateIndex}</p>
+          <ul className="mt-2 space-y-0.5 text-sm">
+            {job.parts.map((part) => (
+              <li key={part.id} className="flex gap-2">
+                <span className="truncate text-muted">{part.name}</span>
+                <span className="shrink-0 rounded bg-hover px-1.5 font-mono text-xs leading-5">{slotName.get(part.slotId)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <div className="grid max-w-2xl grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-4 gap-y-3 text-sm">
+        <span className="font-medium">Recipe</span>
+        <span className="flex flex-wrap items-center gap-3">
+          <Select value={project.jobRecipes[job.name] ?? ""} onChange={(e) => onRecipe(e.target.value)} aria-label={`Recipe for ${job.name}`}>
+            <option value="">None</option>
+            {recipes.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.name}</option>)}
+          </Select>
+          {recipes.length === 0 ? <span className="text-muted">There are no recipes yet. <Link to="/recipes" className="text-fg underline">Add one</Link>.</span> : <span className="text-subtle">its print settings on each printer</span>}
+        </span>
+        <span className="font-medium">Printed</span>
+        <span className="flex flex-wrap items-center gap-3">
+          {governing && !simple ? (
+            <span className="text-muted">Decided by the choice <button type="button" className="text-fg underline" onClick={() => onOpenChoice(governing.name)}>{governing.name}</button>.</span>
+          ) : (
+            <>
+              <span role="group" aria-label={`When ${job.name} is printed`} className="inline-flex rounded-lg border border-border bg-bg p-0.5">
+                <button type="button" aria-pressed={!governing} onClick={() => governing && void onSave(project.options.filter((each) => each !== governing))} className={clsx("rounded-md px-3 py-1", !governing ? "bg-hover text-fg" : "text-muted")}>Always</button>
+                <button type="button" aria-pressed={!!governing} onClick={() => !governing && void makeOptional()} className={clsx("rounded-md px-3 py-1", governing ? "bg-hover text-fg" : "text-muted")}>Optional</button>
+              </span>
+              <span className="text-subtle">{governing ? "a colorway says whether to include it" : "part of every run"}</span>
+            </>
+          )}
+        </span>
+        <span className="font-medium">Would print on</span>
+        <span>{would ? would.printer?.name ?? <span className="text-warn">no printer has everything it needs yet</span> : <span className="text-muted">not printed with the choices being checked</span>}</span>
+      </div>
+    </>
+  );
+}
+
+/** A choice between jobs: alternatives, each printing some of the jobs. One with no jobs makes them optional. */
+function ChoicePane({ option, version, onSave, onDelete }: { option?: ProjectOption; version: ProjectVersion; onSave: (option: ProjectOption, replacing?: string) => Promise<unknown>; onDelete: (name: string) => Promise<unknown> }) {
+  const start: ProjectOption = option ?? { ...blank, name: "", kind: "SHAPE", choices: [{ name: "", jobs: [] }] };
+  const [draft, setDraft] = useState(start);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(start);
+  const setChoice = (index: number, next: ProjectOption["choices"][number]) =>
+    setDraft({ ...draft, choices: draft.choices.map((each, i) => (i === index ? next : each)), defaultChoice: draft.defaultChoice === draft.choices[index].name ? next.name : draft.defaultChoice });
+  // The default is the first alternative unless one was picked.
+  const ready = (): ProjectOption => (draft.choices.some((choice) => choice.name === draft.defaultChoice) ? draft : { ...draft, defaultChoice: draft.choices[0]?.name ?? null });
+  return (
+    <>
+      <div>
+        <div className="text-xs font-medium text-subtle">Choice between jobs</div>
+        <h2 className="font-display text-xl font-semibold">{option?.name ?? "New choice"}</h2>
+        <p className="text-sm text-muted">Use one when jobs are alternatives, such as two body styles. An alternative with no jobs ticked prints nothing for this choice.</p>
+      </div>
+      <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="What is being chosen, such as Body style" aria-label="Name of the choice" className="max-w-sm" />
+      <ul className="space-y-2">
+        {draft.choices.map((choice, index) => (
+          <li key={index} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-raised px-3 py-2">
+            <label className="flex items-center gap-2 text-sm text-muted" title="Used when a print does not choose">
+              <input type="radio" name="default-alternative" checked={draft.defaultChoice === choice.name && choice.name !== ""} onChange={() => setDraft({ ...draft, defaultChoice: choice.name })} className="accent-[var(--accent)]" />
+              Default
+            </label>
+            <div className="w-52"><Input value={choice.name} onChange={(e) => setChoice(index, { ...choice, name: e.target.value })} placeholder="Alternative, such as Slim" aria-label="Name of the alternative" /></div>
+            <div role="group" aria-label={`Jobs printed for ${choice.name || "this alternative"}`} className="flex flex-wrap gap-x-4 gap-y-1">
+              {version.jobs.map((job) => (
+                <label key={job.id} className="flex items-center gap-1.5 text-sm">
+                  <input type="checkbox" checked={choice.jobs.includes(job.name)} onChange={() => setChoice(index, { ...choice, jobs: choice.jobs.includes(job.name) ? choice.jobs.filter((name) => name !== job.name) : [...choice.jobs, job.name] })} className="accent-[var(--accent)]" />
+                  {job.name}
+                </label>
+              ))}
+            </div>
+            {draft.choices.length > 1 && (
+              <button type="button" onClick={() => setDraft({ ...draft, choices: draft.choices.filter((_, i) => i !== index) })} aria-label={`Remove ${choice.name || "this alternative"}`} className="ml-auto rounded-md p-1.5 text-muted hover:bg-hover hover:text-danger"><Trash2 className="size-4" /></button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button onClick={() => setDraft({ ...draft, choices: [...draft.choices, { name: "", jobs: [] }] })}><Plus className="size-4" /> Add an alternative</Button>
+        <Button variant="primary" onClick={() => void onSave(ready(), option?.name)} disabled={!dirty || draft.name.trim() === ""}>{option ? "Save choice" : "Add choice"}</Button>
+        {option && dirty && <Button variant="ghost" onClick={() => setDraft(start)}>Discard changes</Button>}
+        {option && <DeleteButton what={option.name} onDelete={() => void onDelete(option.name)} />}
+      </div>
+    </>
+  );
+}
+
+/** A colorway: one answer for every option, picked from what each offers. */
+function ColorwayPane({ project, colors, materials, colorway, stamp, onSave, onDelete }: {
+  project: Project; colors: Color[]; materials: Material[]; colorway?: Colorway; stamp: string;
+  onSave: (name: string, choices: Record<string, string>, existing?: Colorway) => Promise<unknown>; onDelete: (colorway: Colorway) => Promise<unknown>;
+}) {
+  const defaults = Object.fromEntries(project.options.map((option) => [option.name, (option.kind === "COLOR" ? option.defaultColor : option.defaultChoice) ?? ""]));
+  const [name, setName] = useState(colorway?.name ?? "");
+  const [choices, setChoices] = useState<Record<string, string>>({ ...defaults, ...colorway?.choices });
+  const dirty = !colorway || name !== colorway.name || JSON.stringify(choices) !== JSON.stringify({ ...defaults, ...colorway.choices });
+  return (
+    <>
+      <div className="flex flex-wrap gap-5">
+        <Preview projectId={project.id} choices={choices} stamp={stamp} alt={`${project.name} in ${name || "these colors"}`} className="size-36 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-medium text-subtle">Colorway</div>
+          <h2 className="font-display text-xl font-semibold">{colorway?.name ?? "New colorway"}</h2>
+          <p className="mb-2 text-sm text-muted">One color for each slot, from what the slot offers. The picture follows as you pick.</p>
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Colorway name, such as Volt" aria-label="Colorway name" className="max-w-sm" />
+        </div>
+      </div>
+      {project.options.map((option) => {
+        const offered = offeredBy(option, colors);
+        const chosen = colors.find((color) => color.id === choices[option.name]);
+        return option.kind === "COLOR" ? (
+          <div key={option.name}>
+            <div className="mb-1.5 flex flex-wrap items-baseline gap-2 text-sm"><span className="font-medium">{option.slot}</span><span className="text-muted">{colorLabel(chosen, materials)}</span></div>
+            <div role="radiogroup" aria-label={option.name} className="flex flex-wrap gap-1.5">
+              {offered.map((color) => (
+                <button
+                  key={color.id} type="button" role="radio" aria-checked={color.id === choices[option.name]} aria-label={color.name} title={colorLabel(color, materials)}
+                  onClick={() => setChoices({ ...choices, [option.name]: color.id })}
+                  className={clsx("size-8 rounded-lg border-2", color.id === choices[option.name] ? "border-accent" : "border-transparent hover:border-subtle")}
+                >
+                  <span aria-hidden className="block size-full rounded-md border border-white/30" style={{ background: color.hex }} />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <label key={option.name} className="flex flex-wrap items-center gap-3 text-sm font-medium">
+            {option.name}
+            <Select value={choices[option.name] ?? ""} onChange={(e) => setChoices({ ...choices, [option.name]: e.target.value })} aria-label={option.name} className="font-normal">
+              {option.choices.map((choice) => <option key={choice.name} value={choice.name}>{choice.name}</option>)}
+            </Select>
+          </label>
+        );
+      })}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="primary" onClick={() => void onSave(name, choices, colorway)} disabled={!dirty || name.trim() === ""}>{colorway ? "Save colorway" : "Add colorway"}</Button>
+        {colorway && <DeleteButton what={colorway.name} onDelete={() => void onDelete(colorway)} />}
+      </div>
+    </>
+  );
+}
+
+function DeletePane({ project }: { project: Project }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const remove = async () => {
+    try {
+      await api.deleteProject(project.id);
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      navigate("/");
+    } catch (e) {
+      setRefusal(e instanceof Error ? e.message : "The project was not deleted.");
+    }
+  };
+  return (
+    <>
+      <h2 className="font-display text-xl font-semibold">Delete this project</h2>
+      <p className="max-w-xl text-sm text-muted">Deletes {project.name} with every version, its options and its colorways. Colors, materials, recipes and printers stay.</p>
+      {refusal && <Notice tone="danger">{refusal}</Notice>}
+      <div><DeleteButton what={project.name} consequence="This cannot be undone." onDelete={() => void remove()} /></div>
     </>
   );
 }

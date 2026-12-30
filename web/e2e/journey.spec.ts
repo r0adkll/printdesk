@@ -56,8 +56,8 @@ test("importing a slicer file: review, name what matters, create the project", a
 
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("heading", { name: "Pocket Case" })).toBeVisible();
-  await expect(page.getByText("slot 'Body' has no color: add a color option for it")).toBeVisible();
-  await expect(page.getByLabel("Recipe for Case and lid")).toBeVisible();
+  await expect(page.getByText("slot 'Body' has no color: choose the material it is printed in")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Job Case and lid", exact: true })).toContainText("needs a recipe");
 
   // The draft is used up: it no longer waits for review.
   await page.getByRole("navigation").getByRole("link", { name: "Import" }).click();
@@ -87,47 +87,83 @@ test("colors: add, refuse a duplicate and a bad shade, rename", async ({ page })
   await expect(page.getByLabel("Name of Hot Pink")).toBeVisible();
 });
 
-test("options and colorways: what each slot offers, an optional job, a saved colorway", async ({ page }) => {
+test("materials for the colors: made by hand, and each color given one", async ({ page }) => {
+  await signedIn(page, "/materials");
+  for (const [name, type] of [["PLA", "PLA"], ["TPU", "TPU"]]) {
+    await page.getByRole("button", { name: "New material" }).click();
+    await page.getByLabel("Name of new material").fill(name);
+    await page.getByLabel("Type of new material").fill(type);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByLabel(`Name of ${name}`)).toBeVisible();
+  }
+  // Each color is given its material; it then leaves the ones that have none and joins the material's own.
+  const loose = page.getByRole("button", { name: "Colors with no material" });
+  await loose.click();
+  for (const [color, material] of [["Black", "PLA"], ["Purple", "PLA"], ["Gold", "PLA"], ["Hot Pink", "TPU"]]) {
+    await page.getByRole("button", { name: `Edit ${color}` }).click();
+    await page.getByLabel(`Material of ${color}`).selectOption({ label: material });
+    await page.getByLabel(`Name of ${color}`).locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("button", { name: `Edit ${color}` })).toHaveCount(0);
+  }
+  await expect(loose).toContainText("0 colors");
+  await page.getByRole("button", { name: "Material PLA" }).click();
+  await expect(page.getByRole("region", { name: "Colors of PLA" }).getByRole("button", { name: /^Edit / })).toHaveCount(3);
+});
+
+test("the project editor: slots take materials, a job is made optional, a colorway is saved", async ({ page }) => {
   await signedIn(page, "/projects");
   await page.getByRole("link", { name: /Pocket Case/ }).click();
-  const offer = async (slot: string, ...names: string[]) => {
-    for (const name of names) await page.getByRole("group", { name: `Colors offered for ${slot}` }).getByRole("button", { name }).click();
-  };
-  await offer("Body", "Black", "Purple");
-  await offer("Logo", "Gold");
-  await offer("Insert", "Hot Pink");
-  await page.getByRole("button", { name: "Add a choice" }).click();
-  await page.getByLabel("Name of the choice").fill("Inserts");
-  await page.getByLabel("Name of the alternative").fill("With inserts");
-  await page.getByRole("group", { name: "Jobs printed for With inserts" }).getByLabel("Inserts").check();
-  await page.getByRole("button", { name: "Add an alternative" }).click();
-  await page.getByLabel("Name of the alternative").nth(1).fill("Case only");
-  await page.getByRole("button", { name: "Save options" }).click();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
-
+  const part = (name: string) => page.getByRole("button", { name, exact: true });
   const ready = page.locator("section[aria-labelledby=ready]");
+
+  // A slot is printed in a material and then offers every color of it.
+  await expect(part("Slot Body")).toContainText("needs a material");
+  await page.getByRole("group", { name: "Materials for Body" }).getByRole("button", { name: "PLA" }).click();
+  const body = page.getByRole("group", { name: "Colors offered for Body" });
+  await expect(body.getByRole("checkbox")).toHaveCount(3);
+  await expect(part("Slot Body")).toContainText("3 colors");
+  // One is left out of this project; the rest stay.
+  await body.getByRole("checkbox", { name: "Gold" }).click();
+  await expect(body.getByRole("checkbox", { name: "Gold" })).not.toBeChecked();
+  await expect(page.getByText("Offers 2 colors, with 1 left out.")).toBeVisible();
+
+  await part("Slot Logo").click();
+  await page.getByRole("group", { name: "Materials for Logo" }).getByRole("button", { name: "PLA" }).click();
+  await page.getByLabel("Default color for Logo").selectOption({ label: "Gold · PLA" });
+  await part("Slot Insert").click();
+  await page.getByRole("group", { name: "Materials for Insert" }).getByRole("button", { name: "TPU" }).click();
+  await expect(part("Slot Insert")).toContainText("1 color");
+
   await expect(line(ready, "Body", "Black")).toBeVisible();
-  await expect(line(ready, "Inserts")).toBeVisible();
+  await expect(line(ready, "Logo", "Gold")).toBeVisible();
   await expect(line(ready, "Insert", "Hot Pink")).toBeVisible();
 
-  const colorways = page.locator("section[aria-labelledby=colorways]");
-  await page.getByRole("button", { name: "Add a colorway" }).click();
-  await page.getByLabel("Colorway name").fill("Royal");
-  await colorways.getByLabel(/^Body color/).selectOption({ label: "Purple" });
-  await colorways.getByLabel(/^Inserts/).selectOption({ label: "Case only" });
-  await page.getByRole("button", { name: "Add colorway" }).click();
-  await expect(page.getByRole("button", { name: "Edit Royal" })).toBeVisible();
+  // A job that is not part of every run.
+  await part("Job Inserts").click();
+  await page.getByRole("group", { name: "When Inserts is printed" }).getByRole("button", { name: "Optional" }).click();
+  await expect(part("Choice Inserts")).toContainText("With Inserts or Without Inserts");
+  await expect(line(ready, "Inserts")).toBeVisible(); // still printed by default
 
-  // Checking the colorway: purple body, and no inserts job or Insert slot.
-  await ready.getByLabel("Check").selectOption({ label: "Royal" });
+  // A colorway: a color per slot from what it offers, and an answer for each choice.
+  await page.getByRole("button", { name: "+ New colorway" }).click();
+  await page.getByLabel("Colorway name").fill("Royal");
+  await page.getByRole("radiogroup", { name: "Body color" }).getByRole("radio", { name: "Purple" }).click();
+  await expect(page.getByRole("radiogroup", { name: "Body color" }).getByRole("radio")).toHaveCount(2); // Gold was left out
+  await page.getByLabel("Inserts", { exact: true }).selectOption({ label: "Without Inserts" });
+  await page.getByRole("button", { name: "Add colorway" }).click();
+  await expect(part("Colorway Royal")).toBeVisible();
+
+  // The colorway just saved is the one being checked: purple body, and no inserts job or Insert slot.
+  await expect(ready.getByLabel("Check")).toHaveValue(/.+/);
   await expect(line(ready, "Body", "Purple")).toBeVisible();
   await expect(line(ready, "Insert")).toHaveCount(0);
 
-  // An option change that would leave the colorway meaningless is refused, and can be discarded.
-  await page.getByRole("group", { name: "Colors offered for Body" }).getByRole("button", { name: "Purple" }).click();
-  await page.getByRole("button", { name: "Save options" }).click();
+  // Leaving out a color a colorway uses is refused, and nothing changes.
+  await part("Slot Body").click();
+  await body.getByRole("checkbox", { name: "Purple" }).click();
   await expect(page.getByRole("alert")).toHaveText("colorway 'Royal' would no longer work: 'Body color' does not offer that color");
-  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(body.getByRole("checkbox", { name: "Purple" })).toBeChecked();
+  await part("Slot Logo").click();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
@@ -153,14 +189,13 @@ test("setup: printers, materials and recipes take the project to ready", async (
   await page.getByRole("button", { name: "Add" }).click();
   await expect(page.getByRole("alert")).toHaveText("there is already a printer named 'p2s'");
 
+  // Each material gets its filament preset for the printer it runs on.
   await nav("Materials");
-  for (const [name, type, printer, filament] of [["PLA", "PLA", "P2S", "PLA tuned"], ["TPU", "TPU", "P1S", "TPU tuned"]]) {
-    await page.getByRole("button", { name: "New material" }).click();
-    await page.getByLabel("Name of new material").fill(name);
-    await page.getByLabel("Type of new material").fill(type);
-    await page.getByLabel(`Filament preset for new material on ${printer}`).selectOption({ label: filament });
-    await page.getByRole("button", { name: "Add", exact: true }).click();
-    await expect(page.getByLabel(`Name of ${name}`)).toBeVisible();
+  for (const [name, printer, filament] of [["PLA", "P2S", "PLA tuned"], ["TPU", "P1S", "TPU tuned"]]) {
+    await page.getByRole("button", { name: `Material ${name}` }).click();
+    await page.getByLabel(`Filament preset for ${name} on ${printer}`).selectOption({ label: filament });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("button", { name: `Material ${name}` })).not.toContainText(`no preset for ${printer}`);
   }
 
   await nav("Recipes");
@@ -171,26 +206,15 @@ test("setup: printers, materials and recipes take the project to ready", async (
     await expect(page.getByLabel(`Name of ${name}`)).toBeVisible();
   }
 
-  // Each color is given its material; it then leaves the ones that have none and joins the material's own.
-  await nav("Materials");
-  const loose = page.getByRole("button", { name: "Colors with no material" });
-  await loose.click();
-  for (const [color, material] of [["Black", "PLA"], ["Purple", "PLA"], ["Gold", "PLA"], ["Hot Pink", "TPU"]]) {
-    await page.getByRole("button", { name: `Edit ${color}` }).click();
-    await page.getByLabel(`Material of ${color}`).selectOption({ label: material });
-    await page.getByLabel(`Name of ${color}`).locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
-    await expect(page.getByRole("button", { name: `Edit ${color}` })).toHaveCount(0);
-  }
-  await expect(loose).toContainText("0 colors");
-  await page.getByRole("button", { name: "Material PLA" }).click();
-  await expect(page.getByRole("region", { name: "Colors of PLA" }).getByRole("button", { name: /^Edit / })).toHaveCount(3);
-
   await nav("Projects");
   await page.getByRole("link", { name: /Pocket Case/ }).click();
   const ready = page.locator("section[aria-labelledby=ready]");
-  // Chosen back to back, without waiting: both must stick.
+  // Each job is where its recipe is chosen.
+  await page.getByRole("button", { name: "Job Case and lid", exact: true }).click();
   await page.getByLabel("Recipe for Case and lid").selectOption({ label: "Case" });
+  await page.getByRole("button", { name: "Job Inserts", exact: true }).click();
   await page.getByLabel("Recipe for Inserts").selectOption({ label: "TPU insert" });
+  await expect(page.getByRole("button", { name: "Job Inserts", exact: true })).toContainText("TPU insert");
   await expect(ready.getByText("Everything this needs is set up.")).toBeVisible();
   // Each job lands on the one printer that has all of its settings.
   await expect(line(ready, "Case and lid", "on P2S")).toBeVisible();
@@ -208,7 +232,7 @@ test("a new version starts from the project's names and keeps its options", asyn
   await expect(page.getByText(/^Version 2 ·/)).toBeVisible();
   await expect(page.getByText("These no longer line up")).toHaveCount(0);
   await expect(page.locator("section[aria-labelledby=ready]").getByText("Everything this needs is set up.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Edit Royal" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Colorway Royal", exact: true })).toBeVisible();
 });
 
 test("deleting: refused while something depends on it, with the reason; done once nothing does", async ({ page }) => {
@@ -218,13 +242,13 @@ test("deleting: refused while something depends on it, with the reason; done onc
     await page.getByRole("button", { name: `Really delete ${what}?` }).click();
   };
 
-  // Gold is offered by the project's Logo option.
+  // Gold is the Logo slot's default color, and the Royal colorway's logo.
   await page.getByRole("button", { name: "Material PLA" }).click();
   await page.getByRole("button", { name: "Edit Gold" }).click();
   await remove("Gold");
-  await expect(page.getByRole("alert")).toHaveText("'Gold' is offered by 'Logo color' in Pocket Case; take it out of that option first");
+  await expect(page.getByRole("alert")).toHaveText("'Gold' is used by colorway 'Royal' in Pocket Case");
 
-  // A color nothing uses goes; pressing Delete once does nothing by itself.
+  // A color that is merely offered goes; pressing Delete once does nothing by itself.
   await page.getByLabel("Name of new color").fill("Scrap");
   await page.getByRole("button", { name: "Add color" }).click();
   await page.getByRole("button", { name: "Delete Scrap" }).click();
@@ -269,6 +293,7 @@ test("API tokens are listed, and making one needs a person signed in through the
 test("a project is deleted from its own page, after a second press", async ({ page }) => {
   await signedIn(page, "/");
   await page.getByRole("link", { name: /Pocket Case/ }).click();
+  await page.getByRole("button", { name: "Delete this project…" }).click();
   await page.getByRole("button", { name: "Delete Pocket Case" }).click();
   await expect(page.getByRole("heading", { name: "Pocket Case" })).toBeVisible(); // one press does nothing by itself
   await page.getByRole("button", { name: "Really delete Pocket Case?" }).click();

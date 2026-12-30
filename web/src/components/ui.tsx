@@ -114,10 +114,12 @@ export function Picture({ path, alt, className }: { path: string; alt: string; c
 
 /**
  * A project, or one job of it, drawn in the colours of a colorway (the defaults when none is
- * given). [stamp] changes whenever the picture might: pass something made from the options.
+ * given), or of [choices] that are not saved yet. [stamp] changes whenever the picture might: pass
+ * something made from the options.
  */
-export function Preview({ projectId, jobId = null, colorway = null, stamp = "", alt, className }: { projectId: string; jobId?: string | null; colorway?: string | null; stamp?: string; alt: string; className?: string }) {
-  return <Loaded load={() => api.preview(projectId, jobId, { colorway })} watch={`${projectId}/${jobId}/${colorway}/${stamp}`} alt={alt} className={className} />;
+export function Preview({ projectId, jobId = null, colorway = null, choices, stamp = "", alt, className }: { projectId: string; jobId?: string | null; colorway?: string | null; choices?: Record<string, string>; stamp?: string; alt: string; className?: string }) {
+  const chosen = choices ? JSON.stringify(choices) : "";
+  return <Loaded load={() => api.preview(projectId, jobId, choices ? { choices } : { colorway })} watch={`${projectId}/${jobId}/${colorway}/${chosen}/${stamp}`} alt={alt} className={className} />;
 }
 
 function Loaded({ load, watch, alt, className }: { load: () => Promise<string>; watch: string; alt: string; className?: string }) {

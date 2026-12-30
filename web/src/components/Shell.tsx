@@ -35,8 +35,9 @@ function Item({ to, label, icon: Icon }: (typeof links)[number]) {
 
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const queryClient = useQueryClient();
-  // Materials has lists side by side and a grid of swatches, so it takes the room a wide window has.
-  const wide = useLocation().pathname.startsWith("/materials");
+  // Materials and a project have lists side by side and grids of swatches, so they take the room a wide window has.
+  const path = useLocation().pathname;
+  const wide = path.startsWith("/materials") || path.startsWith("/projects/");
   const signOut = async () => {
     forgetToken();
     await api.signOut().catch(() => undefined);

@@ -172,6 +172,8 @@ Milestone 3 progress:
 - An earlier slice is reused when nothing has changed (D70).
 - The server keeps a copy of the Open Filament Database to browse and
   add colors from (D72).
+- A slot is printed in materials and offers their colors (D76); the web's
+  project page is an editor of slots, jobs and colorways (D77).
 - The web app's colors and materials are one page with the same catalog
   browser (D75).
 - The desktop app browses that catalog by maker and kind of plastic

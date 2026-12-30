@@ -742,3 +742,26 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - A material a slot is printed in cannot be deleted.
   - What an option offers is worked out by one function in the shared
     model, used by the server and the desktop app.
+- **D77. A project is edited part by part** (2026-12-30, drawn on the
+  design canvas first and agreed there). Replaces the web's project page
+  of stacked sections, and is the layout the desktop app's editor follows.
+  - Three columns. Left: everything the project is made of, each entry
+    saying what it still needs: slots, jobs, choices between jobs,
+    colorways. Middle: the one in hand. Right: the preview, what would
+    print with the choices being checked, and what is still missing.
+  - A slot: toggle the materials it is printed in; the colors follow as a
+    grid of swatches (D76). Clicking a swatch leaves that color out of
+    this project. The default is picked from what is offered.
+  - A job: its recipe; whether it is always printed or optional; and the
+    printer it would print on. "Optional" makes a choice between jobs with
+    two alternatives, with and without the job.
+  - A choice between jobs, for alternatives beyond optional, keeps the
+    editor it had: alternatives, each with the jobs it prints.
+  - A colorway: a name, one swatch per slot from what the slot offers,
+    and an answer for each choice. Its picture follows as colors are
+    picked, before it is saved.
+  - Changes to slots, recipes and optional jobs are saved as they are
+    made; a refusal is shown in the server's words and nothing changes.
+    Choices and colorways, which need a name first, have a save button.
+  - The server's word for a slot with no color changed with this: it now
+    says to choose the material the slot is printed in.
