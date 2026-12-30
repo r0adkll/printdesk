@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Color, Colorway, Project, ProjectOption } from "@/lib/api";
-import { Button, Card, Input, Notice, SectionTitle, Select, Swatch } from "@/components/ui";
+import { Button, Card, Input, Notice, Preview, SectionTitle, Select, Swatch } from "@/components/ui";
 
 const defaultsOf = (options: ProjectOption[]) => Object.fromEntries(options.map((option) => [option.name, (option.kind === "COLOR" ? option.defaultColor : option.defaultChoice) ?? ""]));
 
@@ -50,7 +50,7 @@ function ColorwayForm({ project, colors, colorway, onDone }: { project: Project;
   );
 }
 
-export function Colorways({ project, colors, onChanged }: { project: Project; colors: Color[]; onChanged: () => Promise<unknown> }) {
+export function Colorways({ project, colors, stamp, onChanged }: { project: Project; colors: Color[]; stamp: string; onChanged: () => Promise<unknown> }) {
   // The id being edited, "new" for the add form, or null.
   const [editing, setEditing] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -77,6 +77,7 @@ export function Colorways({ project, colors, onChanged }: { project: Project; co
               <li key={colorway.id}><ColorwayForm project={project} colors={colors} colorway={colorway} onDone={done} /></li>
             ) : (
               <li key={colorway.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <Preview projectId={project.id} colorway={colorway.id} stamp={stamp} alt={`${project.name} in ${colorway.name}`} className="size-12 shrink-0" />
                 <span className="w-40 truncate font-medium">{colorway.name}</span>
                 <span className="flex flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
                   {project.options.map((option) => (
