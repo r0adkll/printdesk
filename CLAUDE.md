@@ -57,6 +57,10 @@ Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
   slices with Bambu Studio and reports; `--send` opens the result in Bambu
   Connect, so only pass it when the user asks. Core tests:
   `./gradlew :desktop:core:test`.
+- Desktop app: `./gradlew :desktop:app:run` opens the window;
+  `./gradlew :desktop:app:test` drives it off-screen and writes a picture of
+  each screen to `desktop/app/build/screens`. Look at those after changing a
+  screen.
 - `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
   module has no JVM-only code in `commonMain`.
 - `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:

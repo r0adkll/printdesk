@@ -1,0 +1,277 @@
+package app.printdesk.desktop.app
+
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.v2.runComposeUiTest
+import app.printdesk.desktop.DispatchDriver
+import app.printdesk.desktop.PrintdeskApi
+import app.printdesk.desktop.ServerRefusal
+import app.printdesk.desktop.SliceFailed
+import app.printdesk.desktop.SlicedJob
+import app.printdesk.desktop.SlicerEngine
+import app.printdesk.model.Color
+import app.printdesk.model.Colorway
+import app.printdesk.model.Job
+import app.printdesk.model.JobPackage
+import app.printdesk.model.PackageFilament
+import app.printdesk.model.PresetRef
+import app.printdesk.model.Printer
+import app.printdesk.model.Project
+import app.printdesk.model.ProjectVersion
+import app.printdesk.model.Resolution
+import app.printdesk.model.ResolveRequest
+import app.printdesk.model.ResolvedJob
+import app.printdesk.model.ResolvedSlot
+import app.printdesk.model.Slot
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import javax.imageio.ImageIO
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import app.printdesk.desktop.app.screens.ConnectScreen
+import app.printdesk.desktop.app.screens.ProjectScreen
+import app.printdesk.desktop.app.screens.ProjectsScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.JsonObject
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+
+@OptIn(ExperimentalTestApi::class)
+class AppTest {
+  private val root: File = Files.createTempDirectory("printdesk-app").toFile()
+  @AfterTest fun cleanUp() { root.deleteRecursively() }
+
+  private val p2s = Printer("printer", "P2S", "Bambu Lab P2S", "m")
+  private val black = Color("c1", "Black", "#161616", "mat")
+  private val gold = Color("c2", "Gold", "#C9A24A", "mat")
+  private val purple = Color("c3", "Royal Purple", "#5B2A86", "mat")
+
+  /** A flat picture in one colour, standing in for the server's drawing. */
+  private fun png(rgb: Int): ByteArray {
+    val image = BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB)
+    for (x in 12 until 52) for (y in 8 until 56) image.setRGB(x, y, 0xFF000000.toInt() or rgb)
+    return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+  }
+
+  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true) : PrintdeskApi {
+    val goodToken = "pd_good"
+    var token = ""
+    private val version = ProjectVersion("v1", 2, "t", 0, listOf(Slot("s1", 1, "Body"), Slot("s2", 2, "Logo")), listOf(Job("j1", 1, "Case and lid", emptyMap(), emptyList()), Job("j2", 2, "Inserts", emptyMap(), emptyList())))
+    private val project = Project("p1", "Pocket Case", 0, listOf(version), colorways = listOf(Colorway("cw1", "Royal", emptyMap())))
+
+    override fun projects(): List<Project> {
+      if (token != goodToken) throw ServerRefusal(401, "the server did not accept the token")
+      return if (projects) listOf(project) else emptyList()
+    }
+    override fun resolve(projectId: String, request: ResolveRequest): Resolution {
+      val body = if (request.colorway == "cw1") purple else black
+      return Resolution(
+        "v1", listOf(ResolvedJob("j1", "Case and lid", p2s), ResolvedJob("j2", "Inserts", p2s)),
+        listOf(ResolvedSlot("s1", "Body", body), ResolvedSlot("s2", "Logo", gold)),
+        emptyList(), if (ready) emptyList() else listOf("job 'Inserts' has no recipe"), ready,
+      )
+    }
+    override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage {
+      val body = if (request.colorway == "cw1") purple else black
+      return JobPackage(
+        jobId, if (jobId == "j1") "Case and lid" else "Inserts", jobId.repeat(32), 1, p2s, PresetRef("m", "P2S", 1), PresetRef("p", "Case", 1),
+        listOf(PackageFilament(1, "Body", body, "PLA Basic", PresetRef("f", "PLA", 1)), PackageFilament(2, "Logo", gold, "PLA Basic", PresetRef("f", "PLA", 1))),
+      )
+    }
+    override fun file(hash: String) = ByteArray(0)
+    override fun flattenedPreset(ref: PresetRef) = JsonObject(emptyMap())
+    override fun preview(projectId: String, jobId: String?, request: ResolveRequest) = png(if (request.colorway == "cw1") 0x5B2A86 else 0x161616)
+  }
+
+  private class Sent : DispatchDriver {
+    val jobs = mutableListOf<String>()
+    override val name = "Bambu Connect"
+    override fun send(job: SlicedJob) { jobs += job.job.jobName }
+  }
+
+  private fun services(server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false) = Services(
+    apiFor = { server.also { s -> s.token = it.token } },
+    slicer = SlicerEngine { job, _, workDir ->
+      if (failSlice) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
+      SlicedJob(job, File(workDir, "${job.jobName}.gcode.3mf"), if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
+    },
+    driver = sent,
+    store = ConnectionStore(File(root, "connection.json")),
+    workRoot = File(root, "work"),
+    // Inline, so a screen has settled by the time the test looks at it.
+    io = Dispatchers.Unconfined,
+  )
+
+  private fun ComposeUiTest.shot(name: String) {
+    val dir = File(System.getProperty("printdesk.shots") ?: return).apply { mkdirs() }
+    // An open menu is a second layer with its own root; the newest one is what is on top.
+    val data = Image.makeFromBitmap(onAllNodes(androidx.compose.ui.test.isRoot()).onLast().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG) ?: return
+    File(dir, "$name.png").writeBytes(data.bytes)
+  }
+
+  private fun ComposeUiTest.start(services: Services) {
+    setContent { App(circuitFor(services), services) }
+    waitForIdle()
+  }
+
+  private fun ComposeUiTest.connect(token: String = "pd_good") {
+    onNodeWithContentDescription("Server address").performTextInput("https://printdesk.test")
+    onNodeWithContentDescription("API token").performTextInput(token)
+    onNodeWithText("Connect").performClick()
+    waitForIdle()
+  }
+
+  @Test
+  fun `connecting checks the address and token, and only a working connection is remembered`() = runComposeUiTest {
+    val services = services(FakeServer())
+    start(services)
+    shot("1-connect")
+
+    onNodeWithText("Connect").performClick()
+    onNodeWithText("The server's address starts with https:// (or http:// on your own network).").assertExists()
+
+    connect(token = "pd_wrong")
+    onNodeWithText("the server did not accept the token").assertExists()
+    assertNull(services.store.load())
+    shot("2-connect-refused")
+  }
+
+  @Test
+  fun `a working connection shows the projects and is there at the next launch`() = runComposeUiTest {
+    val services = services(FakeServer())
+    start(services)
+    connect()
+
+    onNodeWithText("Pocket Case").assertExists()
+    onNodeWithText("2 jobs · 2 slots · v2").assertExists()
+    assertEquals(Connection("https://printdesk.test", "pd_good"), services.store.load())
+    shot("3-projects")
+  }
+
+  @Test
+  fun `a saved connection opens straight to the projects, and disconnecting forgets it`() = runComposeUiTest {
+    val services = services(FakeServer())
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+
+    onNodeWithText("Pocket Case").assertExists()
+    onNodeWithText("Disconnect").performClick()
+    waitForIdle()
+
+    onNodeWithText("Connect to Printdesk").assertExists()
+    assertNull(services.store.load())
+  }
+
+  @Test
+  fun `a project is sliced in a chosen colorway and each job handed to the printer app`() = runComposeUiTest {
+    val sent = Sent()
+    val services = services(FakeServer(), sent)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithText("Pocket Case").performClick()
+    waitForIdle()
+
+    onNodeWithText("Black").assertExists()
+    onNodeWithText("Slice 2 jobs").assertIsEnabled()
+    shot("4-project")
+
+    onNodeWithContentDescription("Colorway").performClick()
+    waitForIdle()
+    shot("5-colorways-open")
+    onNodeWithText("Royal").performClick()
+    waitForIdle()
+    onNodeWithText("Royal Purple").assertExists()
+
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    onNodeWithText("on P2S · 3h 53m").assertExists()
+    assertEquals(2, onAllNodesWithTextCompat("PLA Basic · Body · 140.2 g").fetchSemanticsNodes().size) // one per job
+    onNodeWithText("Parts were placed again to fit this printer.").assertExists()
+    assertEquals(emptyList(), sent.jobs)
+    shot("6-sliced")
+    assertEquals(2, onAllNodesWithTextCompat("Open in Bambu Connect").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun `sending opens one job and says what to do next`() = runComposeUiTest {
+    val sent = Sent()
+    val server = FakeServer()
+    val services = services(server, sent)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithText("Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+
+    onAllNodesWithTextCompat("Open in Bambu Connect")[0].performClick()
+    waitForIdle()
+
+    assertEquals(listOf("Case and lid"), sent.jobs)
+    onNodeWithText("Open again in Bambu Connect").assertExists()
+    onNodeWithText("Choose P2S there and start it.").assertExists()
+    shot("7-sent")
+  }
+
+  @Test
+  fun `a project that is not ready says what is missing and cannot be sliced`() = runComposeUiTest {
+    val services = services(FakeServer(ready = false))
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithText("Pocket Case").performClick()
+    waitForIdle()
+
+    onNodeWithText("• job 'Inserts' has no recipe").assertExists()
+    onNodeWithText("Slice 2 jobs").assertIsNotEnabled()
+    shot("8-not-ready")
+  }
+
+  @Test
+  fun `a failed slice shows the slicer's reason`() = runComposeUiTest {
+    val services = services(FakeServer(), failSlice = true)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithText("Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+
+    onNodeWithText("Case and lid could not be sliced for P2S: it does not fit").assertExists()
+  }
+
+  @Test
+  fun `the real wiring builds, with every screen known to it`() {
+    val graph = dev.zacsweers.metro.createGraph<AppGraph>()
+
+    assertEquals(graph.services, graph.services) // one instance, not one per ask
+    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"))) {
+      assertNotNull(graph.circuit.presenter(screen, com.slack.circuit.runtime.Navigator.NoOp), "presenter for $screen")
+      assertNotNull(graph.circuit.ui(screen), "ui for $screen")
+    }
+  }
+
+  @Test
+  fun `the connection file can be read only by its owner`() {
+    val file = File(root, "x/connection.json")
+    ConnectionStore(file).save(Connection("https://printdesk.test", "pd_secret"))
+
+    assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
+  }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.onAllNodesWithTextCompat(text: String) = onAllNodes(androidx.compose.ui.test.hasText(text))

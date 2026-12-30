@@ -469,3 +469,24 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     layers, 12 mm tall, centred on the bed.
   - Not done: several STL files into one project (each upload is its own
     draft), and colours or materials a CAD 3mf may carry.
+- **D62. The desktop app's first window** (2026-12-29, implements D38 to D42
+  in part).
+  - `desktop/app`: Compose Multiplatform 1.13, its own design system on
+    Compose Foundation with Compose Unstyled for buttons and menus (D59,
+    now checked: both compile and run on Kotlin 2.4.21 with Circuit 0.40
+    and Metro 1.6), Circuit for screens, Metro for the wiring.
+  - Three screens: connect (server address and API token, checked before
+    being kept), projects, and one project: choose a colorway, see what
+    would print, slice, and open each sliced job in Bambu Connect.
+  - The connection is kept in
+    `~/Library/Application Support/Printdesk/connection.json`, readable
+    only by its owner. The macOS Keychain would be better and is not done.
+  - Presenters and screens are written by hand, without Circuit's code
+    generation, to keep KSP out of the build for now.
+  - Tests drive the whole app off-screen with stand-ins for the server,
+    slicer and Bambu Connect, and save a picture of each screen to
+    `desktop/app/build/screens`.
+  - Not done from D42: the menu bar and keyboard shortcuts. Not done from
+    D43: a packaged build. Fonts are the system's, not the web app's.
+  - Not verified: the real app was started and ran without errors, but
+    nobody has used it against a real server yet.

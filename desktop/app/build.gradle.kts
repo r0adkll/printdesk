@@ -1,0 +1,50 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+// The desktop app's window: its own design system on Compose Foundation (D59), screens on Circuit,
+// wiring by Metro (D39). What it does behind the window lives in :desktop:core.
+plugins {
+  id("app.printdesk.kotlin.jvm")
+  alias(libs.plugins.compose)
+  alias(libs.plugins.compose.compiler)
+  alias(libs.plugins.metro)
+  alias(libs.plugins.kotlin.serialization)
+}
+
+kotlin {
+  compilerOptions {
+    allWarningsAsErrors.set(true)
+  }
+}
+
+dependencies {
+  implementation(projects.desktop.core)
+  implementation(libs.compose.desktop)
+  implementation(libs.compose.foundation)
+  implementation(libs.compose.unstyled)
+  implementation(libs.circuit.foundation)
+  implementation(libs.kotlinx.coroutines.swing)
+  implementation(libs.kotlinx.serialization.json)
+
+  testImplementation(kotlin("test"))
+  testImplementation(libs.compose.ui.test)
+  testImplementation(libs.kotlinx.coroutines.test)
+}
+
+tasks.test {
+  useJUnitPlatform()
+  // Screens are drawn off-screen; no display is needed.
+  systemProperty("java.awt.headless", "true")
+  systemProperty("printdesk.shots", layout.buildDirectory.dir("screens").get().asFile.path)
+}
+
+compose.desktop {
+  application {
+    mainClass = "app.printdesk.desktop.app.MainKt"
+    nativeDistributions {
+      targetFormats(TargetFormat.Dmg)
+      packageName = "Printdesk"
+      packageVersion = "1.0.0"
+      macOS { bundleID = "app.printdesk.desktop" }
+    }
+  }
+}
