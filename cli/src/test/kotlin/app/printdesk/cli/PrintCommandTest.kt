@@ -33,7 +33,7 @@ class PrintCommandTest {
       PackageFilament(1, "Body", Color("c1", "Volt Yellow", "#FEC600", "mat"), "Bambu PLA Basic", PresetRef("f", "PLA", 1)),
       PackageFilament(2, "Stripe", Color("c2", "White", "#FFFFFF", "mat"), "Bambu PLA Matte", PresetRef("f2", "PLA Matte", 1)),
     ),
-    listOf("purge volumes are a fixed 500 mm3 per colour change until Printdesk computes them"),
+    listOf("this is a made-up note from the server"),
   )
 
   private inner class Api(val ready: Boolean = true, val refuse: Boolean = false) : PrintdeskApi {
@@ -91,7 +91,7 @@ class PrintCommandTest {
         "Case and lid on P2S: 3h 53m",
         "  1. Body: Volt Yellow (Bambu PLA Basic), 140.2 g",
         "  2. Stripe: White (Bambu PLA Matte), 3.1 g",
-        "  note: purge volumes are a fixed 500 mm3 per colour change until Printdesk computes them",
+        "  note: this is a made-up note from the server",
         "  /Users/someone/Library/Caches/Printdesk/${"a".repeat(16)}-p/Case and lid.gcode.3mf",
         "",
         "Nothing was sent. Run again with --send to open it in Bambu Connect.",

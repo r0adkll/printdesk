@@ -154,8 +154,9 @@ Milestone 3 progress:
   Connect opened; what it showed awaits the owner's report (OQ3).
 - Licence chosen: AGPL-3.0 (D58). Desktop toolkit chosen: own design
   system on Compose Foundation with Compose Unstyled (D59).
-- Next: port the purge calculation (OQ2), bare-mesh import (D3), then the
-  desktop window.
+- Purge volumes calculated (D60): job packages no longer carry a
+  placeholder or a warning.
+- Next: bare-mesh import (D3), then the desktop window.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

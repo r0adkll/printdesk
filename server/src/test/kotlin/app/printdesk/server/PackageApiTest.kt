@@ -24,6 +24,7 @@ import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SavedPreset
 import app.printdesk.model.ShapeChoice
 import app.printdesk.model.SlotChoice
+import app.printdesk.threemf.PurgeVolumes
 import app.printdesk.threemf.ThreeMfArchive
 import app.printdesk.threemf.ZipIo
 import io.ktor.client.request.get
@@ -66,7 +67,7 @@ class PackageApiTest {
   private val importedSettings = """
     {"filament_settings_id":["a","b","c","d","e"],"filament_colour":["#111111","#222222","#333333","#444444","#555555"],
      "wipe_tower_x":["165","170"],"wipe_tower_y":["203.5","210"],"curr_bed_type":"Textured PEI Plate",
-     "layer_height":"0.08","flush_volumes_matrix":["9"],"nozzle_temperature":["999"]}
+     "layer_height":"0.08","flush_volumes_matrix":["9"],"flush_multiplier":["1.7"],"nozzle_temperature":["999"]}
   """.trimIndent()
 
   private val upload = ZipIo.write(
@@ -142,7 +143,7 @@ class PackageApiTest {
     assertEquals("P2S 0.4" to "Case 0.20", pkg.machine.name to pkg.process.name)
     assertEquals(listOf(Triple(1, "Body", "Black"), Triple(2, "Logo", "Gold")), pkg.filaments.map { Triple(it.position, it.slot, it.color.name) })
     assertEquals(listOf("PLA tuned", "PLA tuned"), pkg.filaments.map { it.preset.name })
-    assertEquals(1, pkg.warnings.size)
+    assertEquals(emptyList(), pkg.warnings)
   }
 
   @Test
@@ -156,7 +157,14 @@ class PackageApiTest {
     assertEquals(listOf("220", "230", "220", "230"), settings.list("nozzle_temperature"))
     assertEquals(listOf("1", "1", "2", "2"), settings.list("filament_self_index"))
     assertEquals(JsonPrimitive("0.2"), settings["layer_height"])
-    assertEquals(listOf("0", "500", "500", "0"), settings.list("flush_volumes_matrix"))
+    // Purge is calculated from the chosen colours, white and gold, never the imported "9"; the
+    // machine preset here names no nozzle volume, so the default is added. The multiplier is the
+    // imported file's.
+    val toGold = PurgeVolumes.between("#FFFFFF", "#C9A24A", PurgeVolumes.DEFAULT_NOZZLE_MM3)
+    val toWhite = PurgeVolumes.between("#C9A24A", "#FFFFFF", PurgeVolumes.DEFAULT_NOZZLE_MM3)
+    assertEquals(listOf("0", "$toGold", "$toWhite", "0"), settings.list("flush_volumes_matrix"))
+    assertTrue(toWhite > toGold && toGold > 107, "going lighter takes more: $toGold, $toWhite")
+    assertEquals(listOf("1.7"), settings.list("flush_multiplier"))
   }
 
   @Test

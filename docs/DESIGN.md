@@ -187,8 +187,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   tooltips, text fields) from Jewel if a spike shows its standalone mode is
   stable on current Compose Multiplatform. Decide with a one-day spike at the
   start of milestone 3. Not verified: Jewel's current standalone status.
-- **OQ2. Purge calculation source and licence** (D31): *licence settled by
-  D58; the port is still to do.* locate the calculation
+- **OQ2. Purge calculation source and licence** (D31): *Settled by D58 and D60.* locate the calculation
   in Bambu Studio's source, reimplement, and compare against values Studio
   writes for known color pairs (the Analogue Pocket file has black to gray 486,
   gray to black 170 at multiplier 1.7).
@@ -437,3 +436,17 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   needs the JetBrains Runtime). Not verified: that Compose Unstyled covers
   the controls the app needs on the current Compose Multiplatform; the
   first desktop work checks this.
+- **D60. Purge volumes are calculated the way the slicer does** (2026-12-29,
+  implements D31, settles OQ2).
+  - `PurgeVolumes` is a port of Bambu Studio's `FlushVolCalculator`
+    (AGPL-3.0, credited in the file): a volume from the two colours, plus
+    the printer's `nozzle_volume`, capped at 900 mm3.
+  - Checked against 49 values Bambu Studio 2.9 wrote for real colour pairs:
+    all match exactly. For the Chromatic case the job's matrix equals the
+    original file's, and the slice uses the same filament.
+  - The multiplier is kept from the imported file with the layout, since
+    someone chose it for that model; 1.0 when the file has none.
+  - Not ported: the slicer's tables of measured volumes for particular
+    filament pairs, which can raise a value. Volumes edited by hand in the
+    slicer are not carried over either: 6 of the 55 values in the owner's
+    files were hand-set or measured and differ from the calculation.
