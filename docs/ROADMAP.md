@@ -125,8 +125,15 @@ Progress (2026-12-29):
 - The iOS compile now runs only when the shared modules or the build setup
   change, and is skipped otherwise. It keeps the job name `ios`, which the
   rules on `main` require.
-- Next in milestone 2: tokens page; deleting colors, materials, recipes
-  and printers.
+- Web tests merged (pull request 9).
+- Deleting and tokens: colors, materials and recipes can be deleted once
+  nothing depends on them, and the refusal names what does. Deleting a
+  printer takes its preset assignments with it. An API tokens page lists,
+  makes and revokes tokens. 146 server tests, 9 browser tests. Making a
+  token in the browser needs a provider sign-in, so that path is covered
+  by server tests only.
+- Milestone 2 is feature-complete for a first deploy. Left: bare-mesh
+  import (D3) and server-drawn previews (D35).
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process

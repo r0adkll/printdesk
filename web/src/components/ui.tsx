@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
-import { ImageOff } from "lucide-react";
+import { ImageOff, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 
 export function Button({ variant = "secondary", className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" }) {
@@ -42,6 +42,25 @@ export function SectionTitle({ id, children, detail }: { id?: string; children: 
       <h2 id={id} className="font-display text-base font-semibold">{children}</h2>
       {detail && <p className="text-sm text-muted">{detail}</p>}
     </div>
+  );
+}
+
+/**
+ * Deleting takes two presses: the first arms the button and says what will happen, the second
+ * does it. Moving away disarms it.
+ */
+export function DeleteButton({ what, consequence, onDelete }: { what: string; consequence?: string; onDelete: () => void }) {
+  const [armed, setArmed] = useState(false);
+  if (!armed) {
+    return <Button variant="ghost" onClick={() => setArmed(true)} aria-label={`Delete ${what}`}><Trash2 className="size-4" /> Delete</Button>;
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2" onMouseLeave={() => setArmed(false)}>
+      <Button variant="secondary" className="border-danger/50 text-danger" onClick={() => { setArmed(false); onDelete(); }} onBlur={() => setArmed(false)} autoFocus>
+        Really delete {what}?
+      </Button>
+      {consequence && <span className="text-xs text-muted">{consequence}</span>}
+    </span>
   );
 }
 

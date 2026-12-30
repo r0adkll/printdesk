@@ -106,6 +106,7 @@ object OpenApi {
     Operation("GET", "$P/colors", "List colors", response = list(Color.serializer())),
     Operation("POST", "$P/colors", "Add a color", SaveColor.serializer(), Color.serializer(), 201),
     Operation("PUT", "$P/colors/{id}", "Change a color", SaveColor.serializer(), Color.serializer()),
+    Operation("DELETE", "$P/colors/{id}", "Delete a color nothing offers", status = 204, alsoAnswers = mapOf(409 to "Something still uses the color")),
 
     Operation("GET", "$P/presets", "List presets", response = list(Preset.serializer())),
     Operation("POST", "$P/presets", "Store a preset pulled from a slicer; unchanged settings add no version", SavePreset.serializer(), SavedPreset.serializer(), 201, alsoOk = 200),
@@ -114,14 +115,17 @@ object OpenApi {
     Operation("GET", "$P/printers", "List printers", response = list(Printer.serializer())),
     Operation("POST", "$P/printers", "Add a printer", SavePrinter.serializer(), Printer.serializer(), 201),
     Operation("PUT", "$P/printers/{id}", "Change a printer", SavePrinter.serializer(), Printer.serializer()),
+    Operation("DELETE", "$P/printers/{id}", "Delete a printer and the presets materials and recipes had for it", status = 204),
 
     Operation("GET", "$P/materials", "List materials", response = list(Material.serializer())),
     Operation("POST", "$P/materials", "Add a material", SaveMaterial.serializer(), Material.serializer(), 201),
     Operation("PUT", "$P/materials/{id}", "Change a material", SaveMaterial.serializer(), Material.serializer()),
+    Operation("DELETE", "$P/materials/{id}", "Delete a material no color is made of", status = 204, alsoAnswers = mapOf(409 to "A color is still made of the material")),
 
     Operation("GET", "$P/recipes", "List recipes", response = list(Recipe.serializer())),
     Operation("POST", "$P/recipes", "Add a recipe", SaveRecipe.serializer(), Recipe.serializer(), 201),
     Operation("PUT", "$P/recipes/{id}", "Change a recipe", SaveRecipe.serializer(), Recipe.serializer()),
+    Operation("DELETE", "$P/recipes/{id}", "Delete a recipe no job prints with", status = 204, alsoAnswers = mapOf(409 to "A job still prints with the recipe")),
 
     Operation("GET", "$P/files/{hash}", "A stored file by its content hash", binaryResponse = true),
   )

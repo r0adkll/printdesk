@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api } from "@/lib/api";
 import type { Material, Preset, PresetKind, Printer, Recipe } from "@/lib/api";
-import { Button, Card, Input, Notice, PageHeader, SectionTitle, Select } from "@/components/ui";
+import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select } from "@/components/ui";
 
 const NONE = "";
 const ofKind = (presets: Preset[], kind: PresetKind) => presets.filter((preset) => preset.kind === kind);
@@ -20,28 +20,36 @@ function PresetSelect({ presets, kind, value, onChange, label }: { presets: Pres
 }
 
 /** Wraps one editable thing: its fields, a save button that is live only when something changed, and the server's refusal. */
-function EditCard({ isNew, changed, valid, onSave, children }: { isNew: boolean; changed: boolean; valid: boolean; onSave: () => Promise<unknown>; children: ReactNode }) {
+function EditCard({ isNew, changed, valid, onSave, remove, children }: {
+  isNew: boolean; changed: boolean; valid: boolean; onSave: () => Promise<unknown>; children: ReactNode;
+  /** Present on things that exist: how to delete this one, and what goes with it. */
+  remove?: { what: string; consequence?: string; run: () => Promise<unknown> };
+}) {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const attempt = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setRefusal(null);
     try {
-      await onSave();
+      await action();
     } catch (e) {
       setRefusal((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void attempt(onSave);
+  };
   return (
     <Card className="p-4">
       <form onSubmit={submit} className="flex flex-col gap-3">
         {children}
         {refusal && <Notice tone="danger">{refusal}</Notice>}
-        <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Button type="submit" variant={isNew ? "primary" : "secondary"} disabled={busy || !changed || !valid}>{isNew ? "Add" : "Save"}</Button>
+          {remove && <DeleteButton what={remove.what} consequence={remove.consequence} onDelete={() => void attempt(remove.run)} />}
         </div>
       </form>
     </Card>
@@ -107,7 +115,10 @@ function PrinterCard({ printer, presets, onSaved }: { printer?: Printer; presets
     if (!printer) { setName(""); setModel(""); setMachine(NONE); }
   };
   return (
-    <EditCard isNew={!printer} changed={changed} valid={name.trim() !== "" && model.trim() !== ""} onSave={save}>
+    <EditCard
+      isNew={!printer} changed={changed} valid={name.trim() !== "" && model.trim() !== ""} onSave={save}
+      remove={printer && { what: printer.name, consequence: "Materials and recipes lose their presets for it.", run: async () => { await api.remove("printers", printer.id); await onSaved(); } }}
+    >
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="flex flex-col gap-1 text-xs font-medium text-muted">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="What you call it, such as Left P2S" aria-label={`Name of ${label}`} /></label>
         <label className="flex flex-col gap-1 text-xs font-medium text-muted">Model<Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="Bambu Lab P2S" aria-label={`Model of ${label}`} /></label>
@@ -120,7 +131,7 @@ function PrinterCard({ printer, presets, onSaved }: { printer?: Printer; presets
 export function Printers() {
   const { presets, printers, error } = useSetup();
   const queryClient = useQueryClient();
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["printers"] });
+  const refresh = () => Promise.all(["printers", "materials", "recipes"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
   return (
     <>
       <PageHeader title="Printers" detail="Each printer you dispatch to, and the machine preset it is sliced for." />
@@ -155,7 +166,10 @@ function MaterialCard({ material, presets, printers, onSaved }: { material?: Mat
     if (!material) { setName(""); setType(""); setAssigned({}); }
   };
   return (
-    <EditCard isNew={!material} changed={changed} valid={name.trim() !== "" && type.trim() !== ""} onSave={save}>
+    <EditCard
+      isNew={!material} changed={changed} valid={name.trim() !== "" && type.trim() !== ""} onSave={save}
+      remove={material && { what: material.name, run: async () => { await api.remove("materials", material.id); await onSaved(); } }}
+    >
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="flex flex-col gap-1 text-xs font-medium text-muted sm:col-span-2">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Bambu PLA Matte" aria-label={`Name of ${label}`} /></label>
         <label className="flex flex-col gap-1 text-xs font-medium text-muted">Type<Input value={type} onChange={(e) => setType(e.target.value)} placeholder="PLA" aria-label={`Type of ${label}`} /></label>
@@ -203,7 +217,10 @@ function RecipeCard({ recipe, presets, printers, onSaved }: { recipe?: Recipe; p
     if (!recipe) { setName(""); setAssigned({}); }
   };
   return (
-    <EditCard isNew={!recipe} changed={changed} valid={name.trim() !== ""} onSave={save}>
+    <EditCard
+      isNew={!recipe} changed={changed} valid={name.trim() !== ""} onSave={save}
+      remove={recipe && { what: recipe.name, run: async () => { await api.remove("recipes", recipe.id); await onSaved(); } }}
+    >
       <label className="flex max-w-sm flex-col gap-1 text-xs font-medium text-muted">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Case, 0.20 mm" aria-label={`Name of ${label}`} /></label>
       <PerPrinter printers={printers} presets={presets} kind="PROCESS" value={assigned} onChange={setAssigned} what={`Process preset for ${label}`} />
     </EditCard>
