@@ -141,11 +141,15 @@ class Settings(
   }
 
   /** Deletes a material no color is made of. Refused, naming a color, while one still is. */
+  /** Says which project slot is printed in a material, if any. Set by [Options], which reads the projects' options. */
+  var materialUse: (String) -> String? = { null }
+
   fun deleteMaterial(id: String): Boolean {
     val material = material(id) ?: return false
     db.optionsQueries.colors().executeAsList().firstOrNull { it.material_id == id }?.let {
       throw InUseException("color '${it.name}' is made of '${material.name}'; give it another material first")
     }
+    materialUse(id)?.let { throw InUseException("$it is printed in '${material.name}'; take it off that slot first") }
     db.transaction {
       q.clearMaterialPresets(id)
       q.deleteMaterial(id)

@@ -1,6 +1,7 @@
 package app.printdesk.server
 
 import app.printdesk.model.Color
+import app.printdesk.model.offered
 import app.printdesk.model.Colorway
 import app.printdesk.model.OptionKind
 import app.printdesk.model.Project
@@ -54,6 +55,11 @@ class Options(
       throw InvalidException(if (material == null) "there is already a color named '$name'" else "${material.name} already has a color named '$name'")
     }
     val colorId = id ?: newId()
+    if (id != null) {
+      // Moved to another material, a color may drop out of what a slot offers.
+      val after = colors().map { if (it.id == id) it.copy(materialId = request.materialId) else it }
+      stranded(id, after)?.let { throw InUseException("'$name' cannot change material: $it") }
+    }
     if (id == null) {
       db.optionsQueries.insertColor(colorId, name, hex, request.materialId, clock())
     } else {
@@ -78,8 +84,37 @@ class Options(
         throw InUseException("'${color.name}' is used by colorway '${row.name}' in ${projectName(row.project_id)}")
       }
     }
+    stranded(id, colors().filter { it.id != id })?.let { throw InUseException("'${color.name}' $it") }
     db.optionsQueries.deleteColor(id)
     return true
+  }
+
+  /**
+   * Why the color [id] is still needed, given the colors there would be [after] a change: it is
+   * some slot's default, or a colorway's choice, and the slot would no longer offer it. Null when
+   * nothing depends on it.
+   */
+  private fun stranded(id: String, after: List<Color>): String? {
+    fun projectName(projectId: String) = db.projectQueries.projectNameById(projectId).executeAsOneOrNull() ?: "a project"
+    for (row in db.optionsQueries.allOptionDocuments().executeAsList()) {
+      val options = Json.decodeFromString(optionList, row.document_json).filter { it.kind == OptionKind.COLOR }
+      val colorways = colorwaysOf(row.project_id)
+      for (option in options) {
+        if (option.offered(after).any { it.id == id }) continue
+        if (option.defaultColor == id) return "is the default of '${option.name}' in ${projectName(row.project_id)}; choose another default first"
+        colorways.firstOrNull { it.choices[option.name] == id }?.let { return "is used by colorway '${it.name}' in ${projectName(row.project_id)}" }
+      }
+    }
+    return null
+  }
+
+  /** The slot that is printed in material [id], said for a person, or null when none is. */
+  fun materialUse(id: String): String? {
+    for (row in db.optionsQueries.allOptionDocuments().executeAsList()) {
+      val option = Json.decodeFromString(optionList, row.document_json).firstOrNull { id in it.materials } ?: continue
+      return "slot '${option.slot}' of ${db.projectQueries.projectNameById(row.project_id).executeAsOneOrNull() ?: "a project"}"
+    }
+    return null
   }
 
   // Options
@@ -116,17 +151,24 @@ class Options(
 
     val slotNames = version.slots.map { it.name }.toSet()
     val jobNames = version.jobs.map { it.name }.toSet()
-    val colorIds = colors().map { it.id }.toSet()
+    val colors = colors()
+    val colorIds = colors.map { it.id }.toSet()
+    val materialIds = settings.materials().map { it.id }.toSet()
 
     val colorOptions = options.filter { it.kind == OptionKind.COLOR }
     for (option in colorOptions) {
       val slot = option.slot ?: throw InvalidException("color option '${option.name}' does not say which slot it fills")
       if (slot !in slotNames) throw InvalidException("option '${option.name}' fills slot '$slot', which this project does not have")
-      if (option.allowedColors.isEmpty()) throw InvalidException("option '${option.name}' offers no colors")
+      option.materials.duplicate { it }?.let { throw InvalidException("option '${option.name}' lists a material twice") }
+      (option.materials - materialIds).firstOrNull()?.let { throw InvalidException("option '${option.name}' is printed in a material that does not exist ($it)") }
       option.allowedColors.duplicate { it }?.let { throw InvalidException("option '${option.name}' lists a color twice") }
       (option.allowedColors - colorIds).firstOrNull()?.let { throw InvalidException("option '${option.name}' offers a color that does not exist ($it)") }
+      val offered = option.offered(colors).map { it.id }.toSet()
+      if (offered.isEmpty()) {
+        throw InvalidException(if (option.materials.isEmpty()) "option '${option.name}' offers no colors" else "option '${option.name}' offers no colors: its materials have none, or every one is left out")
+      }
       val default = option.defaultColor ?: throw InvalidException("option '${option.name}' needs a default color")
-      if (default !in option.allowedColors) throw InvalidException("option '${option.name}' has a default that is not among its colors")
+      if (default !in offered) throw InvalidException("option '${option.name}' has a default that is not among its colors")
     }
     colorOptions.duplicate { it.slot!! }?.let { throw InvalidException("two options both fill slot '$it'") }
 
@@ -188,10 +230,11 @@ class Options(
   /** Checks choices against options. With [complete], every option must be answered. */
   private fun validateChoices(choices: Map<String, String>, options: List<ProjectOption>, complete: Boolean) {
     val byName = options.associateBy { it.name }
+    val colors = colors()
     for ((optionName, value) in choices) {
       val option = byName[optionName] ?: throw InvalidException("there is no option named '$optionName'")
       when (option.kind) {
-        OptionKind.COLOR -> if (value !in option.allowedColors) throw InvalidException("'${option.name}' does not offer that color")
+        OptionKind.COLOR -> if (option.offered(colors).none { it.id == value }) throw InvalidException("'${option.name}' does not offer that color")
         OptionKind.SHAPE -> if (option.choices.none { it.name == value }) throw InvalidException("'${option.name}' has no choice '$value'")
       }
     }

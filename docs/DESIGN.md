@@ -725,3 +725,20 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Not done: on a project, every color is still offered for every slot
     in one row of chips, which will not scale to a shop's worth of
     colors.
+- **D76. A slot is printed in materials, and offers their colors**
+  (2026-12-30, owner's choice: "all, with exceptions"). Before, each slot
+  listed the colors it offered one by one, which does not scale to a
+  shop's worth of colors.
+  - A color option names the materials its slot is printed in. It offers
+    every color of them, including colors added to them later, less the
+    ones the project leaves out.
+  - Colors named one by one are still offered beside those, so options
+    made before this keep working untouched.
+  - The default, and every colorway's choice, must be among what is
+    offered. Leaving out a color a colorway uses is refused, naming it.
+  - A color that is merely offered can be deleted freely. One that is a
+    slot's default or a colorway's choice cannot be deleted, or moved to a
+    material the slot is not printed in, until that is changed.
+  - A material a slot is printed in cannot be deleted.
+  - What an option offers is worked out by one function in the shared
+    model, used by the server and the desktop app.
