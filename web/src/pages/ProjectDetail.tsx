@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { CircleCheck } from "lucide-react";
@@ -19,6 +19,7 @@ export function ProjectDetail() {
   const colors = useQuery({ queryKey: ["colors"], queryFn: api.colors });
   const recipes = useQuery({ queryKey: ["recipes"], queryFn: api.recipes });
   const [recipeRefusal, setRecipeRefusal] = useState<string | null>(null);
+  const recipeChanges = useRef(Promise.resolve());
   const check = useQuery({
     queryKey: ["project", id, "resolve", colorway],
     queryFn: () => api.resolve(id, colorway === DEFAULTS ? {} : { colorway }),
@@ -28,17 +29,21 @@ export function ProjectDetail() {
   if (project.error) return <Notice tone="danger">{project.error.message}</Notice>;
   if (!project.data || !colors.data || !recipes.data) return null;
 
-  const setRecipe = async (jobName: string, recipeId: string) => {
-    const next = { ...project.data.jobRecipes };
-    if (recipeId === "") delete next[jobName];
-    else next[jobName] = recipeId;
-    setRecipeRefusal(null);
-    try {
-      await api.saveJobRecipes(project.data.id, next);
-      await refresh();
-    } catch (e) {
-      setRecipeRefusal((e as Error).message);
-    }
+  // The server replaces every job's recipe at once, so each change starts from what the server
+  // holds now, and changes made in quick succession are applied one after another.
+  const setRecipe = (jobName: string, recipeId: string) => {
+    recipeChanges.current = recipeChanges.current.then(async () => {
+      setRecipeRefusal(null);
+      try {
+        const next = { ...(await api.project(id)).jobRecipes };
+        if (recipeId === "") delete next[jobName];
+        else next[jobName] = recipeId;
+        await api.saveJobRecipes(id, next);
+        await refresh();
+      } catch (e) {
+        setRecipeRefusal((e as Error).message);
+      }
+    });
   };
 
   const version = project.data.versions[project.data.versions.length - 1];

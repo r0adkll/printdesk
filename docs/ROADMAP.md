@@ -115,8 +115,18 @@ Progress (2026-12-29):
   of 34 presets sent (the two refused inherit from a built-in preset that
   Bambu Studio no longer ships), a second run sent nothing new, and the
   eight presets flattened by hand in the spike match what the tool sent.
-- Next in milestone 2: tokens page; web tests in the repo; deleting
-  colors, materials, recipes and printers.
+- Preset sync merged (pull request 8).
+- Web tests: `web/e2e`, a Playwright suite that starts a real server on an
+  empty data folder and walks one journey in a real browser, from sign-in
+  to a project that is ready to print and a second version of it. It uses
+  made-up slicer files and presets, never real ones. Seven tests; CI runs
+  them. They found a bug, now fixed: two recipes chosen in quick
+  succession could leave only the second.
+- The iOS compile now runs only when the shared modules or the build setup
+  change, and is skipped otherwise. It keeps the job name `ios`, which the
+  rules on `main` require.
+- Next in milestone 2: tokens page; deleting colors, materials, recipes
+  and printers.
 - Still open from milestone 1: purge volumes computed from colours (D31,
   waits on OQ2); Metro
   wiring in place of the hand-built graph (D39); a home in the model for project-level process
