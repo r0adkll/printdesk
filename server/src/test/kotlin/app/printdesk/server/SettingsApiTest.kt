@@ -46,6 +46,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
 
 class SettingsApiTest {
@@ -123,6 +125,24 @@ class SettingsApiTest {
     assertEquals(JsonPrimitive("0.2"), client.get("/api/v1/presets/${first.preset.id}/versions/1").read(PresetVersion.serializer()).flattened["layer_height"])
     assertEquals(JsonPrimitive("0.16"), client.get("/api/v1/presets/${first.preset.id}/versions/2").read(PresetVersion.serializer()).flattened["layer_height"])
     assertEquals(1, client.get("/api/v1/presets").read(ListSerializer(Preset.serializer())).size)
+  }
+
+  @Test
+  fun `a preset says which printers it is for, and a machine preset which names it answers to`() = withServer {
+    suspend fun save(kind: PresetKind, name: String, flattened: JsonObject) =
+      post("/api/v1/presets", SavePreset.serializer(), SavePreset(kind, name, "bambu", "2.9.2", doc("inherits" to "base"), flattened)).read(SavedPreset.serializer()).preset
+
+    val machine = save(PresetKind.MACHINE, "P1S - no AMS", buildJsonObject { put("inherits", "Bambu Lab P1S 0.4 nozzle"); put("compatible_printers", "ignored for machines") })
+    val tpu = save(PresetKind.FILAMENT, "TPU", buildJsonObject { put("compatible_printers", buildJsonArray { add("Bambu Lab P1S 0.4 nozzle"); add("Bambu Lab X1C 0.4 nozzle"); add("") }) })
+    val anywhere = save(PresetKind.PROCESS, "Draft", buildJsonObject { put("layer_height", "0.28") })
+
+    assertEquals(listOf("P1S - no AMS", "Bambu Lab P1S 0.4 nozzle"), machine.answersTo)
+    assertEquals(emptyList(), machine.compatiblePrinters)
+    assertEquals(listOf("Bambu Lab P1S 0.4 nozzle", "Bambu Lab X1C 0.4 nozzle"), tpu.compatiblePrinters)
+    assertEquals(emptyList(), tpu.answersTo)
+    assertEquals(emptyList(), anywhere.compatiblePrinters)
+    // The list says the same as the save did.
+    assertEquals(setOf(machine, tpu, anywhere), client.get("/api/v1/presets").read(ListSerializer(Preset.serializer())).toSet())
   }
 
   @Test

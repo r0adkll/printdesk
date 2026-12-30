@@ -508,3 +508,12 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   things (colors, materials, recipes, printers) stay. Stored files stay
   as well, because other projects and drafts may share the same bytes;
   nothing clears unused files yet, so disk use only grows.
+- **D65. Presets say which printers they are for** (2026-12-29). A filament
+  or process preset lists the machine presets it names in
+  `compatible_printers`; a machine preset answers to its own name and to
+  the built-in preset it was made from. When choosing a material's or
+  recipe's preset for a printer, the web app lists the ones made for that
+  printer first and sets the rest apart under "Made for other printers".
+  Nothing is hidden or refused: the slicer has the final say, and a preset
+  that names no printers fits any. The grouping itself has no browser
+  test.

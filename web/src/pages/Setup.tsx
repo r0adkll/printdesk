@@ -10,11 +10,29 @@ import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Se
 const NONE = "";
 const ofKind = (presets: Preset[], kind: PresetKind) => presets.filter((preset) => preset.kind === kind);
 
-function PresetSelect({ presets, kind, value, onChange, label }: { presets: Preset[]; kind: PresetKind; value: string; onChange: (id: string) => void; label: string }) {
+/**
+ * Whether a preset says it is for this printer. A preset that names no printers fits any; so does
+ * every preset when the printer has no machine preset to go by.
+ */
+function fits(preset: Preset, machine: Preset | undefined) {
+  if (!machine || preset.compatiblePrinters.length === 0) return true;
+  return preset.compatiblePrinters.some((name) => machine.answersTo.includes(name));
+}
+
+/** Presets of one kind. With a printer's machine preset, the ones made for it come first and the rest are set apart, not hidden. */
+function PresetSelect({ presets, kind, value, onChange, label, machine }: { presets: Preset[]; kind: PresetKind; value: string; onChange: (id: string) => void; label: string; machine?: Preset }) {
+  const all = ofKind(presets, kind);
+  const fitting = all.filter((preset) => fits(preset, machine));
+  const others = all.filter((preset) => !fits(preset, machine));
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="w-full min-w-0">
       <option value={NONE}>None</option>
-      {ofKind(presets, kind).map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+      {fitting.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+      {others.length > 0 && (
+        <optgroup label="Made for other printers">
+          {others.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+        </optgroup>
+      )}
     </Select>
   );
 }
@@ -69,6 +87,7 @@ function PerPrinter({ printers, presets, kind, value, onChange, what }: { printe
           <PresetSelect
             presets={presets}
             kind={kind}
+            machine={presets.find((preset) => preset.id === printer.machinePreset)}
             value={value[printer.id] ?? NONE}
             label={`${what} on ${printer.name}`}
             onChange={(id) => {
