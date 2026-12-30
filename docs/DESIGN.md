@@ -675,3 +675,29 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     can always be fetched again.
   - Wherever the catalog is shown, the attribution the server gives with
     its status is shown too.
+- **D73. A color's name is unique within its material, not across the
+  server** (2026-12-30, owner hit the old rule while adding colors by
+  material: two makers both sell a "Black"). Replaces the rule in D71 and
+  D72 that added the line to a taken name.
+  - The server refuses a second color of the same name only in the same
+    material (or, for colors with no material, among those). The refusal
+    names the material.
+  - The database had the old rule built into the color table, so this is
+    the first database upgrade: the table is made again without it and
+    the colors copied across. A test upgrades a first-release database.
+  - Colors from the catalog keep the maker's name. Ones added under the
+    old rule, such as "Black (PETG HF)", still count as their line's.
+  - Wherever a color is chosen, its material has to be shown beside it,
+    since the name alone no longer says which it is.
+- **D74. The desktop app browses the server's catalog** (2026-12-30).
+  Replaces the part of D71 that read Bambu's colors from Bambu Studio.
+  - "Add from the catalog" takes the whole width: makers on the left with
+    a search, the chosen maker's lines in the middle, the chosen line's
+    colors with ticks on the right. Kinds of plastic across the top narrow
+    the makers and their lines.
+  - It opens on Bambu Lab's PLA Basic when the catalog has it.
+  - The plan and the adding are the server's (D72); the app only shows
+    them. Bambu Studio's own color list is no longer read, so there is one
+    catalog and one way of adding.
+  - A server that has not fetched the catalog offers a button to; one
+    from before the catalog says the server needs updating.

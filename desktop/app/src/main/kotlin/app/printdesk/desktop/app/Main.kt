@@ -12,7 +12,6 @@ import app.printdesk.desktop.app.screens.MaterialsPresenter
 import app.printdesk.desktop.app.screens.MaterialsScreen
 import app.printdesk.desktop.app.screens.MaterialsUi
 import app.printdesk.desktop.app.screens.QueuePresenter
-import app.printdesk.desktop.bambuCatalog
 import app.printdesk.desktop.app.screens.QueueScreen
 import app.printdesk.desktop.app.screens.QueueUi
 import kotlinx.coroutines.withContext
@@ -83,7 +82,6 @@ interface AppGraph {
       apiFor = { HttpPrintdeskApi(it.server, it.token) },
       presetsFor = { HttpPrintdeskApi(it.server, it.token) },
       materialsFor = { HttpPrintdeskApi(it.server, it.token) },
-      catalog = { bambuCatalog() },
       library = { bambuStudioLibrary(home) },
       slicer = slicer,
       driver = driver,

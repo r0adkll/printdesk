@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.printdesk.desktop.CatalogLine
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.MaterialServer
 import app.printdesk.desktop.Dispatcher
@@ -32,8 +31,6 @@ class Services(
   val apiFor: (Connection) -> PrintdeskApi,
   val presetsFor: (Connection) -> PresetServer,
   val materialsFor: (Connection) -> MaterialServer,
-  /** Bambu's filament colors, as the slicer lists them. Throws [app.printdesk.desktop.SlicerNotFound] when there is no slicer. */
-  val catalog: () -> List<CatalogLine>,
   /** Reads the slicer's preset folders afresh. Throws [app.printdesk.desktop.SlicerNotFound] when there is no slicer. */
   val library: () -> PresetLibrary,
   val slicer: SlicerEngine,

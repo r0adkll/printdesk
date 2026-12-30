@@ -158,7 +158,7 @@ class AppTest {
     override fun colors() = colors.toList()
     override fun saveColor(id: String?, color: app.printdesk.model.SaveColor): app.printdesk.model.Color {
       if (!Regex("#[0-9A-Fa-f]{6}").matches(color.hex)) throw app.printdesk.desktop.ServerRefusal(422, "'${color.hex}' is not a color like #1B1B1D")
-      if (colors.any { it.id != id && it.name.equals(color.name, ignoreCase = true) }) throw app.printdesk.desktop.ServerRefusal(422, "there is already a color named '${color.name}'")
+      if (colors.any { it.id != id && it.materialId == color.materialId && it.name.equals(color.name, ignoreCase = true) }) throw app.printdesk.desktop.ServerRefusal(422, "there is already a color named '${color.name}'")
       val saved = app.printdesk.model.Color(id ?: "color-${++made}", color.name, color.hex.uppercase(), color.materialId)
       val at = colors.indexOfFirst { it.id == saved.id }
       if (at >= 0) colors[at] = saved else colors += saved
@@ -178,21 +178,53 @@ class AppTest {
     }
     override fun printers() = presets.printers.toList()
     override fun presets() = presets.presets()
-  }
 
-  private val bambu = listOf(
-    app.printdesk.desktop.CatalogLine("PLA Basic", listOf(app.printdesk.desktop.CatalogColor("Jade White", "#FFFFFF"), app.printdesk.desktop.CatalogColor("Black", "#000000"), app.printdesk.desktop.CatalogColor("Orange", "#FF6A13")), twoTone = 1),
-    app.printdesk.desktop.CatalogLine("PLA Matte", listOf(app.printdesk.desktop.CatalogColor("Charcoal", "#000000")), twoTone = 0),
-  )
+    /** The catalog: two makers, as the server would give them. */
+    private class Line(val line: app.printdesk.model.CatalogLine, val brandId: String, val shades: List<Pair<String, String>>, val leftOut: Int = 0)
+    private val catalog = listOf(
+      Line(app.printdesk.model.CatalogLine("l-basic", "Bambu Lab", "PLA Basic", "PLA", 3), "b-bambu", listOf("Black" to "#000000", "Jade White" to "#FFFFFF", "Orange" to "#FF6A13"), leftOut = 1),
+      Line(app.printdesk.model.CatalogLine("l-matte", "Bambu Lab", "PLA Matte", "PLA", 1), "b-bambu", listOf("Charcoal" to "#000000")),
+      Line(app.printdesk.model.CatalogLine("l-over", "Overture", "Overture PETG", "PETG", 1), "b-over", listOf("Space Gray" to "#5A5A5A")),
+    )
+    /** False stands for a server from before the catalog; [fetched] false for one that has not downloaded it. */
+    var hasCatalog = true
+    var fetched = true
+    private fun matching(type: String?, brand: String?) = catalog.filter { (type == null || it.line.type == type) && (brand == null || it.brandId == brand) }
+    override fun catalogStatus(): app.printdesk.model.CatalogStatus {
+      if (!hasCatalog) throw app.printdesk.desktop.ServerRefusal(404, "the server answered 404")
+      val has = if (fetched) catalog else emptyList()
+      return app.printdesk.model.CatalogStatus(if (fetched) "2026.12.29" else null, null, has.map { it.brandId }.distinct().size, has.size, has.sumOf { it.shades.size }, "Filament data from the Open Filament Database.")
+    }
+    override fun refreshCatalog(): app.printdesk.model.CatalogStatus { fetched = true; return catalogStatus() }
+    override fun catalogBrands(type: String?) = matching(type, null).groupBy { it.brandId }.map { (id, lines) -> app.printdesk.model.CatalogBrand(id, lines.first().line.brand, lines.size, lines.sumOf { it.shades.size }) }
+    override fun catalogTypes(brand: String?) = matching(null, brand).groupBy { it.line.type }.map { (type, lines) -> app.printdesk.model.CatalogType(type, lines.size) }.sortedByDescending { it.lines }
+    override fun catalogLines(brand: String?, type: String?, search: String?) = matching(type, brand).map { it.line }
+    private fun materialOf(line: Line) = if (line.line.brand == "Bambu Lab") "Bambu ${line.line.name}" else line.line.name
+    override fun catalogLine(id: String): app.printdesk.model.CatalogLinePlan {
+      val line = catalog.first { it.line.id == id }
+      val material = materials.firstOrNull { it.name == materialOf(line) }
+      return app.printdesk.model.CatalogLinePlan(
+        line.line, materialOf(line), material?.id,
+        line.shades.map { (name, hex) -> app.printdesk.model.CatalogLineColor(name, hex, name, colors.firstOrNull { it.name == name && material != null && it.materialId == material.id }?.id) },
+        printers().filter { material == null || it.id !in material.presets }.map { it.name }, line.leftOut,
+      )
+    }
+    override fun addCatalogColors(lineId: String, colors: List<String>): app.printdesk.model.AddedCatalogColors {
+      val line = catalog.first { it.line.id == lineId }
+      val plan = catalogLine(lineId)
+      val material = materials.firstOrNull { it.id == plan.materialId } ?: saveMaterial(null, app.printdesk.model.SaveMaterial(plan.materialName, line.line.type))
+      val added = plan.colors.filter { it.colorId == null && it.name in colors }.map { saveColor(null, app.printdesk.model.SaveColor(it.nameHere, it.hex, material.id)) }
+      return app.printdesk.model.AddedCatalogColors(material, added)
+    }
+  }
 
   private fun services(
     server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null,
-    materials: FakeMaterials = FakeMaterials(presets), catalog: () -> List<app.printdesk.desktop.CatalogLine> = { bambu },
+    materials: FakeMaterials = FakeMaterials(presets),
   ) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
     materialsFor = { materials },
-    catalog = catalog,
     library = library ?: slicer(),
     slicer = SlicerEngine { job, _, workDir ->
       if (failSlice) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
@@ -557,14 +589,17 @@ class AppTest {
   }
 
   @Test
-  fun `with no materials yet, Bambu's colors are offered, and one press adds a whole line`() = runComposeUiTest {
+  fun `with no materials yet the catalog opens on Bambu's PLA Basic, and one press adds a whole line`() = runComposeUiTest {
     val presets = FakePresets()
     val materials = FakeMaterials(presets)
     openMaterials(services(FakeServer(), presets = presets, materials = materials))
 
-    onNodeWithText("Add Bambu colors").assertExists()
+    onNodeWithText("Add colors from the catalog").assertExists()
+    onNodeWithContentDescription("Maker: Bambu Lab").assertExists()
+    onNodeWithContentDescription("Line: PLA Basic").assertExists()
     onNodeWithText("Adding makes a material named Bambu PLA Basic, of type PLA.").assertExists()
-    onNodeWithText("1 two-tone spool of this line is left out: a color here is one shade.").assertExists()
+    onNodeWithText("1 color of this line is left out: the catalog gives no single shade for it.").assertExists()
+    onNodeWithText("Filament data from the Open Filament Database. Release 2026.12.29.").assertExists()
     onNodeWithContentDescription("Ticked: Jade White").assertExists()
     shot("15-materials-catalog")
 
@@ -577,8 +612,7 @@ class AppTest {
     waitForIdle()
 
     assertEquals(listOf("Bambu PLA Basic" to "PLA"), materials.materials.map { it.name to it.type })
-    assertEquals(listOf("Jade White" to "#FFFFFF", "Black" to "#000000"), materials.colors.map { it.name to it.hex })
-    assertTrue(materials.colors.all { it.materialId == materials.materials.single().id })
+    assertEquals(listOf("Black" to "#000000", "Jade White" to "#FFFFFF"), materials.colors.map { it.name to it.hex })
     onNodeWithText("Added 2 colors to Bambu PLA Basic.").assertExists()
     // What is there now says so and cannot be added twice; the one left out can still follow.
     onNodeWithContentDescription("Already added: Black").assertExists()
@@ -587,16 +621,65 @@ class AppTest {
     onNodeWithContentDescription("Not ticked: Orange").performClick()
     waitForIdle()
     onNodeWithText("Add 1 color").assertIsEnabled()
-    onNodeWithContentDescription("Show Bambu PLA Basic").assertExists()
     shot("16-materials-catalog-added")
 
-    // Another line is a choice away.
-    onNodeWithContentDescription("Filament line").performClick()
-    waitForIdle()
-    onNodeWithText("PLA Matte · 1").performClick()
+    // Another line of the same maker is a click away.
+    onNodeWithContentDescription("Line: PLA Matte").performClick()
     waitForIdle()
     onNodeWithText("Adding makes a material named Bambu PLA Matte, of type PLA.").assertExists()
     onNodeWithContentDescription("Ticked: Charcoal").assertExists()
+
+    // And back among the materials, the new one is there.
+    onNodeWithText("‹ Materials").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Show Bambu PLA Basic").assertExists()
+    onNodeWithText("COLORS · 2").assertExists()
+  }
+
+  @Test
+  fun `makers are found by name and narrowed by kind of plastic, and a maker's lines follow`() = runComposeUiTest {
+    val presets = FakePresets()
+    openMaterials(services(FakeServer(), presets = presets))
+
+    onNodeWithContentDescription("Find a maker").performTextInput("over")
+    waitForIdle()
+    onNodeWithContentDescription("Maker: Bambu Lab").assertDoesNotExist()
+    onNodeWithContentDescription("Maker: Overture").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Line: Overture PETG").assertExists()
+    onNodeWithText("Adding makes a material named Overture PETG, of type PETG.").assertExists()
+    onNodeWithContentDescription("Ticked: Space Gray").assertExists()
+
+    // Narrowing to PLA leaves only the maker that makes it, and its lines.
+    onNodeWithContentDescription("Find a maker").performTextClearance()
+    onNodeWithText("PLA").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Maker: Overture").assertDoesNotExist()
+    onNodeWithContentDescription("Maker: Bambu Lab").assertExists()
+    onNodeWithContentDescription("Line: PLA Basic").assertExists()
+    shot("19-materials-catalog-narrowed")
+  }
+
+  @Test
+  fun `a server that has not fetched the catalog offers to, and one from before the catalog says so`() = runComposeUiTest {
+    val presets = FakePresets()
+    val materials = FakeMaterials(presets).apply { fetched = false }
+    openMaterials(services(FakeServer(), presets = presets, materials = materials))
+
+    onNodeWithContentDescription("Maker: Bambu Lab").assertDoesNotExist()
+    onNodeWithText("Fetch the catalog").performClick()
+    waitForIdle()
+    onNodeWithText("Fetched the catalog: 2 makers and 5 colors.").assertExists()
+    onNodeWithContentDescription("Maker: Bambu Lab").assertExists()
+
+    materials.hasCatalog = false
+    onNodeWithText("Reload").performClick()
+    waitForIdle()
+    onNodeWithText("This server is older than the app and has no filament catalog yet. Update the server, then reload.").assertExists()
+    // Materials still work without it.
+    onNodeWithText("‹ Materials").performClick()
+    waitForIdle()
+    onNodeWithText("Create material").assertExists()
   }
 
   @Test
@@ -659,6 +742,9 @@ class AppTest {
     val materials = FakeMaterials(presets)
     openMaterials(services(FakeServer(), presets = presets, materials = materials))
 
+    // With no materials the screen opens on the catalog; making one by hand is a step back.
+    onNodeWithText("‹ Materials").performClick()
+    waitForIdle()
     onNodeWithText("+ New material").performClick()
     waitForIdle()
     onNodeWithContentDescription("New material name").performTextInput("Overture PLA Pro")
@@ -687,34 +773,6 @@ class AppTest {
     onNodeWithText("Really delete?").performClick()
     waitForIdle()
     assertTrue(materials.materials.isEmpty())
-  }
-
-  @Test
-  fun `without the slicer there are no Bambu colors, and materials still work`() = runComposeUiTest {
-    val presets = FakePresets()
-    val materials = FakeMaterials(presets)
-    openMaterials(services(FakeServer(), presets = presets, materials = materials, catalog = { throw SlicerNotFound("Bambu Studio's list of filament colors was not found in /Applications/BambuStudio.app.") }))
-
-    onNodeWithText("Bambu Studio's list of filament colors was not found in /Applications/BambuStudio.app.").assertExists()
-    onNodeWithText("+ New material").performClick()
-    waitForIdle()
-    onNodeWithText("Create material").assertExists()
-  }
-
-  /** Runs only when asked: draws the catalog with the installed slicer's real color list, sending nothing anywhere. */
-  @Test
-  fun `the materials screen with the real slicer's colors, when asked for`() = runComposeUiTest {
-    if (System.getenv("PRINTDESK_REAL_HOME") == null) return@runComposeUiTest
-    val presets = FakePresets()
-    val services = services(FakeServer(), presets = presets, catalog = { app.printdesk.desktop.bambuCatalog() })
-    openMaterials(services)
-    shot("real-4-catalog")
-    services.commands.tryEmit(Command.Primary) // the toolbar's "Add N colors"
-    waitForIdle()
-    shot("real-5-catalog-added")
-    onNodeWithContentDescription("Show Bambu PLA Basic").performClick()
-    waitForIdle()
-    shot("real-6-material")
   }
 
   /** Runs only when pointed at a real home folder: draws the screen with the slicer's real presets, sending nothing anywhere. */

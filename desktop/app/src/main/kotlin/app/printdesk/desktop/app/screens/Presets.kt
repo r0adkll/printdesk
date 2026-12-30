@@ -441,7 +441,7 @@ private fun <T> Segments(options: List<Pair<T, String>>, chosen: T, onChoose: (T
 }
 
 @Composable
-private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
+internal fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
   val shape = RoundedCornerShape(14.dp)
   Text(
     label,

@@ -1,0 +1,16 @@
+-- Color names stop being unique across the whole server (D73): two materials can each have a
+-- "Black". SQLite cannot drop a column's UNIQUE, so the table is made again. Nothing refers to it
+-- by a foreign key; options and colorways hold color ids inside their own documents.
+CREATE TABLE color_remade (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL COLLATE NOCASE,
+  hex TEXT NOT NULL,
+  material_id TEXT REFERENCES material(id),
+  created_at INTEGER NOT NULL
+);
+
+INSERT INTO color_remade (id, name, hex, material_id, created_at) SELECT id, name, hex, material_id, created_at FROM color;
+
+DROP TABLE color;
+
+ALTER TABLE color_remade RENAME TO color;

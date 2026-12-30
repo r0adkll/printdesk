@@ -1,6 +1,13 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.AddCatalogColors
+import app.printdesk.model.AddedCatalogColors
 import app.printdesk.model.ApiError
+import app.printdesk.model.CatalogBrand
+import app.printdesk.model.CatalogLine
+import app.printdesk.model.CatalogLinePlan
+import app.printdesk.model.CatalogStatus
+import app.printdesk.model.CatalogType
 import app.printdesk.model.Color
 import app.printdesk.model.Material
 import app.printdesk.model.SaveColor
@@ -18,6 +25,7 @@ import app.printdesk.model.Project
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import java.net.URI
+import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -76,6 +84,22 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun saveMaterial(id: String?, material: SaveMaterial) = send(id?.let { "/materials/$it" } ?: "/materials", SaveMaterial.serializer(), material, Material.serializer(), put = id != null)
   override fun deleteMaterial(id: String) = delete("/materials/$id")
 
+  override fun catalogStatus() = get("/catalog", CatalogStatus.serializer())
+  override fun refreshCatalog(): CatalogStatus =
+    json.decodeFromString(CatalogStatus.serializer(), send(request("/catalog/refresh", Duration.ofSeconds(120)).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()))
+  override fun catalogBrands(type: String?) = get("/catalog/brands" + query("type" to type), ListSerializer(CatalogBrand.serializer()))
+  override fun catalogTypes(brand: String?) = get("/catalog/types" + query("brand" to brand), ListSerializer(CatalogType.serializer()))
+  override fun catalogLines(brand: String?, type: String?, search: String?) =
+    get("/catalog/lines" + query("brand" to brand, "type" to type, "search" to search), ListSerializer(CatalogLine.serializer()))
+  override fun catalogLine(id: String) = get("/catalog/lines/$id", CatalogLinePlan.serializer())
+  override fun addCatalogColors(lineId: String, colors: List<String>) =
+    send("/catalog/lines/$lineId/colors", AddCatalogColors.serializer(), AddCatalogColors(colors), AddedCatalogColors.serializer())
+
+  private fun query(vararg pairs: Pair<String, String?>): String {
+    val set = pairs.filter { !it.second.isNullOrBlank() }
+    return if (set.isEmpty()) "" else set.joinToString("&", "?") { (key, value) -> "$key=" + URLEncoder.encode(value, Charsets.UTF_8) }
+  }
+
   private fun delete(path: String) {
     send(request(path).DELETE().build(), HttpResponse.BodyHandlers.ofString())
   }
@@ -86,7 +110,7 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
     return json.decodeFromString(serializer, send(request, HttpResponse.BodyHandlers.ofString()))
   }
 
-  private fun request(path: String) = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(60)).header("Authorization", "Bearer $token")
+  private fun request(path: String, wait: Duration = Duration.ofSeconds(60)) = HttpRequest.newBuilder(URI.create(base + path)).timeout(wait).header("Authorization", "Bearer $token")
 
   private fun <T> get(path: String, serializer: KSerializer<T>): T =
     json.decodeFromString(serializer, send(request(path).GET().build(), HttpResponse.BodyHandlers.ofString()))
