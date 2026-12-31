@@ -47,7 +47,14 @@ compose.desktop {
       // The packaged runtime holds only the Java modules named here. java.net.http is the server
       // client; without it the app starts but cannot connect.
       modules("java.instrument", "java.net.http", "jdk.unsupported")
-      macOS { bundleID = "app.printdesk.desktop" }
+      // Not signed unless the building Mac's own Gradle properties ask for it: docs/DEPLOY.md.
+      macOS {
+        bundleID = "app.printdesk.desktop"
+        appCategory = "public.app-category.utilities"
+        // The oldest macOS there is for Apple silicon, and what the bundled Java and Skia are built for.
+        minimumSystemVersion = "11.0"
+        // iconFile goes here once there is an icon.
+      }
     }
   }
 }

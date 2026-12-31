@@ -278,7 +278,7 @@ class AppTest {
 
   private fun services(
     server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null,
-    materials: FakeMaterials = FakeMaterials(presets), warnings: List<String> = emptyList(),
+    materials: FakeMaterials = FakeMaterials(presets), warnings: List<String> = emptyList(), vault: TokenVault = FakeVault(),
   ) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
@@ -290,7 +290,7 @@ class AppTest {
       SlicedJob(job.copy(warnings = warnings), File(workDir, "${job.jobName}.gcode.3mf"), if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
     },
     driver = sent,
-    store = ConnectionStore(File(root, "connection.json")),
+    store = ConnectionStore(File(root, "connection.json"), vault),
     workRoot = File(root, "work"),
     // Inline, so a screen has settled by the time the test looks at it.
     io = Dispatchers.Unconfined,
@@ -328,6 +328,31 @@ class AppTest {
     onNodeWithText("the server did not accept the token").assertExists()
     assertNull(services.store.load())
     shot("2-connect-refused")
+  }
+
+  @Test
+  fun `a token the vault will not take is said on the connect screen, and is not put in the file`() = runComposeUiTest {
+    val services = services(FakeServer(), vault = FakeVault().apply { refuse = "the macOS Keychain did not keep the API token" })
+    start(services)
+    connect()
+
+    onNodeWithText("The connection could not be saved: the macOS Keychain did not keep the API token").assertExists()
+    onNodeWithText("Connect").assertIsEnabled()
+    assertNull(services.session)
+    assertEquals(false, File(root, "connection.json").exists())
+    shot("2-connect-not-saved")
+  }
+
+  @Test
+  fun `a token that cannot be read leaves the server's address to connect to again`() = runComposeUiTest {
+    val vault = FakeVault()
+    val services = services(FakeServer(), vault = vault)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    vault.refuse = "the Keychain is locked"
+    start(services)
+
+    onNodeWithText("Connect to Printdesk").assertExists()
+    onNodeWithText("https://printdesk.test").assertExists()
   }
 
   @Test
@@ -1434,9 +1459,11 @@ class AppTest {
   @Test
   fun `the connection file can be read only by its owner`() {
     val file = File(root, "x/connection.json")
-    ConnectionStore(file).save(Connection("https://printdesk.test", "pd_secret"))
-
-    assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
+    for (vault in listOf(null, FakeVault())) {
+      file.delete()
+      ConnectionStore(file, vault).save(Connection("https://printdesk.test", "pd_secret"))
+      assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
+    }
   }
 }
 

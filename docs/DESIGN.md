@@ -481,6 +481,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - The connection is kept in
     `~/Library/Application Support/Printdesk/connection.json`, readable
     only by its owner. The macOS Keychain would be better and is not done.
+    (2026-12-31: done; the token has moved to the Keychain, see D91.)
   - Presenters and screens are written by hand, without Circuit's code
     generation, to keep KSP out of the build for now.
   - Tests drive the whole app off-screen with stand-ins for the server,
@@ -956,3 +957,24 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     changed by the next time.
   - A job already sent opens again without the check.
   - What sending does is unchanged, the check of the file (D87) included.
+- **D91. The API token is kept in the macOS Keychain** (2026-12-31, owner's
+  choice of the system's `security` tool). Changes D62, which kept it in the
+  connection file.
+  - The connection file keeps only the server's address, and is still
+    readable only by its owner. The token is a Keychain item of the service
+    `app.printdesk.desktop`, under the server's address.
+  - The token is given to the tool on its standard input, never as an
+    argument, since every program can see those. A token or address the tool
+    would misread (a double quote, a backslash, a line break) is refused.
+  - A token found in the file at launch is moved: written to the Keychain,
+    read back, and only then taken out of the file. If that fails the file
+    is left alone, the token is used, and the next launch tries again.
+  - Disconnecting deletes the token, then the file.
+  - If the Keychain will not take a new token, connecting fails and says
+    why. The token is not put in the file instead.
+  - Without a Keychain (another system, or no `security` tool) the token
+    stays in the file, as before.
+  - Its limit: this keeps the token out of a plain file, and so out of
+    backups, synced folders and files that get shared. Any program running
+    as the same user can still ask the Keychain for it, without a prompt.
+    Tying it to the app's own signature is a later option.

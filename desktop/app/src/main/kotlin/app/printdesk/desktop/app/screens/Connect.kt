@@ -50,7 +50,7 @@ data object ConnectScreen : Screen {
 class ConnectPresenter(private val navigator: Navigator, private val services: Services) : Presenter<ConnectScreen.State> {
   @Composable
   override fun present(): ConnectScreen.State {
-    var server by remember { mutableStateOf(services.store.load()?.server.orEmpty()) }
+    var server by remember { mutableStateOf(services.store.server().orEmpty()) }
     var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -82,11 +82,19 @@ class ConnectPresenter(private val navigator: Navigator, private val services: S
                     "Could not reach $address: ${e.message ?: e::class.simpleName}"
                   }
                 }
+                // A connection that cannot be kept is not used either: the token has nowhere safe to be.
+                val unsaved = problem ?: withContext(services.io) {
+                  try {
+                    services.store.save(connection)
+                    null
+                  } catch (e: Exception) {
+                    "The connection could not be saved: ${e.message ?: e::class.simpleName}"
+                  }
+                }
                 busy = false
-                if (problem != null) {
-                  error = problem
+                if (unsaved != null) {
+                  error = unsaved
                 } else {
-                  services.store.save(connection)
                   services.session = opened
                   navigator.resetRoot(ProjectsScreen)
                 }

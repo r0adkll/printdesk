@@ -200,7 +200,7 @@ class MaterialsPresenter(private val navigator: Navigator, private val services:
           Command.Primary -> services.chrome.act()
           Command.Presets -> navigator.resetRoot(PresetsScreen)
           Command.Disconnect -> {
-            services.store.forget()
+            withContext(services.io) { services.store.forget() }
             services.session = null
             navigator.resetRoot(ConnectScreen)
           }
