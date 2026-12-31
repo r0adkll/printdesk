@@ -278,7 +278,7 @@ class AppTest {
 
   private fun services(
     server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null,
-    materials: FakeMaterials = FakeMaterials(presets),
+    materials: FakeMaterials = FakeMaterials(presets), warnings: List<String> = emptyList(),
   ) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
@@ -287,7 +287,7 @@ class AppTest {
     library = library ?: slicer(),
     slicer = SlicerEngine { job, _, workDir ->
       if (failSlice) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
-      SlicedJob(job, File(workDir, "${job.jobName}.gcode.3mf"), if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
+      SlicedJob(job.copy(warnings = warnings), File(workDir, "${job.jobName}.gcode.3mf"), if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
     },
     driver = sent,
     store = ConnectionStore(File(root, "connection.json")),
@@ -556,13 +556,98 @@ class AppTest {
     onNodeWithText("Slice 2 jobs").performClick()
     waitForIdle()
 
-    onAllNodesWithTextCompat("Open in Bambu Connect")[0].performClick()
-    waitForIdle()
+    sendThroughCheck(0)
 
     assertEquals(listOf("Case and lid"), sent.jobs)
     onNodeWithText("Open again").assertExists()
     onNodeWithText("In Bambu Connect, choose the printer and start it there.").assertExists()
     shot("7-sent")
+  }
+
+  /** Presses the hand-off of the job at [index] among those not sent, ticks every filament, and confirms. */
+  private fun ComposeUiTest.sendThroughCheck(index: Int) {
+    onAllNodesWithTextCompat("Open in Bambu Connect")[index].performClick()
+    waitForIdle()
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    // The dialog is the newest layer, so its button is the last with this label.
+    onAllNodesWithTextCompat("Open in Bambu Connect").onLast().performClick()
+    waitForIdle()
+  }
+
+  @Test
+  fun `a job is sent only after each filament is ticked as loaded, and a sent one opens again at once`() = runComposeUiTest {
+    val sent = Sent()
+    val services = services(FakeServer(), sent, warnings = listOf("Purge volumes are placeholders."))
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+
+    // The second job's parts were placed again, so its check has every kind of line.
+    onAllNodesWithTextCompat("Open in Bambu Connect")[1].performClick()
+    waitForIdle()
+    val confirm = { onAllNodesWithTextCompat("Open in Bambu Connect").onLast() }
+    onNodeWithText("Before you send Inserts").assertExists()
+    onNodeWithText("Sliced for P2S · 25m · 143.3 g").assertExists()
+    // Both lines are on the page behind as well: the warning once for each job, the other under its row.
+    assertEquals(3, onAllNodesWithTextCompat("Purge volumes are placeholders.").fetchSemanticsNodes().size)
+    assertEquals(2, onAllNodesWithTextCompat("Parts were placed again to fit this printer.").fetchSemanticsNodes().size)
+    onNodeWithText("Which printer it goes to is chosen in Bambu Connect.").assertExists()
+    onNodeWithContentDescription("Not loaded: 1, Black").assertExists()
+    onNodeWithContentDescription("Not loaded: 2, Gold").assertExists()
+    confirm().assertIsNotEnabled()
+
+    // One tick is not enough; both are, and taking one back is not again.
+    onNodeWithContentDescription("Not loaded: 1, Black").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Loaded: 1, Black").assertIsSelected()
+    confirm().assertIsNotEnabled()
+    shot("21-preflight")
+    onNodeWithContentDescription("Not loaded: 2, Gold").performClick()
+    waitForIdle()
+    confirm().assertIsEnabled()
+    onNodeWithContentDescription("Loaded: 1, Black").performClick()
+    waitForIdle()
+    confirm().assertIsNotEnabled()
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    confirm().assertIsEnabled()
+
+    // Cancelling sends nothing, and the ticks are gone the next time.
+    onNodeWithText("Cancel").performClick()
+    waitForIdle()
+    onNodeWithText("Before you send Inserts").assertDoesNotExist()
+    assertEquals(emptyList(), sent.jobs)
+    onAllNodesWithTextCompat("Open in Bambu Connect")[1].performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Not loaded: 1, Black").assertExists()
+    confirm().assertIsNotEnabled()
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    confirm().performClick()
+    waitForIdle()
+    onNodeWithText("Before you send Inserts").assertDoesNotExist()
+    assertEquals(listOf("Inserts"), sent.jobs)
+
+    // Sent once, it opens again without the check, here and in the queue.
+    onNodeWithText("Open again").performClick()
+    waitForIdle()
+    assertEquals(listOf("Inserts", "Inserts"), sent.jobs)
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onNodeWithText("Open again").performClick()
+    waitForIdle()
+    assertEquals(listOf("Inserts", "Inserts", "Inserts"), sent.jobs)
+    // A job not sent yet is checked in the queue too.
+    onNodeWithText("Open in Bambu Connect").performClick()
+    waitForIdle()
+    onNodeWithText("Before you send Case and lid").assertExists()
+    onNodeWithText("Close").performClick()
+    waitForIdle()
+    assertEquals(3, sent.jobs.size)
   }
 
   @Test
@@ -588,8 +673,7 @@ class AppTest {
     onNodeWithText("2 jobs · 4h 18m · 286.5 g").assertExists()
     onNodeWithText("2 jobs · 4h 18m of printing · 286.5 g").assertExists()
     assertEquals(2, onAllNodesWithTextCompat("PLA Basic · Body").fetchSemanticsNodes().size)
-    onAllNodesWithTextCompat("Open in Bambu Connect")[1].performClick()
-    waitForIdle()
+    sendThroughCheck(1)
     assertEquals(listOf("Case and lid"), sent.jobs)
     onNodeWithText("Sent").assertExists()
     onNodeWithText("Open again").assertExists()
@@ -634,8 +718,7 @@ class AppTest {
     waitForIdle()
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
-    onAllNodesWithTextCompat("Open in Bambu Connect")[0].performClick()
-    waitForIdle()
+    sendThroughCheck(0)
     // The stand-in slicer writes no files; a real one would have left these.
     services.queue.forEach { it.sliced.file.apply { parentFile.mkdirs(); writeText("gcode") } }
 

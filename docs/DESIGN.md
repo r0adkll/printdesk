@@ -944,3 +944,15 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     sent, as always (D87).
   - Clearing the cache folder clears the queue with it, which is right:
     the files it pointed at are gone.
+- **D90. A job is checked before it is handed to the printer app**
+  (2026-12-31). Builds the manual spool check D23 asked for.
+  - Sending a job for the first time, from its project or from the queue,
+    opens a dialog: the printer it was sliced for, its time and grams, each
+    filament in the printer's order, and any warnings.
+  - Each filament is ticked by hand once it is loaded, or all at once. The
+    job can be sent only when every one is ticked.
+  - Nothing is read from the printer; the ticks are the person's word. They
+    are forgotten when the dialog closes, because what is loaded may have
+    changed by the next time.
+  - A job already sent opens again without the check.
+  - What sending does is unchanged, the check of the file (D87) included.
