@@ -921,3 +921,14 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - A sliced file is made read-only, so that a program which opens it
     cannot simply save over it. The hash is what is relied on; this only
     makes the accident less likely.
+- **D88. A run's choices stay put** (2026-12-31, owner: a printer
+  changed before slicing again "didn't seem to take"). Adds to D79, D83.
+  - The printer picker stays on a job after it is sliced. Choosing
+    another printer puts the slice aside, as changing a color does, and
+    the job is sliced for the new one.
+  - A project's colorway, its run's own answers and its printers are
+    remembered while the app runs, so going to the queue and back loses
+    nothing. They are not kept between launches.
+  - A slice still running when a choice changes is not shown as the new
+    choice's result. What it made is in the queue under what it was
+    asked for.

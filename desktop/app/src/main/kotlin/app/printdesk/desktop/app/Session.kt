@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 /** A sliced job and where it came from. */
 data class QueuedJob(val projectId: String, val project: String, val colorway: String?, val sliced: SlicedJob, val sent: Boolean)
 
+/** What was last chosen for a project's run: kept while the app runs, so that leaving the project and coming back loses nothing. */
+data class RunChoices(val colorway: String? = null, val picks: Map<String, String> = emptyMap(), val printers: Map<String, String> = emptyMap())
+
 /** A menu command, with the shortcut shown beside it. */
 enum class Command { Reload, Back, Disconnect, Presets, Primary }
 
@@ -53,6 +56,9 @@ class Services(
 
   /** Sliced jobs waiting to be handed to a printer. Kept while the app runs, whatever screen is in front. */
   val queue = mutableStateListOf<QueuedJob>()
+
+  /** Each project's run as last chosen, by project id. */
+  val runChoices = mutableMapOf<String, RunChoices>()
 
   /** The projects last listed, for the sidebar. */
   var recent: List<Project> by mutableStateOf(emptyList())

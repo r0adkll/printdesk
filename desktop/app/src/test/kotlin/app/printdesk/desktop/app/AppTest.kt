@@ -472,6 +472,32 @@ class AppTest {
     waitForIdle()
     assertEquals(mapOf("Inserts" to "p1s"), server.packaged.last().printers)
 
+    // The choice is still there after a look at the queue.
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("your pick").assertExists()
+    assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s")), server.resolved)
+
+    // Sliced, the printer can still be changed: that puts the slice aside and the job is sliced for the other.
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    assertEquals(2, onAllNodesWithTextCompat("Open in Bambu Connect").fetchSemanticsNodes().size)
+    onNodeWithContentDescription("Printer for Case and lid").performClick()
+    waitForIdle()
+    onAllNodesWithTextCompat("P1S").onLast().performClick()
+    waitForIdle()
+    assertEquals(0, onAllNodesWithTextCompat("Open in Bambu Connect").fetchSemanticsNodes().size)
+    assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s", "Case and lid" to "p1s")), server.resolved)
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    assertEquals(mapOf("Inserts" to "p1s", "Case and lid" to "p1s"), server.packaged.last().printers)
+    onNodeWithContentDescription("Printer for Case and lid").performClick()
+    waitForIdle()
+    onNodeWithText("Let the server pick").performClick()
+    waitForIdle()
+
     // Back to the server's pick.
     onNodeWithContentDescription("Colorway: Royal").performClick()
     waitForIdle()
@@ -480,6 +506,7 @@ class AppTest {
     onNodeWithText("Let the server pick").performClick()
     waitForIdle()
     assertEquals(ResolveRequest(colorway = "cw1"), server.resolved)
+    assertEquals(RunChoices(colorway = "cw1"), services.runChoices["p1"])
   }
 
   @Test
