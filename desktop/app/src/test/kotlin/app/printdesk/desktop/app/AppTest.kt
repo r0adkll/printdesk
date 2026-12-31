@@ -443,13 +443,15 @@ class AppTest {
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
     // Left alone, the server picks, and the control says which it picked.
-    assertEquals(2, onAllNodesWithTextCompat("Auto · P2S  ▾").fetchSemanticsNodes().size)
+    assertEquals(2, onAllNodesWithTextCompat("P2S  ▾").fetchSemanticsNodes().size)
+    assertEquals(2, onAllNodesWithTextCompat("picked for you").fetchSemanticsNodes().size)
 
     onNodeWithContentDescription("Printer for Inserts").performClick()
     waitForIdle()
     onNodeWithText("P1S").performClick()
     waitForIdle()
     assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s")), server.resolved)
+    onNodeWithText("your pick").assertExists()
     shot("19-pick-printer")
     onNodeWithText("Slice 2 jobs").performClick()
     waitForIdle()
@@ -460,7 +462,7 @@ class AppTest {
     waitForIdle()
     onNodeWithContentDescription("Printer for Inserts").performClick()
     waitForIdle()
-    onNodeWithText("Auto · P2S").performClick()
+    onNodeWithText("Let the server pick").performClick()
     waitForIdle()
     assertEquals(ResolveRequest(colorway = "cw1"), server.resolved)
   }
