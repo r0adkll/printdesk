@@ -1077,3 +1077,6 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - The owner ran the probe against a P2S in its normal cloud-connected mode:
     it gave its full status, two AMS units included, without Developer Mode.
     The P1-series has not been tried, nor has this change on a real printer.
+    2026-12-31: the web app has a Machines page. It lists machines under their
+    printers, each with its state and loaded spools (read on opening the page
+    and on Refresh, never on a timer), and adds, tests, edits and deletes them.

@@ -39,6 +39,8 @@ fs.writeFileSync(
 const env = {
   ...process.env, PRINTDESK_DATA_DIR: dataDir, PRINTDESK_PORT: process.argv[2], PRINTDESK_SNAPSHOT_AT: "off", PRINTDESK_OIDC_ISSUER: "",
   PRINTDESK_CATALOG_URL: `file://${catalog}`,
+  // TEST ONLY: a fixed, public key so the server can handle machines. Never use it for real data.
+  PRINTDESK_SECRET_KEY: Buffer.from("printdesk-e2e-test-only-key-0000").toString("base64"),
 };
 const token = execFileSync(binary, ["create-token", "e2e"], { env, stdio: ["ignore", "pipe", "ignore"] }).toString().trim().split("\n").pop();
 fs.writeFileSync(path.join(here, ".token"), token);
