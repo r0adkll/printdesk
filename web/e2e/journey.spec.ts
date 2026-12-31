@@ -198,7 +198,7 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
   const large = (await dialog.getByRole("img", { name: /^Model of / }).boundingBox())!;
   expect(large.width * large.height).toBeGreaterThan(inline.width * inline.height * 2);
   // As many pixels as it covers, up to the cap on the long side, so it is not a small bitmap stretched.
-  await expect.poll(() => model3d.evaluate((element) => (element as HTMLCanvasElement).width)).toBe(Math.min(1600, Math.round(large.width)));
+  await expect.poll(() => model3d.evaluate((element) => (element as HTMLCanvasElement).width)).toBe(Math.min(3200, Math.round(large.width)));
   await expect.poll(async () => (await drawn()).filled).toBeGreaterThan(20000);
   const unturned = await drawn();
   await page.mouse.move(large.x + large.width / 2, large.y + large.height / 2);
@@ -240,6 +240,45 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
   await expect(body.getByRole("checkbox", { name: "Purple" })).toBeChecked();
   await part("Slot Logo").click();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+// Its own describe, so that only this test sees a high-density screen.
+test.describe("the 3D view on a high-density screen", () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test("is drawn sharp at rest and lighter while it is dragged", async ({ page }) => {
+    await signedIn(page, "/projects");
+    await page.getByRole("link", { name: /Pocket Case/ }).click();
+    const ready = page.locator("section[aria-labelledby=ready]");
+    await ready.getByRole("button", { name: "3D" }).click();
+    await ready.getByRole("button", { name: "Expand" }).click();
+    const model = page.getByRole("dialog", { name: "3D model" }).getByRole("img", { name: /^Model of / });
+    /** The bitmap's width now, and what it would be with 2 pixels to the point and [most] along the long side. */
+    const widths = (most: number) => model.evaluate((element, most) => {
+      const canvas = element as HTMLCanvasElement;
+      return { drawn: canvas.width, wanted: Math.round(canvas.clientWidth * Math.min(2, most / Math.max(canvas.clientWidth, canvas.clientHeight))) };
+    }, most);
+    const isDrawnAt = (most: number) => expect.poll(async () => { const { drawn, wanted } = await widths(most); return drawn - wanted; }).toBe(0);
+
+    await expect(model).toBeVisible();
+    await isDrawnAt(3200);
+    const box = (await model.boundingBox())!;
+    // The window is small enough that sharp is twice the size on screen, and more than is drawn while moving.
+    expect((await widths(3200)).drawn).toBe(Math.round(box.width * 2));
+    expect((await widths(3200)).drawn).toBeGreaterThan(1600);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 10, { steps: 4 });
+    await isDrawnAt(1600);
+    // Held still is not at rest: well past the delay, it is still the lighter drawing.
+    await page.waitForTimeout(500);
+    const held = await widths(1600);
+    expect(held.drawn).toBe(held.wanted);
+    expect(await model.boundingBox()).toEqual(box);
+    await page.mouse.up();
+    await isDrawnAt(3200);
+    if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-model-sharp.png`, scale: "device" });
+  });
 });
 
 test("setup: printers, materials and recipes take the project to ready", async ({ page, request }) => {

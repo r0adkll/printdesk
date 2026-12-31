@@ -995,6 +995,10 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     the view. The close button, Escape or a click outside puts it back.
   - The canvas is drawn at its size on screen, at up to 2 pixels to the point
     and at most 1600 along its long side, as drawing is done in script.
+  - 2026-12-31: the 1600 limit now holds only while the model is dragged or
+    zoomed. 150 ms after it comes to rest it is drawn once more at up to 3200
+    along the long side, still at most 2 pixels to the point, so it is sharp
+    on a high-density screen.
 - **D94. The web app uses the desktop app's icon** (2026-12-31, owner's
   request; replaces the last point of D92).
   - `web/public/favicon.svg` is the swatch fan cropped to its body, with no

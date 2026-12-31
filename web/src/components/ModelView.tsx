@@ -7,8 +7,11 @@ import { api } from "@/lib/api";
 import { decodeMesh, Solid } from "@/lib/solid";
 
 const START = { yaw: 0.6, pitch: 0.55, zoom: 1 };
-/** The most pixels drawn along the canvas's long side; drawing is done here in script, so it is kept in bounds. */
-const MOST_PIXELS = 1600;
+// The most pixels drawn along the canvas's long side. Drawing is done here in script, so while the
+// model is moving it is kept low; once it has rested it is drawn once more, sharp (D93).
+const MOVING_PIXELS = 1600;
+const RESTING_PIXELS = 3200;
+const REST_MS = 150;
 
 type View = typeof START;
 
@@ -84,28 +87,50 @@ export function ModelView({ projectId, jobs, colors, stamp, className }: { proje
 function Canvas({ solid, colors, view, onView, label }: { solid: Solid; colors: Record<string, string | undefined>; view: View; onView: React.Dispatch<React.SetStateAction<View>>; label: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  // While the pointer holds the model it is not at rest, even when nothing moves.
+  const [held, setHeld] = useState(false);
+  const release = () => { drag.current = null; setHeld(false); };
 
-  // Drawn again whenever the model, the view, a color or the canvas's size on screen changes. The
-  // observer reports once as soon as it starts watching, which is the first drawing.
+  // Drawn again whenever the model, the view, a color or the canvas's size on screen changes: at
+  // once and cheaply, then sharply if nothing else has changed for a moment. The observer reports
+  // once as soon as it starts watching, which is the first drawing.
   const shades = solid.slots.map((slot) => colors[slot]).join(",");
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
-    const draw = () => {
-      const long = Math.max(element.clientWidth, element.clientHeight);
-      const scale = Math.min(2, window.devicePixelRatio || 1, MOST_PIXELS / long);
-      const width = Math.round(element.clientWidth * scale);
-      const height = Math.round(element.clientHeight * scale);
-      if (width === 0 || height === 0) return;
+    let timer: number | undefined;
+    let frame: number | undefined;
+    const sizeFor = (most: number) => {
+      const scale = Math.min(2, window.devicePixelRatio || 1, most / Math.max(element.clientWidth, element.clientHeight));
+      return { width: Math.round(element.clientWidth * scale), height: Math.round(element.clientHeight * scale) };
+    };
+    const draw = ({ width, height }: { width: number; height: number }) => {
+      if (!(width > 0 && height > 0)) return;
       element.width = width;
       element.height = height;
       const rgb = solid.slots.map((slot) => parseInt((colors[slot] ?? "#8A8F98").replace("#", ""), 16));
       element.getContext("2d")?.putImageData(new ImageData(solid.render(width, height, view.yaw, view.pitch, view.zoom, rgb), width, height), 0, 0);
     };
-    const watch = new ResizeObserver(draw);
+    const cancel = () => {
+      window.clearTimeout(timer);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+    const redraw = () => {
+      cancel();
+      const moving = sizeFor(MOVING_PIXELS);
+      draw(moving);
+      if (held) return;
+      timer = window.setTimeout(() => {
+        frame = requestAnimationFrame(() => {
+          const sharp = sizeFor(RESTING_PIXELS);
+          if (sharp.width !== moving.width || sharp.height !== moving.height) draw(sharp);
+        });
+      }, REST_MS);
+    };
+    const watch = new ResizeObserver(redraw);
     watch.observe(element);
-    return () => watch.disconnect();
-  }, [solid, view, shades]);
+    return () => { watch.disconnect(); cancel(); };
+  }, [solid, view, shades, held]);
 
   // The wheel zooms the model, not the page; that needs a listener that is allowed to say so.
   useEffect(() => {
@@ -119,8 +144,9 @@ function Canvas({ solid, colors, view, onView, label }: { solid: Solid; colors: 
   return (
     <canvas
       ref={canvas} role="img" aria-label={label} className="absolute inset-0 size-full cursor-grab touch-none active:cursor-grabbing"
-      onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); }}
-      onPointerUp={() => { drag.current = null; }}
+      onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY }; setHeld(true); e.currentTarget.setPointerCapture(e.pointerId); }}
+      onPointerUp={release}
+      onLostPointerCapture={release}
       onPointerMove={(e) => {
         const from = drag.current;
         if (!from) return;
