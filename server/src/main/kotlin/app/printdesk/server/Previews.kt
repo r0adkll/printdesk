@@ -1,6 +1,8 @@
 package app.printdesk.server
 
 import app.printdesk.model.Job
+import app.printdesk.model.MeshPack
+import app.printdesk.model.MeshPart
 import app.printdesk.model.Project
 import app.printdesk.model.ResolveRequest
 import app.printdesk.threemf.PartMesh
@@ -48,6 +50,16 @@ class Previews(private val files: FileStore, private val options: Options) {
     val drawing = (face?.let { drawing(version.templateFile, job, it) } ?: bestFace(version.templateFile, job)) ?: return null
     val colors = options.resolve(project, request).slots.associate { it.slotId to it.color?.hex }
     return png(drawing, drawing.slotIds.map { parse(colors[it] ?: UNSET) })
+  }
+
+  /** The geometry of [jobId], a part at a time with the slot it fills, packed for a client to draw (D84). Null when there is none. */
+  fun mesh(project: Project, jobId: String): ByteArray? {
+    val version = project.versions.last()
+    val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
+    val archive = ZipIo.read(files.get(version.templateFile) ?: return null)
+    val slotOfPart = job.parts.associate { (it.objectId to it.partId) to it.slotId }
+    val parts = ThreeMfMeshes.read(archive, job.parts.map { it.objectId }.toSet()).mapNotNull { mesh -> slotOfPart[mesh.objectId to mesh.partId]?.let { MeshPart(it, mesh.vertices, mesh.triangles) } }
+    return if (parts.isEmpty()) null else MeshPack.encode(parts)
   }
 
   /** The job and face that show the most slots: the picture that best stands for the project. */

@@ -517,6 +517,14 @@ fun Application.printdesk(graph: ServerGraph) {
           call.respondBytes(png, ContentType.Image.PNG)
         }
 
+        // A job's geometry with the slot of each part, for a client that draws it in three dimensions (D84).
+        get("/projects/{id}/jobs/{job}/mesh") {
+          val project = call.project(graph) ?: return@get
+          val pack = graph.previews.mesh(project, call.parameters["job"].orEmpty())
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("there is no geometry for that job"))
+          call.respondBytes(pack, ContentType.Application.OctetStream)
+        }
+
         // What the desktop app asks for before slicing: the job file and which presets to load with it.
         post("/projects/{id}/jobs/{job}/package") {
           val project = call.project(graph) ?: return@post

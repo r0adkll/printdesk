@@ -852,3 +852,21 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     ready, with the server's reasons.
   - This chooses the kind of printer the job is sliced for. Which machine
     of that kind prints it is still chosen in Bambu Connect.
+- **D84. The desktop app shows a job as a model to turn** (2026-12-30,
+  owner asked for a 3D preview to verify a print and turn it). The "later
+  replacement" D35 left open, for the desktop only; the flat pictures stay
+  everywhere else.
+  - The server sends a job's geometry, a part at a time with the slot it
+    fills, as a small binary pack (`GET /projects/{id}/jobs/{job}/mesh`).
+    It is the template's geometry as laid out on the plate, not a slice.
+  - The desktop app draws it itself, a pixel at a time, with no graphics
+    card or native library asked for: flat-shaded faces in each slot's
+    chosen color, nearest surface winning. 60,000 triangles take about
+    5 ms a frame on the owner's Mac.
+  - On the print page's stage a switch chooses Picture or 3D. In 3D:
+    drag turns, the wheel zooms, a job at a time, with a reset. Colors
+    follow the run's choices at once, with nothing fetched again.
+  - The model is fetched only when 3D is opened. A server from before
+    this answers that it has none, and the app says to update it.
+  - Not done: panning, the web app, and showing what the slicer made
+    (supports, the purge tower, layers).
