@@ -873,3 +873,16 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     graphics library added.
   - Not done: panning (the owner does not need it), and showing what the
     slicer made (supports, the purge tower, layers).
+- **D85. The sidebar runs to the top of the window and holds its
+  buttons** (2026-12-30, owner: the header "looks awkward with the mac
+  window controls"). Changes the shell of D67.
+  - Before, the toolbar spanned the window. It is taller than the
+    system's title bar, so the close, minimise and zoom buttons sat high
+    in it with the path squeezed in beside them.
+  - Now the sidebar starts at the top edge. Its first strip is as tall as
+    the system's title bar, so the buttons are centred in it, with the
+    app's name on their line. The toolbar spans only the content.
+  - Both the strip and the toolbar drag the window.
+  - Not connected, there is no sidebar; the toolbar then leaves the
+    buttons room at its start, as before.
+  - Nothing here depends on which Java runtime the app is bundled with.
