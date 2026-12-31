@@ -31,7 +31,7 @@ export function SignIn() {
     <div className="flex min-h-full items-center justify-center p-6">
       <Card className="w-full max-w-sm p-7">
         <div className="mb-6 flex items-center gap-2.5">
-          <img src="/favicon.svg" alt="" className="size-8" />
+          <img src="/favicon.svg" alt="" className="size-10" />
           <h1 className="font-display text-2xl font-semibold tracking-tight">Printdesk</h1>
         </div>
 

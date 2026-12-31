@@ -995,3 +995,10 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     the view. The close button, Escape or a click outside puts it back.
   - The canvas is drawn at its size on screen, at up to 2 pixels to the point
     and at most 1600 along its long side, as drawing is done in script.
+- **D94. The web app uses the desktop app's icon** (2026-12-31, owner's
+  request; replaces the last point of D92).
+  - `web/public/favicon.svg` is the swatch fan cropped to its body, with no
+    margin or shadow. It is also the mark in the sidebar and on sign-in.
+  - `favicon-32.png` and `apple-touch-icon.png` (180px, square corners, opaque,
+    as iOS rounds it) sit beside it. Remake them with `rsvg-convert` when the
+    art changes.

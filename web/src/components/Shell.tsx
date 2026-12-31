@@ -49,7 +49,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
     <div className="flex min-h-full">
       <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-raised/60 p-3">
         <div className="mb-5 flex items-center gap-2 px-2 pt-2">
-          <img src="/favicon.svg" alt="" className="size-6" />
+          <img src="/favicon.svg" alt="" className="size-8" />
           <span className="font-display text-lg font-semibold tracking-tight">Printdesk</span>
         </div>
         <nav aria-label="Main" className="flex flex-col gap-1">
