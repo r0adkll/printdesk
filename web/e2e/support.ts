@@ -25,6 +25,14 @@ const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAA
  * insert plate printing in a third, and an empty plate. [logoPart] changes the geometry's ids, as
  * a redrawn part would.
  */
+/** A box from the origin to (x, y, z) as a 3mf mesh object, so that the project has geometry to draw. */
+function box(id: number, x: number, y: number, z: number): string {
+  const corners = [[0, 0], [x, 0], [x, y], [0, y]].flatMap(([cx, cy]) => [[cx, cy, 0], [cx, cy, z]]);
+  const faces = [[0, 2, 4], [0, 4, 6], [1, 5, 3], [1, 7, 5], [0, 1, 3], [0, 3, 2], [2, 3, 5], [2, 5, 4], [4, 5, 7], [4, 7, 6], [6, 7, 1], [6, 1, 0]];
+  return `<object id="${id}" type="model"><mesh><vertices>${corners.map(([vx, vy, vz]) => `<vertex x="${vx}" y="${vy}" z="${vz}"/>`).join("")}</vertices>` +
+    `<triangles>${faces.map(([a, b, c]) => `<triangle v1="${a}" v2="${b}" v3="${c}"/>`).join("")}</triangles></mesh></object>`;
+}
+
 export function slicerFile(logoPart = "11"): Buffer {
   const model = `<?xml version="1.0" encoding="UTF-8"?>
 <config>
@@ -52,7 +60,14 @@ export function slicerFile(logoPart = "11"): Buffer {
   };
   return Buffer.from(
     zipSync({
-      "3D/3dmodel.model": strToU8("<model/>"),
+      "3D/3dmodel.model": strToU8(`<model xmlns:p="x"><resources>
+        <object id="1" type="model"><components>
+          <component p:path="/3D/Objects/parts.model" objectid="10" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>
+          <component p:path="/3D/Objects/parts.model" objectid="${logoPart}" transform="1 0 0 0 1 0 0 0 1 20 12 8"/>
+        </components></object>
+        <object id="3" type="model"><components><component p:path="/3D/Objects/parts.model" objectid="30" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></components></object>
+      </resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 100 100 0"/><item objectid="3" transform="1 0 0 0 1 0 0 0 1 100 100 0"/></build></model>`),
+      "3D/Objects/parts.model": strToU8(`<model><resources>${box(10, 60, 40, 8)}${box(Number(logoPart), 20, 16, 2)}${box(30, 30, 30, 4)}</resources></model>`),
       "Metadata/model_settings.config": strToU8(model),
       "Metadata/project_settings.config": strToU8(JSON.stringify(settings)),
       "Metadata/plate_1.png": png,
