@@ -100,6 +100,7 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
         when (command) {
           Command.Back -> navigator.resetRoot(ProjectsScreen)
           Command.Presets -> navigator.resetRoot(PresetsScreen)
+          Command.Machines -> navigator.resetRoot(MachinesScreen)
           Command.Primary -> services.chrome.act()
           Command.Reload -> measured++
           Command.Disconnect -> {

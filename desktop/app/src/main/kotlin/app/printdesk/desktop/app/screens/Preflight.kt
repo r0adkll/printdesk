@@ -49,12 +49,7 @@ import app.printdesk.desktop.app.ui.Type
 import app.printdesk.desktop.best
 import app.printdesk.desktop.isBusy
 import app.printdesk.status.FilamentFit
-import app.printdesk.status.PrinterActivity
-import app.printdesk.status.PrinterState
 import app.printdesk.status.Tray
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -160,7 +155,7 @@ private fun MachineArea(printerName: String, printer: OnPrinter, machine: Machin
   if (printer == OnPrinter.Unsupported) return
   val machines = (printer as? OnPrinter.Read)?.machines.orEmpty()
   if (printer is OnPrinter.Read && machine == null) {
-    Text("No machine is set up for $printerName; add one in the web app to see what is loaded.", style = Type.muted)
+    Text("No machine is set up for $printerName; add one under Machines to see what is loaded.", style = Type.muted)
     return
   }
   Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -223,26 +218,3 @@ private fun FilamentFit.words(): String = when (this) {
 }
 
 private fun Tray.colorAndPlace() = "${colorHex ?: "color not given"} · ${place()}"
-
-/** Where a spool is, counted from 1 as people do. An AMS HT holds one spool and is numbered from 128 by the printer. */
-private fun Tray.place(): String {
-  val ams = unit ?: return "external spool"
-  return if (ams >= 128) "AMS HT ${ams - 127}" else "AMS ${ams + 1}, slot ${position + 1}"
-}
-
-private fun PrinterState.words(): String {
-  val percent = progressPercent?.let { " $it%" }.orEmpty()
-  val left = remainingMinutes?.let { ", $it min left" }.orEmpty()
-  return when (activity) {
-    PrinterActivity.IDLE -> "Idle"
-    PrinterActivity.PREPARING -> "Preparing to print"
-    PrinterActivity.PRINTING -> "Printing$percent$left"
-    PrinterActivity.PAUSED -> "Paused" + (if (percent.isEmpty()) "" else " at$percent") + left
-    PrinterActivity.FINISHED -> "Idle, last print finished"
-    PrinterActivity.FAILED -> "Idle, last print failed"
-    PrinterActivity.OTHER, null -> activityName?.let { "State: $it" } ?: "State not given"
-  }
-}
-
-private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
-internal fun timeOf(epochMillis: Long): String = CLOCK.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))

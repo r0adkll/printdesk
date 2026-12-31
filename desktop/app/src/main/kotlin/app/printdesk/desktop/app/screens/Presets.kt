@@ -182,6 +182,7 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
           Command.Back -> navigator.resetRoot(ProjectsScreen)
           Command.Primary -> services.chrome.act()
           Command.Presets -> Unit
+          Command.Machines -> navigator.resetRoot(MachinesScreen)
           Command.Disconnect -> {
             services.disconnect()
             navigator.resetRoot(ConnectScreen)

@@ -30,7 +30,13 @@ import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Project
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
+import app.printdesk.status.Machine
+import app.printdesk.status.MachineNotRead
 import app.printdesk.status.MachineStatus
+import app.printdesk.status.MachineTest
+import app.printdesk.status.Machines
+import app.printdesk.status.SaveMachine
+import app.printdesk.status.TestMachine
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -43,7 +49,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
 /** The server said no. The message is its own explanation. */
-class ServerRefusal(val status: Int, message: String) : Exception(message)
+open class ServerRefusal(
+  val status: Int,
+  message: String,
+  /** The whole answer, for a caller that knows what more it holds. */
+  internal val body: String? = null,
+) : Exception(message)
 
 /** The part of the server a dispatch needs. The real one speaks HTTP; tests use a fake. */
 interface PrintdeskApi {
@@ -70,7 +81,7 @@ interface PrintdeskApi {
   fun machineStatuses(printerId: String): List<MachineStatus>? = emptyList()
 }
 
-class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer, ProjectEditor {
+class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer, ProjectEditor, MachineServer {
   private val base = server.trimEnd('/') + "/api/v1"
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
   private val json = Json { ignoreUnknownKeys = true }
@@ -92,6 +103,29 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
     get("/printers/$printerId/status", ListSerializer(MachineStatus.serializer()))
   } catch (e: ServerRefusal) {
     if (e.status == 404) null else throw e
+  }
+
+  override fun machines(): Machines? = try {
+    get("/machines", Machines.serializer())
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) null else throw e
+  }
+
+  override fun machineStatus(id: String) = get("/machines/$id/status", MachineStatus.serializer())
+  override fun testMachine(machine: TestMachine) = send("/machines/test", TestMachine.serializer(), machine, MachineTest.serializer())
+  override fun saveMachine(id: String?, machine: SaveMachine): Machine = try {
+    send(id?.let { "/machines/$it" } ?: "/machines", SaveMachine.serializer(), machine, Machine.serializer(), put = id != null)
+  } catch (e: ServerRefusal) {
+    throw if (e.status == 502) notRead(e) ?: e else e
+  }
+
+  override fun deleteMachine(id: String) = delete("/machines/$id")
+
+  /** Null when the 502 is not the server's own, such as one from a proxy in front of it. */
+  private fun notRead(refusal: ServerRefusal): MachineUnread? = try {
+    refusal.body?.let { json.decodeFromString(MachineNotRead.serializer(), it) }?.let { MachineUnread(it.error, it.test) }
+  } catch (_: Exception) {
+    null
   }
 
   override fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? {
@@ -171,6 +205,6 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
     } catch (e: Exception) {
       "the server answered ${response.statusCode()}"
     }
-    throw ServerRefusal(response.statusCode(), if (response.statusCode() == 401) "the server did not accept the token" else said)
+    throw ServerRefusal(response.statusCode(), if (response.statusCode() == 401) "the server did not accept the token" else said, body)
   }
 }

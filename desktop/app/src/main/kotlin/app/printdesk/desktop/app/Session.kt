@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.MachineLook
+import app.printdesk.desktop.MachineServer
 import app.printdesk.desktop.MaterialServer
 import app.printdesk.desktop.lookAtMachines
 import app.printdesk.desktop.Dispatcher
@@ -31,10 +32,10 @@ data class QueuedJob(val projectId: String, val project: String, val colorway: S
 data class RunChoices(val colorway: String? = null, val picks: Map<String, String> = emptyMap(), val printers: Map<String, String> = emptyMap())
 
 /** A menu command, with the shortcut shown beside it. */
-enum class Command { Reload, Back, Disconnect, Presets, Primary }
+enum class Command { Reload, Back, Disconnect, Presets, Machines, Primary }
 
 /** Everything a screen needs once connected. */
-class Session(val connection: Connection, val api: PrintdeskApi, val presets: PresetServer, val materials: MaterialServer, val editor: ProjectEditor)
+class Session(val connection: Connection, val api: PrintdeskApi, val presets: PresetServer, val materials: MaterialServer, val editor: ProjectEditor, val machines: MachineServer)
 
 /** The parts of the app that reach outside it, so tests can stand in for each. */
 class Services(
@@ -42,6 +43,7 @@ class Services(
   val presetsFor: (Connection) -> PresetServer,
   val materialsFor: (Connection) -> MaterialServer,
   val editorFor: (Connection) -> ProjectEditor,
+  val machinesFor: (Connection) -> MachineServer,
   /** Reads the slicer's preset folders afresh. Throws [app.printdesk.desktop.SlicerNotFound] when there is no slicer. */
   val library: () -> PresetLibrary,
   val slicer: SlicerEngine,
@@ -125,7 +127,7 @@ class Services(
       runChoices.clear()
       runChoices.putAll(choices)
     }
-    return Session(connection, apiFor(connection), presetsFor(connection), materialsFor(connection), editorFor(connection))
+    return Session(connection, apiFor(connection), presetsFor(connection), materialsFor(connection), editorFor(connection), machinesFor(connection))
   }
 
   /** [fresh] slices every job anew, whatever was sliced before. */

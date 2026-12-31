@@ -199,6 +199,7 @@ class MaterialsPresenter(private val navigator: Navigator, private val services:
           Command.Back -> navigator.resetRoot(ProjectsScreen)
           Command.Primary -> services.chrome.act()
           Command.Presets -> navigator.resetRoot(PresetsScreen)
+          Command.Machines -> navigator.resetRoot(MachinesScreen)
           Command.Disconnect -> {
             services.disconnect()
             navigator.resetRoot(ConnectScreen)

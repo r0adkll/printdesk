@@ -1,0 +1,527 @@
+package app.printdesk.desktop.app.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.printdesk.desktop.MachineUnread
+import app.printdesk.desktop.ServerRefusal
+import app.printdesk.desktop.app.Command
+import app.printdesk.desktop.app.Divider
+import app.printdesk.desktop.app.Services
+import app.printdesk.desktop.app.Toolbar
+import app.printdesk.desktop.app.ui.Button
+import app.printdesk.desktop.app.ui.ButtonKind
+import app.printdesk.desktop.app.ui.Card
+import app.printdesk.desktop.app.ui.Field
+import app.printdesk.desktop.app.ui.Ink
+import app.printdesk.desktop.app.ui.Notice
+import app.printdesk.desktop.app.ui.Select
+import app.printdesk.desktop.app.ui.Space
+import app.printdesk.desktop.app.ui.Swatch
+import app.printdesk.desktop.app.ui.Text
+import app.printdesk.desktop.app.ui.Tone
+import app.printdesk.desktop.app.ui.Type
+import app.printdesk.desktop.isBusy
+import app.printdesk.model.Printer
+import app.printdesk.status.Machine
+import app.printdesk.status.MachineStatus
+import app.printdesk.status.MachineTest
+import app.printdesk.status.Machines
+import app.printdesk.status.PrinterState
+import app.printdesk.status.SaveMachine
+import app.printdesk.status.StatusProblem
+import app.printdesk.status.TestMachine
+import app.printdesk.status.Tray
+import com.slack.circuit.runtime.CircuitUiEvent
+import com.slack.circuit.runtime.CircuitUiState
+import com.slack.circuit.runtime.Navigator
+import com.slack.circuit.runtime.presenter.Presenter
+import com.slack.circuit.runtime.screen.Screen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+
+/** The physical printers on the network (D96, D98): what each is doing and has loaded, and adding, changing and deleting them. */
+data object MachinesScreen : Screen {
+  data class State(
+    val loading: Boolean,
+    val printers: List<Printer>,
+    val machines: List<Machine>,
+    /** Why the server can neither read machines nor save them, or null when it can. */
+    val unavailable: String?,
+    /** What each machine last said, by its id. */
+    val readings: Map<String, Reading>,
+    /** The machine being added or changed, while that is open. */
+    val form: Form?,
+    val busy: String?,
+    val result: String?,
+    val error: String?,
+    val eventSink: (Event) -> Unit,
+  ) : CircuitUiState
+
+  /** [failure] is why the server could not be asked. A machine it asked and could not read says so in [status]. */
+  data class Reading(val reading: Boolean, val status: MachineStatus? = null, val failure: String? = null)
+
+  /** How an open form is getting on. What is typed in it, the access code above all, stays in the form itself. */
+  data class Form(
+    /** Tells one opening of the form from the next. */
+    val opening: Int,
+    /** Null for a new machine. */
+    val machine: Machine?,
+    val doing: Doing? = null,
+    val test: MachineTest? = null,
+    val refusal: String? = null,
+    /** Why the access code has to be entered again, once the server has said so. */
+    val codeNeeded: String? = null,
+  )
+
+  enum class Doing { Test, Save }
+
+  sealed interface Event : CircuitUiEvent {
+    data class Refresh(val id: String) : Event
+    data object Add : Event
+    data class Edit(val machine: Machine) : Event
+    data class Delete(val machine: Machine) : Event
+    /** What a test or a save was tried with has changed, so what it found no longer applies. */
+    data object Changed : Event
+    data object Close : Event
+    data object OpenPresets : Event
+
+    // Neither is a data class, so that the access code cannot end up in a log through toString.
+    class Test(val machine: TestMachine) : Event
+    class Save(val machine: SaveMachine) : Event
+  }
+}
+
+class MachinesPresenter(private val navigator: Navigator, private val services: Services) : Presenter<MachinesScreen.State> {
+  /** [machines] is null when the server is from before machines. */
+  private class Found(val printers: List<Printer>, val machines: Machines?)
+
+  @Composable
+  override fun present(): MachinesScreen.State {
+    val session = services.session ?: return MachinesScreen.State(false, emptyList(), emptyList(), null, emptyMap(), null, null, null, "Not connected.") {}
+    var found by remember { mutableStateOf<Found?>(null) }
+    var readings by remember { mutableStateOf(emptyMap<String, MachinesScreen.Reading>()) }
+    var form by remember { mutableStateOf<MachinesScreen.Form?>(null) }
+    var openings by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var load by remember { mutableIntStateOf(0) }
+    val reads = remember { HashMap<String, Job>() }
+    var testing by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun list() {
+      found = withContext(services.io) { Found(session.presets.printers(), session.machines.machines()) }
+    }
+
+    /** Has the server read one machine. A reading already under way is given up for this one. */
+    fun read(id: String) {
+      reads[id]?.cancel()
+      readings = readings + (id to (readings[id] ?: MachinesScreen.Reading(true)).copy(reading = true))
+      reads[id] = scope.launch {
+        val reading = try {
+          MachinesScreen.Reading(false, runInterruptible(services.io) { session.machines.machineStatus(id) })
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          MachinesScreen.Reading(false, failure = e.message ?: "The server did not answer.")
+        }
+        readings = readings + (id to reading)
+      }
+    }
+
+    // Every machine is read when the screen opens and on Reload, and never by a clock: some allow few connections.
+    LaunchedEffect(load) {
+      error = null
+      try {
+        list()
+        val machines = found?.machines
+        if (machines != null && machines.statusUnavailable == null) machines.machines.forEach { read(it.id) }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        error = e.message ?: "The machines could not be read."
+      }
+    }
+
+    LaunchedEffect(Unit) {
+      services.commands.collect { command ->
+        when (command) {
+          Command.Reload -> { result = null; load++ }
+          Command.Back -> navigator.resetRoot(ProjectsScreen)
+          Command.Primary -> services.chrome.act()
+          Command.Presets -> navigator.resetRoot(PresetsScreen)
+          Command.Machines -> Unit
+          Command.Disconnect -> {
+            services.disconnect()
+            navigator.resetRoot(ConnectScreen)
+          }
+        }
+      }
+    }
+
+    fun open(machine: Machine?) {
+      if (form == null) form = MachinesScreen.Form(++openings, machine)
+      result = null
+      error = null
+    }
+
+    /** Changes the form [opening] is of, if it is still the one that is open. */
+    fun update(opening: Int, change: (MachinesScreen.Form) -> MachinesScreen.Form) {
+      form = form?.let { if (it.opening == opening) change(it) else it }
+    }
+
+    /** Starts a test or a save from the open form; null when one is already going. */
+    fun start(doing: MachinesScreen.Doing): MachinesScreen.Form? =
+      form?.takeIf { it.doing == null }?.also { form = it.copy(doing = doing, test = null, refusal = null) }
+
+    val current = found
+    val machines = current?.machines
+    return MachinesScreen.State(
+      loading = current == null && error == null,
+      printers = current?.printers.orEmpty(),
+      machines = machines?.machines.orEmpty(),
+      unavailable = if (current != null && machines == null) "This server is older than the app and has no machines yet. Update the server, then reload." else machines?.statusUnavailable,
+      readings = readings,
+      form = form,
+      busy = busy,
+      result = result,
+      error = error,
+    ) { event ->
+      when (event) {
+        is MachinesScreen.Event.Refresh -> read(event.id)
+        MachinesScreen.Event.Add -> open(null)
+        is MachinesScreen.Event.Edit -> open(event.machine)
+        MachinesScreen.Event.Changed -> form = form?.copy(test = null, refusal = null)
+        MachinesScreen.Event.Close -> {
+          // Nobody is waiting for a test any more. A save goes on, as the server may have made it by now.
+          testing?.cancel()
+          form = null
+        }
+        MachinesScreen.Event.OpenPresets -> navigator.resetRoot(PresetsScreen)
+        is MachinesScreen.Event.Test -> start(MachinesScreen.Doing.Test)?.let { mine ->
+          testing = scope.launch {
+            try {
+              val test = runInterruptible(services.io) { session.machines.testMachine(event.machine) }
+              update(mine.opening) { it.copy(doing = null, test = test) }
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Exception) {
+              update(mine.opening) { it.copy(doing = null, refusal = e.message ?: "The server did not answer.") }
+            }
+          }
+        }
+        is MachinesScreen.Event.Save -> start(MachinesScreen.Doing.Save)?.let { mine ->
+          scope.launch {
+            val saved = try {
+              withContext(services.io) { session.machines.saveMachine(mine.machine?.id, event.machine) }
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Exception) {
+              val why = e.message ?: "The server did not answer."
+              when {
+                // Closed meanwhile, so the screen has to say it.
+                form?.opening != mine.opening -> error = "${event.machine.name} was not saved: $why"
+                mine.machine != null && e is ServerRefusal && e.status == 409 -> update(mine.opening) { it.copy(doing = null, codeNeeded = why) }
+                else -> update(mine.opening) { it.copy(doing = null, refusal = why, test = (e as? MachineUnread)?.test) }
+              }
+              return@launch
+            }
+            if (form?.opening == mine.opening) form = null
+            result = if (mine.machine == null) "Added ${saved.name}." else "Saved ${saved.name}."
+            try {
+              list()
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Exception) {
+              error = e.message ?: "The machines could not be read."
+            }
+            // What it said before may have been at another address.
+            read(saved.id)
+          }
+        }
+        is MachinesScreen.Event.Delete -> if (busy == null) {
+          busy = "Deleting…"
+          result = null
+          error = null
+          scope.launch {
+            try {
+              withContext(services.io) { session.machines.deleteMachine(event.machine.id) }
+              reads.remove(event.machine.id)?.cancel()
+              readings = readings - event.machine.id
+              result = "Deleted ${event.machine.name}."
+              list()
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Exception) {
+              error = if (result == null) "${event.machine.name} was not deleted: ${e.message ?: "the server did not answer"}" else e.message
+            }
+            busy = null
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun MachinesUi(state: MachinesScreen.State, modifier: Modifier = Modifier) {
+  val canAdd = !state.loading && state.printers.isNotEmpty() && state.unavailable == null
+  // A server from before machines answers with none and an error, so there is nothing to add to.
+  Toolbar("Machines", note = state.busy, action = if (state.printers.isEmpty()) null else "Add machine", enabled = canAdd && state.busy == null, onAction = { state.eventSink(MachinesScreen.Event.Add) })
+  state.form?.let { form -> key(form.opening) { MachineForm(form, state.printers, state.eventSink) } }
+  Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+    Text(
+      "A machine is one physical printer on your network. A printer, made under Presets, is what jobs are sliced for, and several machines can be the same one. Adding machines lets Printdesk read what each has loaded.",
+      Modifier.widthIn(max = 720.dp), style = Type.muted,
+    )
+    state.error?.let { Notice(listOf(it), Tone.Bad) }
+    state.unavailable?.let { Notice(listOf(it), Tone.Warning) }
+    state.result?.let { Notice(listOf(it), Tone.Good) }
+    when {
+      state.loading -> Text("Reading the server's machines…", style = Type.muted)
+      (state.error != null || state.unavailable != null) && state.machines.isEmpty() -> Unit
+      state.printers.isEmpty() -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Text("No printers yet. They come first, from Presets: every machine is one of them.", style = Type.muted)
+        Button("Open Presets", { state.eventSink(MachinesScreen.Event.OpenPresets) })
+      }
+      state.machines.isEmpty() -> Text("No machines yet. Add the first to see what it has loaded.", style = Type.muted)
+    }
+    for (printer in state.printers) {
+      val machines = state.machines.filter { it.printerId == printer.id }
+      if (machines.isEmpty()) continue
+      Text(printer.name, Modifier.padding(top = Space.s), style = Type.heading, maxLines = 1)
+      Card(Modifier.fillMaxWidth()) {
+        machines.forEachIndexed { index, machine ->
+          if (index > 0) Divider()
+          key(machine.id) { MachineRow(machine, state) }
+        }
+      }
+    }
+  }
+}
+
+/** The middle of a long serial says least; the ends are what tell machines apart. */
+private fun shortSerial(serial: String) = if (serial.length > 11) "${serial.take(5)}…${serial.takeLast(4)}" else serial
+
+@Composable
+private fun MachineRow(machine: Machine, state: MachinesScreen.State) {
+  var confirming by remember { mutableStateOf(false) }
+  val readable = state.unavailable == null
+  val reading = state.readings[machine.id]
+  val status = reading?.status
+  Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(machine.name, style = Type.heading, maxLines = 1)
+        Text("${machine.host} · ${shortSerial(machine.serial)}", style = Type.mono.copy(color = Ink.muted), maxLines = 1)
+      }
+      if (readable) {
+        if (status != null) Text((if (status.state == null) "Tried at " else "Read at ") + timeOf(status.readAtEpochMillis), style = Type.label, maxLines = 1)
+        val busy = reading?.reading == true
+        Button(if (busy) "Reading…" else "Refresh", { state.eventSink(MachinesScreen.Event.Refresh(machine.id)) }, Modifier.semantics { contentDescription = "Refresh ${machine.name}" }, enabled = !busy)
+      }
+      Button("Edit", { confirming = false; state.eventSink(MachinesScreen.Event.Edit(machine)) }, Modifier.semantics { contentDescription = "Edit ${machine.name}" }, enabled = readable && state.busy == null)
+      Button(
+        if (confirming) "Really delete?" else "Delete",
+        { if (confirming) { confirming = false; state.eventSink(MachinesScreen.Event.Delete(machine)) } else confirming = true },
+        Modifier.semantics { contentDescription = "Delete ${machine.name}" }, enabled = state.busy == null,
+      )
+    }
+    if (confirming) Text("Its access code is forgotten with it.", style = Type.muted)
+    if (!readable) return@Column
+    val problem = reading?.failure ?: status?.problem?.message
+    when {
+      problem != null -> Notice(listOf(problem), Tone.Warning)
+      status?.state != null -> Summary(status.state!!)
+      else -> Text("Reading its status…", style = Type.muted)
+    }
+  }
+}
+
+/** What a machine is doing, and what it has loaded. */
+@Composable
+private fun Summary(state: PrinterState) {
+  Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+      Dot(state.dot())
+      Text(state.words(), maxLines = 1)
+      val nozzles = state.nozzles.mapNotNull { it.diameterMm }
+      val more = listOfNotNull(
+        // The last print's name says nothing about an idle printer.
+        state.jobName?.takeIf { state.isBusy && it.isNotBlank() },
+        if (nozzles.isEmpty()) null else nozzles.joinToString(" and ") { "$it mm" } + if (nozzles.size > 1) " nozzles" else " nozzle",
+      )
+      if (more.isNotEmpty()) Text(more.joinToString(" · "), Modifier.weight(1f), style = Type.muted, maxLines = 1)
+    }
+    if (state.amsUnits.isEmpty() && state.externalSpools.isEmpty()) Text("No spools reported.", style = Type.muted)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+      for (unit in state.amsUnits) Spools(amsName(unit.id), unit.trays, numbered = unit.trays.size > 1)
+      if (state.externalSpools.isNotEmpty()) Spools("External spool", state.externalSpools, numbered = false)
+    }
+  }
+}
+
+@Composable
+private fun Spools(name: String, trays: List<Tray>, numbered: Boolean) {
+  val shape = RoundedCornerShape(Space.radius)
+  Column(Modifier.clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape).padding(Space.s), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(name, style = Type.label, maxLines = 1)
+    Row {
+      for (tray in trays) {
+        val material = if (tray.isEmpty) "Empty" else tray.subBrand?.ifBlank { null } ?: tray.materialType?.ifBlank { null } ?: "Unknown"
+        val left = tray.remainingPercent?.takeIf { !tray.isEmpty }?.let { "$it% left" }
+        val said = listOfNotNull(material, tray.colorHex?.takeIf { !tray.isEmpty }, left).joinToString(", ")
+        Column(
+          Modifier.width(70.dp).semantics(mergeDescendants = true) { contentDescription = "${tray.place()}: $said" },
+          horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            if (numbered) Text("${tray.position + 1}", style = Type.label.copy(color = Ink.subtle))
+            if (tray.isEmpty) Box(Modifier.size(20.dp).border(1.dp, Ink.border, CircleShape)) else Swatch(tray.colorHex.orEmpty(), Modifier.size(20.dp))
+          }
+          Text(material, style = Type.label.copy(color = if (tray.isEmpty) Ink.subtle else Ink.text, textAlign = TextAlign.Center), maxLines = 2)
+          if (left != null) Text(left, style = Type.label, maxLines = 1)
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Adds a machine, or changes one. The access code is only ever typed: it is never filled in, is held
+ * here alone, and goes when the form does.
+ */
+@Composable
+private fun MachineForm(form: MachinesScreen.Form, printers: List<Printer>, eventSink: (MachinesScreen.Event) -> Unit) {
+  val machine = form.machine
+  var name by remember { mutableStateOf(machine?.name.orEmpty()) }
+  var printerId by remember { mutableStateOf(machine?.printerId ?: printers.singleOrNull()?.id) }
+  var host by remember { mutableStateOf(machine?.host.orEmpty()) }
+  var serial by remember { mutableStateOf(machine?.serial.orEmpty()) }
+  var code by remember { mutableStateOf("") }
+  val idle = form.doing == null
+  val codeRequired = machine == null || form.codeNeeded != null
+  val addressed = host.isNotBlank() && serial.isNotBlank()
+  val close = { eventSink(MachinesScreen.Event.Close) }
+
+  // A press outside does nothing, so that what was typed is not lost to a stray one.
+  Dialog(onDismissRequest = close, properties = DialogProperties(dismissOnClickOutside = false)) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(Modifier.width(600.dp).heightIn(max = 600.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
+      Text(if (machine == null) "Add a machine" else "Edit ${machine.name}", Modifier.padding(horizontal = Space.l, vertical = Space.m), style = Type.heading, maxLines = 1)
+      Divider()
+      Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+          Field("Name", name, { name = it }, Modifier.weight(1f), placeholder = "Such as Left P1S", description = "Machine name", enabled = idle)
+          Select("Printer", listOf<Pair<String?, String>>(null to "Choose which it is").filter { printerId == null } + printers.map { it.id to it.name }, printerId, { printerId = it }, Modifier.weight(1f), enabled = idle)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+          Field("Address", host, { if (it != host) { host = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), placeholder = "192.0.2.10", enabled = idle)
+          if (machine == null) {
+            Field("Serial number", serial, { if (it != serial) { serial = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), placeholder = "01P00A000000000", enabled = idle)
+          } else {
+            // Another serial is another machine, so it is added as one.
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+              Text("Serial number", style = Type.label)
+              Text(serial, Modifier.padding(vertical = 9.dp), style = Type.mono.copy(color = Ink.muted), maxLines = 1)
+            }
+          }
+        }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+          Field("Access code", code, { if (it != code) { code = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), secret = true, enabled = idle)
+          Text(if (machine == null) "Stored encrypted, and never shown again." else if (form.codeNeeded == null) "Leave empty to keep the current one." else "Needed again.", Modifier.weight(1f).padding(bottom = 9.dp), style = Type.muted)
+        }
+        form.codeNeeded?.let { Notice(listOf(it), Tone.Warning) }
+        if (machine == null) Text("The serial number and access code are in the printer's own settings. LAN Only mode does not need to be on.", style = Type.muted)
+        form.refusal?.let { Notice(listOf(it), Tone.Bad) }
+        form.test?.let { TestResult(it) }
+      }
+      Divider()
+      Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Button(if (form.doing == MachinesScreen.Doing.Test) "Testing…" else "Test", { eventSink(MachinesScreen.Event.Test(TestMachine(host, serial, code))) }, enabled = idle && addressed && code.isNotBlank())
+        Text(if (machine != null && code.isBlank()) "Testing needs the access code." else "", Modifier.weight(1f), style = Type.muted, maxLines = 1)
+        Button("Cancel", close)
+        Button(
+          if (form.doing == MachinesScreen.Doing.Save) "Saving…" else "Save",
+          { printerId?.let { eventSink(MachinesScreen.Event.Save(SaveMachine(name.trim(), it, host, serial, code.ifBlank { null }))) } },
+          kind = ButtonKind.Primary, enabled = idle && name.isNotBlank() && printerId != null && addressed && (!codeRequired || code.isNotBlank()),
+        )
+      }
+    }
+  }
+}
+
+private enum class Outcome(val mark: String, val word: String) { Passed("✓", "passed"), Failed("✕", "failed"), NotReached("–", "not reached") }
+
+/** How far a test got. The first stage that did not pass is where it stopped, and says why. */
+@Composable
+private fun TestResult(test: MachineTest) {
+  val problem = test.problem
+  val stages = listOf(
+    "Reachable" to test.reachable,
+    "Secure connection" to test.secure,
+    "Certificate matches the serial" to (test.certificateMatches == true),
+    "Signed in" to test.signedIn,
+    "Status received" to (test.state != null && problem == null),
+  )
+  // These two break the secure connection itself, but what they mean is about the certificate.
+  val aboutCertificate = problem?.kind == StatusProblem.Kind.WRONG_PRINTER || problem?.kind == StatusProblem.Kind.CERTIFICATE_CHANGED
+  val stopped = if (aboutCertificate) 2 else stages.indexOfFirst { !it.second }
+  val shape = RoundedCornerShape(Space.radius)
+  Column(Modifier.fillMaxWidth().clip(shape).background(Ink.raised).border(1.dp, Ink.border, shape).padding(Space.m), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    stages.forEachIndexed { index, (name, passed) ->
+      val outcome = if (index == stopped) Outcome.Failed else if (passed) Outcome.Passed else Outcome.NotReached
+      val color = when (outcome) { Outcome.Passed -> Ink.ok; Outcome.Failed -> Ink.warn; Outcome.NotReached -> Ink.subtle }
+      Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "$name: ${outcome.word}" }, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text(outcome.mark, Modifier.width(14.dp), style = Type.body.copy(color = color))
+        Text(name, style = Type.body.copy(color = if (outcome == Outcome.Passed) Ink.text else color))
+      }
+      if (outcome == Outcome.Failed && problem != null) Text(problem.message, Modifier.padding(start = 22.dp), style = Type.body.copy(color = Ink.warn))
+    }
+    if (stopped < 0 && problem != null) Text(problem.message, style = Type.body.copy(color = Ink.warn))
+    val state = test.state
+    if (state != null && problem == null) {
+      Divider()
+      if (!test.fullReport) Text("The printer only gave partial reports, so some spools may be missing.", style = Type.body.copy(color = Ink.warn))
+      Summary(state)
+    }
+  }
+}
