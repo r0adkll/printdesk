@@ -107,7 +107,8 @@ export function ProjectDetail() {
           </Notice>
         </div>
       )}
-      <div className="grid items-start gap-6 xl:grid-cols-[18rem_minmax(0,1fr)_20rem] lg:grid-cols-[18rem_minmax(0,1fr)]">
+      {/* The model wants room, so in 3D the last column takes the larger share. */}
+      <div className={clsx("grid items-start gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]", model ? "xl:grid-cols-[18rem_minmax(17rem,1fr)_minmax(0,1.6fr)]" : "xl:grid-cols-[18rem_minmax(0,1fr)_20rem]")}>
         <nav aria-label="Parts of the project" className="flex flex-col gap-1.5">
           <Heading>Slots</Heading>
           {version.slots.map((slot) => {
@@ -199,7 +200,7 @@ export function ProjectDetail() {
               <button type="button" aria-pressed={model} onClick={() => setModel(true)} className={clsx("rounded-md px-3 py-0.5", model ? "bg-hover text-fg" : "text-muted")}>3D</button>
             </div>
             {model ? (
-              <ModelView projectId={data.id} jobs={check.data?.jobs ?? []} colors={Object.fromEntries((check.data?.slots ?? []).map((slot) => [slot.slotId, slot.color?.hex]))} stamp={version.id} className="aspect-square w-full" />
+              <ModelView projectId={data.id} jobs={check.data?.jobs ?? []} colors={Object.fromEntries((check.data?.slots ?? []).map((slot) => [slot.slotId, slot.color?.hex]))} stamp={version.id} className="h-[min(max(60vh,420px),calc(100vh-8rem))] w-full" />
             ) : (
               <Preview projectId={data.id} colorway={viewing === DEFAULTS ? null : viewing} stamp={stamp} alt={`${data.name} in these colors`} className="aspect-square w-full" />
             )}

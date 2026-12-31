@@ -1,10 +1,16 @@
-// A job as a model to turn (D84): drag turns it, the wheel zooms. Drawn on a canvas by lib/solid.
+// A job as a model to turn (D84): drag turns it, the wheel zooms. Drawn on a canvas by lib/solid,
+// in the page or, expanded, in a dialog over most of the window.
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
+import { Maximize2, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { decodeMesh, Solid } from "@/lib/solid";
 
 const START = { yaw: 0.6, pitch: 0.55, zoom: 1 };
+/** The most pixels drawn along the canvas's long side; drawing is done here in script, so it is kept in bounds. */
+const MOST_PIXELS = 1600;
+
+type View = typeof START;
 
 /** [jobs] are the ones that print; [colors] gives each slot id its shade, as "#RRGGBB". [stamp] changes when the geometry might. */
 export function ModelView({ projectId, jobs, colors, stamp, className }: { projectId: string; jobs: { jobId: string; name: string }[]; colors: Record<string, string | undefined>; stamp: string; className?: string }) {
@@ -13,8 +19,15 @@ export function ModelView({ projectId, jobs, colors, stamp, className }: { proje
   const [solid, setSolid] = useState<Solid | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [view, setView] = useState(START);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const drag = useRef<{ x: number; y: number } | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const expand = useRef<HTMLButtonElement>(null);
+  const wasExpanded = useRef(false);
+
+  // Focus goes back to the button the dialog was opened with.
+  useEffect(() => {
+    if (wasExpanded.current && !expanded) expand.current?.focus();
+    wasExpanded.current = expanded;
+  }, [expanded]);
 
   useEffect(() => {
     let stale = false;
@@ -28,13 +41,59 @@ export function ModelView({ projectId, jobs, colors, stamp, className }: { proje
     return () => { stale = true; };
   }, [projectId, job?.jobId, stamp]);
 
-  // Drawn again whenever the model, the view or a color changes, at the canvas's own size on screen.
-  const shades = solid?.slots.map((slot) => colors[slot]).join(",");
+  const chip = "rounded-full border bg-bg/80 px-2.5 py-0.5 text-xs";
+  const stage = (
+    <>
+      {solid ? (
+        <Canvas solid={solid} colors={colors} view={view} onView={setView} label={`Model of ${job?.name ?? "the job"}, drag to turn`} />
+      ) : (
+        <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted">{note ?? (job ? "Loading the model…" : "Nothing prints with these choices.")}</p>
+      )}
+      <div className="absolute inset-x-2 top-2 flex flex-wrap items-center justify-end gap-1.5">
+        {jobs.length > 1 && jobs.map((each) => (
+          <button key={each.jobId} type="button" aria-pressed={each.jobId === job?.jobId} onClick={() => setPicked(each.jobId)} className={clsx(chip, each.jobId === job?.jobId ? "border-accent text-accent" : "border-border text-muted hover:text-fg")}>{each.name}</button>
+        ))}
+        {solid && <button type="button" onClick={() => setView(START)} className={clsx(chip, "border-border text-muted hover:text-fg")}>Reset view</button>}
+        {solid && !expanded && <button ref={expand} type="button" aria-haspopup="dialog" onClick={() => setExpanded(true)} className={clsx(chip, "flex items-center gap-1 border-border text-muted hover:text-fg")}><Maximize2 aria-hidden className="size-3" />Expand</button>}
+      </div>
+      {solid && <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-subtle">Drag to turn · scroll to zoom</p>}
+    </>
+  );
+  const box = "relative overflow-hidden rounded-xl border border-border bg-[#24272D]";
+
+  if (!expanded) return <div className={clsx(box, className)}>{stage}</div>;
+
+  // The page keeps the model's place while the dialog has it, so nothing moves underneath.
+  return (
+    <>
+      <div aria-hidden className={clsx(box, className)} />
+      <div className="fixed inset-0 z-40 bg-black/50" onClick={() => setExpanded(false)} />
+      {/* It can hold focus itself, so that Escape still works after the model has been dragged. */}
+      <div role="dialog" aria-modal aria-label="3D model" tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setExpanded(false); } }} className="fixed inset-x-[5vw] inset-y-[5vh] z-50 flex flex-col rounded-2xl border border-border bg-bg shadow-2xl outline-none">
+        <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
+          <span className="min-w-0 flex-1 truncate font-display font-semibold">{job?.name ?? "3D model"}</span>
+          <button type="button" autoFocus onClick={() => setExpanded(false)} aria-label="Close" className="rounded-md border border-border p-1 text-muted hover:text-fg"><X className="size-4" /></button>
+        </div>
+        <div className={clsx(box, "m-3 min-h-0 flex-1")}>{stage}</div>
+      </div>
+    </>
+  );
+}
+
+/** The model itself, drawn at the size the canvas has on screen, and turned and zoomed by the pointer. */
+function Canvas({ solid, colors, view, onView, label }: { solid: Solid; colors: Record<string, string | undefined>; view: View; onView: React.Dispatch<React.SetStateAction<View>>; label: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+
+  // Drawn again whenever the model, the view, a color or the canvas's size on screen changes. The
+  // observer reports once as soon as it starts watching, which is the first drawing.
+  const shades = solid.slots.map((slot) => colors[slot]).join(",");
   useEffect(() => {
     const element = canvas.current;
-    if (!element || !solid) return;
+    if (!element) return;
     const draw = () => {
-      const scale = Math.min(2, window.devicePixelRatio || 1);
+      const long = Math.max(element.clientWidth, element.clientHeight);
+      const scale = Math.min(2, window.devicePixelRatio || 1, MOST_PIXELS / long);
       const width = Math.round(element.clientWidth * scale);
       const height = Math.round(element.clientHeight * scale);
       if (width === 0 || height === 0) return;
@@ -43,47 +102,33 @@ export function ModelView({ projectId, jobs, colors, stamp, className }: { proje
       const rgb = solid.slots.map((slot) => parseInt((colors[slot] ?? "#8A8F98").replace("#", ""), 16));
       element.getContext("2d")?.putImageData(new ImageData(solid.render(width, height, view.yaw, view.pitch, view.zoom, rgb), width, height), 0, 0);
     };
-    const frame = requestAnimationFrame(draw);
     const watch = new ResizeObserver(draw);
     watch.observe(element);
-    return () => { cancelAnimationFrame(frame); watch.disconnect(); };
+    return () => watch.disconnect();
   }, [solid, view, shades]);
 
   // The wheel zooms the model, not the page; that needs a listener that is allowed to say so.
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
-    const wheel = (e: WheelEvent) => { e.preventDefault(); setView((now) => ({ ...now, zoom: Math.min(12, Math.max(0.4, now.zoom * (1 - e.deltaY * 0.0015))) })); };
+    const wheel = (e: WheelEvent) => { e.preventDefault(); onView((now) => ({ ...now, zoom: Math.min(12, Math.max(0.4, now.zoom * (1 - e.deltaY * 0.0015))) })); };
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
-  }, [solid]);
+  }, [onView]);
 
   return (
-    <div className={clsx("relative overflow-hidden rounded-xl border border-border bg-[#24272D]", className)}>
-      {solid ? (
-        <canvas
-          ref={canvas} role="img" aria-label={`Model of ${job?.name ?? "the job"}, drag to turn`} className="size-full cursor-grab touch-none active:cursor-grabbing"
-          onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); }}
-          onPointerUp={() => { drag.current = null; }}
-          onPointerMove={(e) => {
-            const from = drag.current;
-            if (!from) return;
-            const dx = e.clientX - from.x;
-            const dy = e.clientY - from.y;
-            drag.current = { x: e.clientX, y: e.clientY };
-            setView((now) => ({ ...now, yaw: now.yaw - dx * 0.008, pitch: Math.min(1.5, Math.max(-1.5, now.pitch + dy * 0.008)) }));
-          }}
-        />
-      ) : (
-        <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted">{note ?? (job ? "Loading the model…" : "Nothing prints with these choices.")}</p>
-      )}
-      <div className="absolute inset-x-2 top-2 flex flex-wrap items-center justify-end gap-1.5">
-        {jobs.length > 1 && jobs.map((each) => (
-          <button key={each.jobId} type="button" aria-pressed={each.jobId === job?.jobId} onClick={() => setPicked(each.jobId)} className={clsx("rounded-full border bg-bg/80 px-2.5 py-0.5 text-xs", each.jobId === job?.jobId ? "border-accent text-accent" : "border-border text-muted hover:text-fg")}>{each.name}</button>
-        ))}
-        {solid && <button type="button" onClick={() => setView(START)} className="rounded-full border border-border bg-bg/80 px-2.5 py-0.5 text-xs text-muted hover:text-fg">Reset view</button>}
-      </div>
-      {solid && <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-subtle">Drag to turn · scroll to zoom</p>}
-    </div>
+    <canvas
+      ref={canvas} role="img" aria-label={label} className="absolute inset-0 size-full cursor-grab touch-none active:cursor-grabbing"
+      onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); }}
+      onPointerUp={() => { drag.current = null; }}
+      onPointerMove={(e) => {
+        const from = drag.current;
+        if (!from) return;
+        const dx = e.clientX - from.x;
+        const dy = e.clientY - from.y;
+        drag.current = { x: e.clientX, y: e.clientY };
+        onView((now) => ({ ...now, yaw: now.yaw - dx * 0.008, pitch: Math.min(1.5, Math.max(-1.5, now.pitch + dy * 0.008)) }));
+      }}
+    />
   );
 }
