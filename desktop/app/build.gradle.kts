@@ -53,7 +53,7 @@ compose.desktop {
         appCategory = "public.app-category.utilities"
         // The oldest macOS there is for Apple silicon, and what the bundled Java and Skia are built for.
         minimumSystemVersion = "11.0"
-        // iconFile goes here once there is an icon.
+        iconFile.set(project.file("icons/printdesk.icns"))
       }
     }
   }
