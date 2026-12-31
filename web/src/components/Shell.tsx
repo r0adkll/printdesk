@@ -47,17 +47,18 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
 
   return (
     <div className="flex min-h-full">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-raised/60 p-3">
+      <aside className="sticky top-0 flex h-dvh w-56 shrink-0 flex-col self-start border-r border-border bg-raised/60 p-3">
         <div className="mb-5 flex items-center gap-2 px-2 pt-2">
           <img src="/favicon.svg" alt="" className="size-8" />
           <span className="font-display text-lg font-semibold tracking-tight">Printdesk</span>
         </div>
-        <nav aria-label="Main" className="flex flex-col gap-1">
+        {/* Only the links scroll in a short window. The margin and padding leave room for their focus outline. */}
+        <nav aria-label="Main" className="-m-1 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1">
           {links.map((link) => <Item key={link.to} {...link} />)}
           <div className="mt-4 px-2.5 pb-1 text-xs font-medium text-subtle">Setup</div>
           {setup.map((link) => <Item key={link.to} {...link} />)}
         </nav>
-        <div className="mt-auto flex items-center justify-between gap-2 border-t border-border px-2 pt-3">
+        <div className="mt-1 flex items-center justify-between gap-2 border-t border-border px-2 pt-3">
           <span className="truncate text-sm text-muted" title={me.via === "token" ? "Signed in with an API token" : undefined}>
             {me.name}
           </span>

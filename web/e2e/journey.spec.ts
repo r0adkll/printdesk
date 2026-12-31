@@ -407,3 +407,27 @@ test("the catalog: browse makers and lines, add a line's colors, and let two mat
   await expect(page.getByRole("region", { name: "Colors of Bambu PLA Basic" }).getByRole("button", { name: /^Edit / })).toHaveCount(2);
   await expect(page.getByRole("region", { name: "Colors of Bambu PLA Basic" }).getByRole("button", { name: "Edit Black" })).toBeVisible();
 });
+
+test("the sidebar stays on screen while a long page scrolls", async ({ page }) => {
+  // Short enough that both the page and the sidebar's own links are taller than the window.
+  await page.setViewportSize({ width: 1280, height: 360 });
+  await signedIn(page, "/materials");
+  await expect(page.getByRole("button", { name: "Add from the catalog" })).toBeVisible();
+  await page.waitForLoadState("networkidle"); // the lists make the page long, so wait for them
+
+  // In view before any scrolling, not only once the end of the page is reached.
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight)).toBe(true);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("Printdesk", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => page.locator("aside").evaluate((aside) => [aside.getBoundingClientRect().top, aside.getBoundingClientRect().height])).toEqual([0, 360]);
+
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-sidebar.png` });
+
+  // The last link is reached by scrolling the links alone.
+  await page.getByRole("link", { name: "API tokens" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("link", { name: "API tokens" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+});
