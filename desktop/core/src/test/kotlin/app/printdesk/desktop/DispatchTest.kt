@@ -210,6 +210,36 @@ class DispatchTest {
   }
 
   @Test
+  fun `a sliced file that something saved over is not sent, and is sliced again`() {
+    val studio = FakeStudio()
+    val api = FakeApi()
+    fun slice() = Dispatcher(api, slicer(studio), root).prepare(RunRequest("Pocket Case", jobs = listOf("Case / lid"))).single()
+    val sliced = slice()
+    assertTrue(sliced.isIntact() && sliced.fingerprint.length == 64)
+    assertFalse(sliced.file.canWrite(), "a sliced file is read-only")
+    sliced.requireIntact()
+
+    // As when it is opened in the slicer and saved: another file under the same name.
+    sliced.file.delete()
+    sliced.file.writeText("a project, with no G-code in it")
+
+    assertFalse(sliced.isIntact())
+    assertEquals(
+      "Case _ lid.gcode.3mf was changed after it was sliced, so it is no longer the slice. Slice Case / lid again before sending it.",
+      assertFailsWith<SliceChanged> { sliced.requireIntact() }.message,
+    )
+    // The hand-off refuses it before the printer app is touched.
+    val mac = FakeMac(running = true)
+    assertFailsWith<SliceChanged> { BambuConnectHandoff(mac).send(sliced) }
+    assertEquals(emptyList(), mac.opened)
+
+    val again = slice()
+    assertFalse(again.reused)
+    assertEquals("gcode", again.file.readText())
+    assertEquals(2, studio.commands.size)
+  }
+
+  @Test
   fun `a retuned preset, a lost file, or being told to, slices again`() {
     val studio = FakeStudio()
     val api = FakeApi()

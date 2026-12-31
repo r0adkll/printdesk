@@ -67,6 +67,7 @@ class BambuConnectHandoff(private val mac: Mac = RealMac) : DispatchDriver {
 
   @Synchronized
   override fun send(job: SlicedJob) {
+    job.requireIntact()
     prepare()
     startedAt?.let { started ->
       var waited = 0L
@@ -156,7 +157,8 @@ class Dispatcher(
         onProgress("Slicing ${job.name} for ${job.printer?.name}…")
         // Forgotten first, so a slice that fails halfway leaves nothing that looks finished.
         File(dir, RECORD).delete()
-        slicer.slice(pkg, api, dir).also { record(dir, key, it) }
+        // Its hash is kept, and it is made read-only: a program that opens it should not be able to save over it.
+        slicer.slice(pkg, api, dir).let { made -> made.copy(fingerprint = fingerprintOf(made.file)) }.also { record(dir, key, it); it.file.setReadOnly() }
       }
     }
   }
@@ -171,7 +173,7 @@ class Dispatcher(
     return MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
   }
 
-  /** The slice made earlier for exactly this key, if its record and its file are both still there. */
+  /** The slice made earlier for exactly this key, if its record is there and its file is still as it was sliced. */
   private fun earlier(dir: File, key: String, pkg: JobPackage): SlicedJob? {
     if (!reuse) return null
     val record = try {
@@ -181,6 +183,9 @@ class Dispatcher(
     }
     if (record["key"]?.jsonPrimitive?.content != key) return null
     val file = File(dir, record["file"]?.jsonPrimitive?.content ?: return null).takeIf { it.isFile && it.length() > 0 } ?: return null
+    // A file written over since (D87) is not the slice any more; it is sliced again.
+    val fingerprint = record["fingerprint"]?.jsonPrimitive?.content ?: return null
+    if (fingerprintOf(file) != fingerprint) return null
     return try {
       SlicedJob(
         pkg, file,
@@ -188,6 +193,7 @@ class Dispatcher(
         record.getValue("grams").jsonArray.map { it.jsonPrimitive.double },
         record.getValue("rearranged").jsonPrimitive.boolean,
         reused = true,
+        fingerprint = fingerprint,
       )
     } catch (e: Exception) {
       null
@@ -201,6 +207,7 @@ class Dispatcher(
       put("printSeconds", sliced.printSeconds)
       put("grams", buildJsonArray { sliced.grams.forEach { add(it) } })
       put("rearranged", sliced.rearranged)
+      put("fingerprint", sliced.fingerprint)
     }
     // The record only saves time later; failing to keep it must not fail a slice that worked.
     try {

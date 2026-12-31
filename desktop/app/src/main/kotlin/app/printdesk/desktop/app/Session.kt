@@ -10,6 +10,7 @@ import app.printdesk.desktop.Dispatcher
 import app.printdesk.desktop.PresetLibrary
 import app.printdesk.desktop.PresetServer
 import app.printdesk.desktop.PrintdeskApi
+import app.printdesk.desktop.requireIntact
 import app.printdesk.desktop.ProjectEditor
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.SlicerEngine
@@ -66,6 +67,7 @@ class Services(
 
   /** Hands a queued job to the printer app and marks it sent. Throws what the driver throws. */
   fun send(item: QueuedJob) {
+    item.sliced.requireIntact()
     driver.send(item.sliced)
     val at = queue.indexOf(item)
     if (at >= 0) queue[at] = item.copy(sent = true)
