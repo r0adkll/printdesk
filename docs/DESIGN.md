@@ -978,6 +978,9 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     backups, synced folders and files that get shared. Any program running
     as the same user can still ask the Keychain for it, without a prompt.
     Tying it to the app's own signature is a later option.
+  - 2026-12-31: a delete the Keychain refuses is now reported. The app still
+    disconnects and removes the file, and the Connect screen warns that the
+    token is left and how to remove it.
 - **D92. The desktop app has its own icon** (2026-12-31, owner's choice from
   drawn options).
   - A fan of four colorway swatches on the app's dark ground.

@@ -100,8 +100,7 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
           Command.Primary -> services.chrome.act()
           Command.Reload -> measured++
           Command.Disconnect -> {
-            withContext(services.io) { services.store.forget() }
-            services.session = null
+            services.disconnect()
             services.queue.clear()
             navigator.resetRoot(ConnectScreen)
           }

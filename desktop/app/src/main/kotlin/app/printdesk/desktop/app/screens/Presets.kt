@@ -183,8 +183,7 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
           Command.Primary -> services.chrome.act()
           Command.Presets -> Unit
           Command.Disconnect -> {
-            withContext(services.io) { services.store.forget() }
-            services.session = null
+            services.disconnect()
             navigator.resetRoot(ConnectScreen)
           }
         }

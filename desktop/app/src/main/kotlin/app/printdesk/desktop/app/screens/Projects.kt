@@ -101,8 +101,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
         ProjectsScreen.Event.Presets -> navigator.resetRoot(PresetsScreen)
         ProjectsScreen.Event.Reload -> load++
         ProjectsScreen.Event.Disconnect -> scope.launch {
-          withContext(services.io) { services.store.forget() }
-          services.session = null
+          services.disconnect()
           navigator.resetRoot(ConnectScreen)
         }
       }
