@@ -51,6 +51,11 @@ interface PrintdeskApi {
   fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage
   fun file(hash: String): ByteArray
   fun flattenedPreset(ref: PresetRef): JsonObject
+  /**
+   * The settings one of the owner's own presets sets itself, over what it inherits. Empty for a
+   * preset of the slicer's. The sliced file says so, for whoever opens it in the slicer (D86).
+   */
+  fun ownSettings(ref: PresetRef): List<String> = emptyList()
 
   /** A PNG of the project, or of one job, in the colours the request gives. Null when there is nothing to draw. */
   fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null
@@ -68,6 +73,7 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest) = post("/projects/$projectId/jobs/$jobId/package", request, JobPackage.serializer())
   override fun file(hash: String): ByteArray = send(request("/files/$hash").GET().build(), HttpResponse.BodyHandlers.ofByteArray())
   override fun flattenedPreset(ref: PresetRef) = get("/presets/${ref.presetId}/versions/${ref.version}", PresetVersion.serializer()).flattened
+  override fun ownSettings(ref: PresetRef): List<String> = get("/presets/${ref.presetId}/versions/${ref.version}", PresetVersion.serializer()).ownSettings()
 
   override fun mesh(projectId: String, jobId: String): ByteArray? = try {
     send(request("/projects/$projectId/jobs/$jobId/mesh").GET().build(), HttpResponse.BodyHandlers.ofByteArray())

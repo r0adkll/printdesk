@@ -35,6 +35,9 @@ fun interface SlicerEngine {
   val identity: String get() = ""
 }
 
+/** The setting in which a preset file tells the slicer which of its settings differ from the slicer's own preset. */
+private const val DIFFERENCES = "different_settings_to_system"
+
 /** Runs a program and waits for it. Returns its exit code. Replaced in tests. */
 fun interface ProcessRunner {
   fun run(command: List<String>, log: File): Int
@@ -50,16 +53,30 @@ class BambuStudioCli(
     ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log).start().waitFor()
   },
 ) : SlicerEngine {
-  override val identity: String get() = "bambu-studio ${binary.length()} ${binary.lastModified()}"
+  // The number goes up when what is handed to the slicer changes, so that slices made the old way are not reused.
+  override val identity: String get() = "bambu-studio ${binary.length()} ${binary.lastModified()} handoff-2"
 
   override fun slice(job: JobPackage, api: PrintdeskApi, workDir: File): SlicedJob {
     workDir.mkdirs()
     val input = File(workDir, "job.3mf").apply { writeBytes(api.file(job.file)) }
-    fun preset(name: String, ref: app.printdesk.model.PresetRef) =
-      File(workDir, name).apply { writeText(Json.encodeToString(JsonObject.serializer(), api.flattenedPreset(ref))) }
+    // Each preset is written with everything it inherits filled in, so the slicer needs nothing
+    // else to slice with it. But the sliced file also says which settings differ from the slicer's
+    // own presets, and the slicer takes that only from a note in the files it is given. Without
+    // it, opening the sliced file in the slicer shows the parent presets' values under the
+    // owner's presets' names, though the G-code was made with the right ones (D86).
+    fun differences(ref: app.printdesk.model.PresetRef) = api.ownSettings(ref).joinToString(";")
+    fun preset(name: String, ref: app.printdesk.model.PresetRef, differences: List<String>? = null): File {
+      val settings = api.flattenedPreset(ref)
+      val noted = if (differences == null || differences.all { it.isEmpty() }) settings else JsonObject(settings + (DIFFERENCES to JsonArray(differences.map(::JsonPrimitive))))
+      return File(workDir, name).apply { writeText(Json.encodeToString(JsonObject.serializer(), noted)) }
+    }
+    val inOrder = job.filaments.sortedBy { it.position }
+    val ofFilaments = inOrder.map { differences(it.preset) }
     val machine = preset("machine.json", job.machine)
-    val process = preset("process.json", job.process)
-    val filaments = job.filaments.sortedBy { it.position }.map { preset("filament${it.position}.json", it.preset) }
+    // The process file's note is taken whole, for every preset of the run in the sliced file's
+    // order: the process, each filament, then the printer, whose differences the slicer never keeps.
+    val process = preset("process.json", job.process, listOf(differences(job.process)) + ofFilaments + "")
+    val filaments = inOrder.mapIndexed { index, it -> preset("filament${it.position}.json", it.preset, listOf(ofFilaments[index])) }
     val output = File(workDir, "${safeName(job.jobName)}.gcode.3mf")
 
     fun attempt(arrange: Boolean): String? {

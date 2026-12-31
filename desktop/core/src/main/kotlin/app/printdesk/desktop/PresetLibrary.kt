@@ -123,17 +123,27 @@ class PresetComparison(private val library: PresetLibrary, private val server: P
     if (keys.isEmpty()) return SyncStatus.UpToDate
     return SyncStatus.Changed(keys.map { SettingChange(it, stored.flattened[it]?.shown(), local.flattened[it]?.shown()) })
   }
+}
 
-  private companion object {
-    /** What the slicer writes about a preset file itself, which says nothing about how it prints. */
-    val BOOKKEEPING = setOf("version", "from", "setting_id", "base_id", "user_id", "updated_time", "is_custom_defined")
-  }
+/** What the slicer writes about a preset file itself, which says nothing about how it prints. */
+internal val BOOKKEEPING = setOf("version", "from", "setting_id", "base_id", "user_id", "updated_time", "is_custom_defined")
 
-  private fun JsonElement.shown(): String = when (this) {
-    is JsonPrimitive -> content
-    is JsonArray -> joinToString(", ") { (it as? JsonPrimitive)?.content ?: it.toString() }
-    else -> toString()
-  }
+/** What says which preset a file is and what it comes from: not settings either. */
+private val IDENTITY = setOf("name", "inherits", "type", "instantiation", "filament_id", "filament_settings_id", "print_settings_id", "printer_settings_id")
+
+/**
+ * The settings a preset of the owner's sets itself, over what it inherits: the keys of its own
+ * file that are settings. Empty for a preset of the slicer's, which differs from nothing.
+ */
+fun app.printdesk.model.PresetVersion.ownSettings(): List<String> {
+  val mine = (flattened["from"] as? JsonPrimitive)?.contentOrNull.equals("user", ignoreCase = true)
+  return if (mine) document.keys.filter { it !in BOOKKEEPING && it !in IDENTITY }.sorted() else emptyList()
+}
+
+private fun JsonElement.shown(): String = when (this) {
+  is JsonPrimitive -> content
+  is JsonArray -> joinToString(", ") { (it as? JsonPrimitive)?.content ?: it.toString() }
+  else -> toString()
 }
 
 /** The slicer's folders could not be found or made sense of. The message says what to do. */

@@ -886,3 +886,23 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Not connected, there is no sidebar; the toolbar then leaves the
     buttons room at its start, as before.
   - Nothing here depends on which Java runtime the app is bundled with.
+- **D86. The sliced file says which settings the owner's presets set**
+  (2026-12-31, owner: opened in the slicer, a sliced file showed the
+  right preset names with the wrong values). Adds to D45 and D50.
+  - Found on a real slice: the G-code was made with the owner's values,
+    but the file's list of "settings that differ from the slicer's own
+    preset" was empty. Bambu Studio shows a file's settings by that list,
+    so it showed the parent presets' values.
+  - Bambu Studio's command line does not work the list out. It takes it
+    from a note, `different_settings_to_system`, in each preset file it
+    is given (read in its source, then tried on a copy of the slice).
+  - Each filament file of the owner's now carries its own note. The
+    process file carries the note for the whole run (process, each
+    filament in order, printer), because for a file made by Bambu Studio
+    the command line takes the process file's note whole.
+  - What a preset "sets itself" is the settings in its own file, as
+    synced, leaving out what names the file. A preset of the slicer's
+    sets nothing.
+  - The printer's place in the list stays empty: the command line never
+    keeps a printer's differences.
+  - Slices made before this are not reused.

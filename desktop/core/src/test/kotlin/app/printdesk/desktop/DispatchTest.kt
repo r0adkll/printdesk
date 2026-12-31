@@ -20,6 +20,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -104,6 +108,30 @@ class DispatchTest {
     assertEquals("""{"name":"Case 0.20","version":2}""", File(work, "process.json").readText())
     assertEquals(File(work, "Case _ lid.gcode.3mf"), sliced.file)
     assertTrue(sliced.file.isFile)
+  }
+
+  @Test
+  fun `the owner's presets tell the slicer which settings they set themselves, so the sliced file can say so`() {
+    val api = object : PrintdeskApi by FakeApi() {
+      // The process and the filament preset are the owner's own; the machine is the slicer's.
+      override fun ownSettings(ref: PresetRef) = when (ref) {
+        casePackage.process -> listOf("sparse_infill_pattern", "wall_loops")
+        casePackage.machine -> emptyList()
+        else -> listOf("filament_flow_ratio", "textured_plate_temp")
+      }
+    }
+
+    slicer(FakeStudio()).slice(casePackage, api, File(root, "work"))
+
+    fun note(file: String) = (Json.parseToJsonElement(File(root, "work/$file").readText()).jsonObject["different_settings_to_system"] as? JsonArray)?.map { it.jsonPrimitive.content }
+    // The process speaks for the whole run: itself, each filament in order, and the printer.
+    assertEquals(listOf("sparse_infill_pattern;wall_loops", "filament_flow_ratio;textured_plate_temp", "filament_flow_ratio;textured_plate_temp", ""), note("process.json"))
+    assertEquals(listOf("filament_flow_ratio;textured_plate_temp"), note("filament1.json"))
+    assertEquals(listOf("filament_flow_ratio;textured_plate_temp"), note("filament2.json"))
+    assertEquals(null, note("machine.json"))
+    // With nothing of the owner's in the run, the files are as the server gave them.
+    slicer(FakeStudio()).slice(casePackage, FakeApi(), File(root, "plain"))
+    assertEquals("""{"name":"Case 0.20","version":2}""", File(root, "plain/process.json").readText())
   }
 
   @Test
