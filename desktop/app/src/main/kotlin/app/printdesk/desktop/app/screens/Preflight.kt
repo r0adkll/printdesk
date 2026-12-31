@@ -46,8 +46,7 @@ import app.printdesk.desktop.app.ui.Type
  */
 @Composable
 internal fun PreflightDialog(job: SlicedJob, driverName: String, onSend: () -> Unit, onClose: () -> Unit) {
-  // The grams are in the package's order, so they are paired up before sorting into the printer's.
-  val filaments = job.job.filaments.mapIndexed { index, filament -> filament to job.grams.getOrElse(index) { 0.0 } }.sortedBy { it.first.position }
+  val filaments = job.toLoad()
   var loaded by remember(job) { mutableStateOf(emptySet<Int>()) }
   val ready = filaments.all { it.first.position in loaded }
 
