@@ -1,6 +1,7 @@
 package app.printdesk.desktop
 
 import app.printdesk.model.JobPackage
+import app.printdesk.model.PackageFilament
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -25,7 +26,11 @@ data class SlicedJob(
   val reused: Boolean = false,
   /** A hash of [file] as it was sliced; empty when none was taken. See [requireIntact]. */
   val fingerprint: String = "",
-)
+) {
+  /** What to load, in the printer's order, each with its grams. They are paired up before sorting, since [grams] is in the package's order. */
+  fun toLoad(): List<Pair<PackageFilament, Double>> =
+    job.filaments.mapIndexed { index, filament -> filament to grams.getOrElse(index) { 0.0 } }.sortedBy { it.first.position }
+}
 
 /** The sliced file is no longer what was sliced: something wrote over it since. The message says what to do. */
 class SliceChanged(message: String) : Exception(message)

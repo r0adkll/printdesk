@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.PresetLibrary
 import app.printdesk.desktop.PresetServer
@@ -91,7 +92,7 @@ class AppTest {
     return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
   }
 
-  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true) : PrintdeskApi, ProjectEditor {
+  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true, val logoFirst: Boolean = false) : PrintdeskApi, ProjectEditor {
     val goodToken = "pd_good"
     var token = ""
     private val version = ProjectVersion("v1", 2, "t", 0, listOf(Slot("s1", 1, "Body"), Slot("s2", 2, "Logo")), listOf(Job("j1", 1, "Case and lid", emptyMap(), emptyList()), Job("j2", 2, "Inserts", emptyMap(), emptyList())))
@@ -141,7 +142,8 @@ class AppTest {
       val body = if (request.colorway == "cw1") purple else black
       return JobPackage(
         jobId, if (jobId == "j1") "Case and lid" else "Inserts", jobId.repeat(32), 1, p2s, PresetRef("m", "P2S", 1), PresetRef("p", "Case", 1),
-        listOf(PackageFilament(1, "Body", body, "PLA Basic", PresetRef("f", "PLA", 1)), PackageFilament(2, "Logo", gold, "PLA Basic", PresetRef("f", "PLA", 1))),
+        // Positions say where each is loaded; the order they are listed in need not follow them.
+        listOf(PackageFilament(1, "Body", body, "PLA Basic", PresetRef("f", "PLA", 1)), PackageFilament(2, "Logo", gold, "PLA Basic", PresetRef("f", "PLA", 1))).let { if (logoFirst) it.reversed() else it },
       )
     }
     override fun file(hash: String) = ByteArray(0)
@@ -396,7 +398,7 @@ class AppTest {
     onNodeWithText("Parts were placed again to fit this printer.").assertExists()
     assertEquals(emptyList(), sent.jobs)
     shot("6-sliced")
-    assertEquals(2, onAllNodesWithTextCompat("Open in Bambu Connect").fetchSemanticsNodes().size)
+    assertEquals(2, handOffs().fetchSemanticsNodes().size)
   }
 
   @Test
@@ -483,12 +485,12 @@ class AppTest {
     // Sliced, the printer can still be changed: that puts the slice aside and the job is sliced for the other.
     onNodeWithText("Slice 2 jobs").performClick()
     waitForIdle()
-    assertEquals(2, onAllNodesWithTextCompat("Open in Bambu Connect").fetchSemanticsNodes().size)
+    assertEquals(2, handOffs().fetchSemanticsNodes().size)
     onNodeWithContentDescription("Printer for Case and lid").performClick()
     waitForIdle()
     onAllNodesWithTextCompat("P1S").onLast().performClick()
     waitForIdle()
-    assertEquals(0, onAllNodesWithTextCompat("Open in Bambu Connect").fetchSemanticsNodes().size)
+    assertEquals(0, handOffs().fetchSemanticsNodes().size)
     assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s", "Case and lid" to "p1s")), server.resolved)
     onNodeWithText("Slice 2 jobs").performClick()
     waitForIdle()
@@ -566,12 +568,12 @@ class AppTest {
 
   /** Presses the hand-off of the job at [index] among those not sent, ticks every filament, and confirms. */
   private fun ComposeUiTest.sendThroughCheck(index: Int) {
-    onAllNodesWithTextCompat("Open in Bambu Connect")[index].performClick()
+    handOffs()[index].performClick()
     waitForIdle()
     onNodeWithText("Tick all").performClick()
     waitForIdle()
     // The dialog is the newest layer, so its button is the last with this label.
-    onAllNodesWithTextCompat("Open in Bambu Connect").onLast().performClick()
+    handOffs().onLast().performClick()
     waitForIdle()
   }
 
@@ -587,9 +589,9 @@ class AppTest {
     waitForIdle()
 
     // The second job's parts were placed again, so its check has every kind of line.
-    onAllNodesWithTextCompat("Open in Bambu Connect")[1].performClick()
+    handOffs()[1].performClick()
     waitForIdle()
-    val confirm = { onAllNodesWithTextCompat("Open in Bambu Connect").onLast() }
+    val confirm = { handOffs().onLast() }
     onNodeWithText("Before you send Inserts").assertExists()
     onNodeWithText("Sliced for P2S · 25m · 143.3 g").assertExists()
     // Both lines are on the page behind as well: the warning once for each job, the other under its row.
@@ -621,7 +623,7 @@ class AppTest {
     waitForIdle()
     onNodeWithText("Before you send Inserts").assertDoesNotExist()
     assertEquals(emptyList(), sent.jobs)
-    onAllNodesWithTextCompat("Open in Bambu Connect")[1].performClick()
+    handOffs()[1].performClick()
     waitForIdle()
     onNodeWithContentDescription("Not loaded: 1, Black").assertExists()
     confirm().assertIsNotEnabled()
@@ -648,6 +650,67 @@ class AppTest {
     onNodeWithText("Close").performClick()
     waitForIdle()
     assertEquals(3, sent.jobs.size)
+  }
+
+  @Test
+  fun `sliced jobs keep readable names in a narrow window, where the hand-off's label gives way`() {
+    // The tests' usual window, the smallest the real one can be, and the size it opens at.
+    for ((width, height, label) in listOf(Triple(1024, 768, "Open"), Triple(1120, 640, "Open"), Triple(1280, 820, "Open in Bambu Connect"))) {
+      runDesktopComposeUiTest(width, height) {
+        val presets = FakePresets()
+        presets.printers += listOf(p2s, Printer("p1s", "P1S", "Bambu Lab P1S", "m2"))
+        val services = services(FakeServer(), presets = presets)
+        services.store.save(Connection("https://printdesk.test", "pd_good"))
+        start(services)
+        onNodeWithContentDescription("Open Pocket Case").performClick()
+        waitForIdle()
+        onNodeWithText("Slice 2 jobs").performClick()
+        waitForIdle()
+        shot("22-sliced-$width")
+        val name = onNodeWithText("Case and lid").fetchSemanticsNode().boundsInRoot
+        assertTrue(name.width >= 140, "the name has ${name.width} at $width")
+        assertEquals(2, onAllNodesWithTextCompat(label).fetchSemanticsNodes().size, "at $width")
+        assertEquals(2, handOffs().fetchSemanticsNodes().size)
+        handOffs()[0].performClick()
+        waitForIdle()
+        onNodeWithText("Before you send Case and lid").assertExists()
+      }
+    }
+  }
+
+  /** The grams on the same line as each showing of [color], to its right. */
+  private fun ComposeUiTest.gramsBeside(color: String): List<String> {
+    val weights = onAllNodes(androidx.compose.ui.test.hasText(" g", substring = true)).fetchSemanticsNodes()
+    return onAllNodesWithTextCompat(color).fetchSemanticsNodes().map { name ->
+      weights.filter { it.boundsInRoot.left > name.boundsInRoot.right }.minBy { kotlin.math.abs(it.boundsInRoot.center.y - name.boundsInRoot.center.y) }
+        .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
+    }
+  }
+
+  @Test
+  fun `each color shows its own grams, whatever order the package lists its filaments in`() = runComposeUiTest {
+    // The stand-in slicer uses 140.19 g of the filament listed first, here the gold in position 2.
+    val services = services(FakeServer(logoFirst = true))
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    assertEquals(listOf("140.2 g", "140.2 g"), gramsBeside("Gold"))
+    assertEquals(listOf("3.1 g", "3.1 g"), gramsBeside("Black"))
+
+    handOffs()[0].performClick()
+    waitForIdle()
+    onNode(hasContentDescription("Not loaded: 2, Gold") and androidx.compose.ui.test.hasText("140.2 g")).assertExists()
+    onNode(hasContentDescription("Not loaded: 1, Black") and androidx.compose.ui.test.hasText("3.1 g")).assertExists()
+    onNodeWithText("Cancel").performClick()
+    waitForIdle()
+
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    assertEquals(listOf("140.2 g", "140.2 g"), gramsBeside("Gold"))
+    assertEquals(listOf("3.1 g", "3.1 g"), gramsBeside("Black"))
   }
 
   @Test
@@ -1442,3 +1505,7 @@ class AppTest {
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.onAllNodesWithTextCompat(text: String) = onAllNodes(androidx.compose.ui.test.hasText(text))
+
+/** The buttons that hand a job over. Where room is short they read "Open" and keep the whole wording as their description. */
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.handOffs() = onAllNodes(androidx.compose.ui.test.hasText("Open in Bambu Connect") or hasContentDescription("Open in Bambu Connect"))

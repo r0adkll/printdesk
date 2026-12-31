@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -15,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import app.printdesk.desktop.app.Divider
 import app.printdesk.desktop.app.Toolbar
 import app.printdesk.desktop.app.ui.Ink
@@ -497,15 +499,25 @@ private fun JobsTable(state: ProjectScreen.State) {
   sliced.values.firstOrNull { it === checking }?.let { made ->
     PreflightDialog(made, state.driverName, onSend = { checking = null; state.eventSink(ProjectScreen.Event.Send(made.job.jobId)) }, onClose = { checking = null })
   }
+  BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // The job's name always keeps a readable width. When the rest would squeeze it, the hand-off's
+    // label is shortened and the time and filament share a column.
+    val tight = done && maxWidth - Space.l * 2 < NAME_MIN + PRINTER_WIDTH + TIME_WIDTH + FILAMENT_WIDTH + ACTION_WIDTH + Space.m * 4
+    JobRows(state, sliced, done, tight, onCheck = { checking = it })
+  }
+}
+
+@Composable
+private fun JobRows(state: ProjectScreen.State, sliced: Map<String, SlicedJob>, done: Boolean, tight: Boolean, onCheck: (SlicedJob) -> Unit) {
+  val actionWidth = if (tight) SHORT_ACTION_WIDTH else ACTION_WIDTH
   // With many jobs the tray scrolls and the picture above keeps its room.
   Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m)) {
     Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-      Text("JOB", Modifier.weight(1f), style = Type.label)
+      Text("JOB", Modifier.weight(1f), style = Type.label, maxLines = 1)
       Text("PRINTER", if (done) Modifier.width(PRINTER_WIDTH) else Modifier.weight(1f), style = Type.label)
       if (done) {
-        Text("TIME", Modifier.width(64.dp), style = Type.label)
-        Text("FILAMENT", Modifier.width(72.dp), style = Type.label)
-        Box(Modifier.width(ACTION_WIDTH))
+        TimeAndFilament(tight, "TIME", "FILAMENT", Type.label)
+        Box(Modifier.width(actionWidth))
       }
     }
     val jobs = state.resolution?.jobs
@@ -542,15 +554,16 @@ private fun JobsTable(state: ProjectScreen.State) {
               Text(job.printer?.name ?: "none yet", style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
             }
           }
-          Text(made?.let { duration(it.printSeconds) } ?: "—", Modifier.width(64.dp), style = Type.mono, maxLines = 1)
-          Text(made?.let { "%.1f g".format(java.util.Locale.ROOT, it.grams.sum()) } ?: "—", Modifier.width(72.dp), style = Type.mono, maxLines = 1)
-          Box(Modifier.width(ACTION_WIDTH), contentAlignment = Alignment.CenterEnd) {
+          TimeAndFilament(tight, made?.let { duration(it.printSeconds) } ?: "—", made?.let { grams(it.grams.sum()) } ?: "—", Type.mono)
+          Box(Modifier.width(actionWidth), contentAlignment = Alignment.CenterEnd) {
             if (made != null) {
               val sent = job.jobId in state.sent
               if (state.sending == job.jobId) {
-                Button("Opening ${state.driverName}…", {}, enabled = false)
+                val label = "Opening ${state.driverName}…"
+                Button(if (tight) "Opening…" else label, {}, Modifier.semantics { contentDescription = label }, enabled = false)
               } else {
-                Button(if (sent) "Open again" else "Open in ${state.driverName}", { if (sent) state.eventSink(ProjectScreen.Event.Send(job.jobId)) else checking = made }, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
+                val label = if (sent) "Open again" else "Open in ${state.driverName}"
+                Button(if (tight && !sent) "Open" else label, { if (sent) state.eventSink(ProjectScreen.Event.Send(job.jobId)) else onCheck(made) }, Modifier.semantics { contentDescription = label }, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
               }
             }
           }
@@ -569,8 +582,27 @@ private fun JobsTable(state: ProjectScreen.State) {
   }
 }
 
-private val ACTION_WIDTH = 176.dp
+/** A sliced job's time and filament: a column each, or one above the other in one column when room is [tight]. */
+@Composable
+private fun TimeAndFilament(tight: Boolean, time: String, filament: String, style: TextStyle) {
+  if (tight) {
+    Column(Modifier.width(FILAMENT_WIDTH)) {
+      Text(time, style = style, maxLines = 1)
+      Text(filament, style = style, maxLines = 1)
+    }
+  } else {
+    Text(time, Modifier.width(TIME_WIDTH), style = style, maxLines = 1)
+    Text(filament, Modifier.width(FILAMENT_WIDTH), style = style, maxLines = 1)
+  }
+}
+
+private val NAME_MIN = 140.dp
 private val PRINTER_WIDTH = 132.dp
+private val TIME_WIDTH = 64.dp
+private val FILAMENT_WIDTH = 72.dp
+/** Room for the hand-off with the printer app's name in it, and for "Open again" without. */
+private val ACTION_WIDTH = 208.dp
+private val SHORT_ACTION_WIDTH = 104.dp
 
 /** The right-hand pane: the choices, and what follows from them. */
 @Composable
@@ -616,7 +648,7 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
       for (job in sliced) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
           Text("LOAD FOR ${job.job.jobName.uppercase()}", style = Type.label)
-          job.job.filaments.sortedBy { it.position }.forEachIndexed { index, filament ->
+          for ((filament, weight) in job.toLoad()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
               Text("${filament.position}", Modifier.width(12.dp), style = Type.mono.copy(color = Ink.muted))
               Swatch(filament.color.hex)
@@ -624,7 +656,7 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
                 Text(filament.color.name, maxLines = 1)
                 Text("${filament.material} · ${filament.slot}", style = Type.muted, maxLines = 1)
               }
-              Text("%.1f g".format(java.util.Locale.ROOT, job.grams.getOrElse(index) { 0.0 }), style = Type.mono.copy(color = Ink.muted))
+              Text(grams(weight), style = Type.mono.copy(color = Ink.muted))
             }
           }
           job.job.warnings.forEach { Text(it, style = Type.muted) }

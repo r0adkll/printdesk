@@ -214,13 +214,13 @@ private fun QueueRow(item: QueuedJob, state: QueueScreen.State, onCheck: () -> U
     }
     // What to load, in the printer's order.
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-      job.filaments.sortedBy { it.position }.forEachIndexed { index, filament ->
+      for ((filament, weight) in item.sliced.toLoad()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
           Text("${filament.position}", Modifier.width(12.dp), style = Type.mono.copy(color = Ink.muted))
           Swatch(filament.color.hex)
           Text(filament.color.name, maxLines = 1)
           Text("${filament.material} · ${filament.slot}", Modifier.weight(1f), style = Type.muted, maxLines = 1)
-          Text(grams(item.sliced.grams.getOrElse(index) { 0.0 }), style = Type.mono.copy(color = Ink.muted))
+          Text(grams(weight), style = Type.mono.copy(color = Ink.muted))
         }
       }
     }
