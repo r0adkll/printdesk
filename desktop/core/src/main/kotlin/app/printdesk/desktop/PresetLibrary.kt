@@ -116,11 +116,17 @@ class PresetComparison(private val library: PresetLibrary, private val server: P
     }
     val remote = known[preset.kind.name to preset.name] ?: return SyncStatus.New
     val stored = server.version(remote.id, remote.latestVersion)
-    if (stored.flattened == local.flattened && stored.document == local.document) return SyncStatus.UpToDate
-    val keys = (stored.flattened.keys + local.flattened.keys).filter { stored.flattened[it] != local.flattened[it] }.sorted()
-    // The settings as printed are the same; only how the slicer stores the preset moved (its parent, say).
-    if (keys.isEmpty()) return SyncStatus.Changed(listOf(SettingChange("how the slicer stores it", null, null)))
+    // What counts is what the preset prints with: every setting, with all it inherits filled in.
+    // The slicer rewrites its files when it syncs with its cloud, restating or re-stamping them
+    // without changing a setting; that is not a change, and there is nothing to send for it.
+    val keys = (stored.flattened.keys + local.flattened.keys).filter { it !in BOOKKEEPING && stored.flattened[it] != local.flattened[it] }.sorted()
+    if (keys.isEmpty()) return SyncStatus.UpToDate
     return SyncStatus.Changed(keys.map { SettingChange(it, stored.flattened[it]?.shown(), local.flattened[it]?.shown()) })
+  }
+
+  private companion object {
+    /** What the slicer writes about a preset file itself, which says nothing about how it prints. */
+    val BOOKKEEPING = setOf("version", "from", "setting_id", "base_id", "user_id", "updated_time", "is_custom_defined")
   }
 
   private fun JsonElement.shown(): String = when (this) {

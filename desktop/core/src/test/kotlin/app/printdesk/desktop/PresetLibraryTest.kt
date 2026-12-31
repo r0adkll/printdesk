@@ -114,6 +114,27 @@ class PresetLibraryTest {
   }
 
   @Test
+  fun `a file the slicer rewrote without changing a setting is still up to date`() {
+    val server = FakeServer()
+    val tuned = LocalPreset(PresetKind.FILAMENT, "PLA tuned", custom = true)
+    write(user, "filament/PLA tuned", """{"name":"PLA tuned","inherits":"PLA @Box","nozzle_temperature":["215"],"version":"1.8.0.25"}""")
+    server.save(PresetLibrary(PresetSync(user, system, "ACME 01.00")).prepare(tuned))
+
+    // As after the slicer synced with its cloud: stamped anew, in another order, and restating
+    // a value it inherits anyway.
+    write(user, "filament/PLA tuned", """{"version":"2.9.0.89","nozzle_temperature":["215"],"compatible_printers":["Box 0.4 nozzle"],"inherits":"PLA @Box","name":"PLA tuned","setting_id":"PFUS1234"}""")
+    val reread = PresetLibrary(PresetSync(user, system, "ACME 01.00"))
+    assertEquals(SyncStatus.UpToDate, PresetComparison(reread, server, server.presets()).status(tuned))
+
+    // A real change beside the rewrite is still found, and only it is named.
+    write(user, "filament/PLA tuned", """{"version":"2.9.0.89","nozzle_temperature":["230"],"inherits":"PLA @Box","name":"PLA tuned"}""")
+    assertEquals(
+      SyncStatus.Changed(listOf(SettingChange("nozzle_temperature", "215", "230"))),
+      PresetComparison(PresetLibrary(PresetSync(user, system, "ACME 01.00")), server, server.presets()).status(tuned),
+    )
+  }
+
+  @Test
   fun `a preset whose parent is gone is reported, not sent`() {
     val status = PresetComparison(library, FakeServer(), emptyList()).status(LocalPreset(PresetKind.FILAMENT, "Orphan", custom = true))
 
