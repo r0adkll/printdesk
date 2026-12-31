@@ -2,6 +2,7 @@ package app.printdesk.desktop.app
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.printdesk.desktop.DispatchDriver
@@ -58,7 +59,15 @@ class Services(
   val queue = mutableStateListOf<QueuedJob>()
 
   /** Each project's run as last chosen, by project id. */
-  val runChoices = mutableMapOf<String, RunChoices>()
+  val runChoices = mutableStateMapOf<String, RunChoices>()
+
+  /** Where the queue and the run choices are kept between launches. */
+  val runs = RunStore(File(workRoot, "queue.json"))
+
+  /** Writes the queue and the run choices down, for the server in use. */
+  fun keep() {
+    session?.let { runs.save(it.connection.server, queue.toList(), runChoices.toMap()) }
+  }
 
   /** The projects last listed, for the sidebar. */
   var recent: List<Project> by mutableStateOf(emptyList())
@@ -82,7 +91,16 @@ class Services(
   /** What the menu bar asks for. The screen in front answers what it can. */
   val commands = MutableSharedFlow<Command>(extraBufferCapacity = 8)
 
-  fun open(connection: Connection) = Session(connection, apiFor(connection), presetsFor(connection), materialsFor(connection), editorFor(connection))
+  /** Opens a session, with the queue and the run choices as they were last left for that server. */
+  fun open(connection: Connection): Session {
+    runs.load(connection.server)?.let { (jobs, choices) ->
+      queue.clear()
+      queue.addAll(jobs)
+      runChoices.clear()
+      runChoices.putAll(choices)
+    }
+    return Session(connection, apiFor(connection), presetsFor(connection), materialsFor(connection), editorFor(connection))
+  }
 
   /** [fresh] slices every job anew, whatever was sliced before. */
   fun dispatcher(session: Session, fresh: Boolean = false) = Dispatcher(session.api, slicer, workRoot, reuse = !fresh)
