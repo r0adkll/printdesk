@@ -222,8 +222,10 @@ Optional status reader; then the direct LAN driver against a simulated
 printer, shipped disabled.
 
 - **Exit:** with a firewall rule in place, one printer's state and AMS contents
-  appear in preflight and replace the manual spool confirmation; the LAN
-  driver passes its tests against the simulator.
+  appear in preflight beside the manual spool confirmation, which stays
+  [D95]; the LAN driver passes its tests against the simulator.
+- Started: the report parser and `printdesk printer-probe` [D95]. Next, the
+  owner runs the probe against each printer (`docs/DEPLOY.md`).
 - **TODO when the owner is ready:** move one printer to LAN-only Developer
   Mode and verify the LAN driver on hardware [D21].
 

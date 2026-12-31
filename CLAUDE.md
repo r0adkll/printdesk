@@ -62,6 +62,8 @@ Needs JDK 21 (`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`).
   each screen to `desktop/app/build/screens`. Look at those after changing a
   screen. `./gradlew :desktop:app:createDistributable` builds `Printdesk.app`
   under `desktop/app/build/compose/binaries`.
+- Printer status: `printdesk printer-probe` (`docs/DEPLOY.md`) connects to a
+  real printer, so only the owner runs it. Tests use `FakePrinter`.
 - `./gradlew :shared:threemf:compileKotlinIosSimulatorArm64`: proves a shared
   module has no JVM-only code in `commonMain`.
 - `PRINTDESK_SAMPLE_3MF=/path/to/project.3mf ./gradlew :shared:threemf:jvmTest --tests '*RealFileTest*' --rerun -i`:

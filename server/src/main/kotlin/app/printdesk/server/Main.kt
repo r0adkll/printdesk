@@ -3,6 +3,7 @@ package app.printdesk.server
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import kotlin.system.exitProcess
+import kotlinx.coroutines.runBlocking
 
 fun main(args: Array<String>) {
   val config = Config.fromEnv()
@@ -40,8 +41,19 @@ fun main(args: Array<String>) {
     }
     // Regenerates the stored copy: printdesk openapi > docs/openapi.json
     "openapi" -> print(OpenApi.text())
+    // Says whether a printer lets its status be read. Needs no data folder and stores nothing.
+    "printer-probe" -> {
+      val probe = PrinterProbe(
+        source = MqttPrinterStatus(),
+        env = System.getenv(),
+        askForCode = System.console()?.let { console -> { console.readPassword("Access code (not shown as you type): ") } },
+        out = ::println,
+        err = System.err::println,
+      )
+      exitProcess(runBlocking { probe.run(args.drop(1)) })
+    }
     else -> {
-      System.err.println("unknown command '${args.first()}'. Run with no arguments to serve, 'create-token <name>', 'snapshot' or 'openapi'.")
+      System.err.println("unknown command '${args.first()}'. Run with no arguments to serve, 'create-token <name>', 'snapshot', 'openapi' or 'printer-probe'.")
       exitProcess(2)
     }
   }

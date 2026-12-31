@@ -23,6 +23,7 @@ include(
   ":shared:model",
   ":shared:threemf",
   ":shared:presets",
+  ":shared:status",
   ":server",
   ":desktop:core",
   ":desktop:app",
