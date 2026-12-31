@@ -918,6 +918,373 @@
         }
       }
     },
+    "/api/v1/machines": {
+      "get": {
+        "operationId": "getMachines",
+        "summary": "List machines, the physical printers on the network, without their access codes",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Machines"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postMachines",
+        "summary": "Read a machine's status and, only if that worked, add it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveMachine"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Machine"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The machine's status could not be read, so nothing was saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineNotRead"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server has no usable PRINTDESK_SECRET_KEY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/machines/test": {
+      "post": {
+        "operationId": "postMachinesTest",
+        "summary": "Connect to a machine once and say how far it got; stores nothing",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestMachine"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineTest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/machines/{id}": {
+      "delete": {
+        "operationId": "deleteMachinesById",
+        "summary": "Delete a machine",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putMachinesById",
+        "summary": "Change a machine; another address, serial or access code is tried first",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveMachine"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Machine"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The stored access code cannot be decrypted, so it must be sent again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The machine's status could not be read, so nothing was saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineNotRead"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server has no usable PRINTDESK_SECRET_KEY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/machines/{id}/status": {
+      "get": {
+        "operationId": "getMachinesByIdStatus",
+        "summary": "Read a machine now: its state, or why there is none",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server has no usable PRINTDESK_SECRET_KEY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/materials": {
       "get": {
         "operationId": "getMaterials",
@@ -1463,6 +1830,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Machines are still of the printer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       },
@@ -1532,6 +1909,67 @@
           },
           "422": {
             "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/printers/{id}/status": {
+      "get": {
+        "operationId": "getPrintersByIdStatus",
+        "summary": "Read every machine of a printer now, each with its state or why there is none",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MachineStatus"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server has no usable PRINTDESK_SECRET_KEY",
             "content": {
               "application/json": {
                 "schema": {
@@ -3037,6 +3475,48 @@
           "toFix"
         ]
       },
+      "AmsUnit": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "humidity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "temperatureCelsius": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tray"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "humidity",
+          "temperatureCelsius",
+          "trays"
+        ]
+      },
       "ApiError": {
         "type": "object",
         "properties": {
@@ -3763,6 +4243,190 @@
           "overrides"
         ]
       },
+      "Machine": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "printerId": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "hasCode": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "printerId",
+          "host",
+          "serial",
+          "fingerprint",
+          "hasCode"
+        ]
+      },
+      "MachineNotRead": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "test": {
+            "$ref": "#/components/schemas/MachineTest"
+          }
+        },
+        "required": [
+          "error",
+          "test"
+        ]
+      },
+      "MachineStatus": {
+        "type": "object",
+        "properties": {
+          "machineId": {
+            "type": "string"
+          },
+          "machineName": {
+            "type": "string"
+          },
+          "readAtEpochMillis": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrinterState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "machineId",
+          "machineName",
+          "readAtEpochMillis",
+          "state",
+          "problem"
+        ]
+      },
+      "MachineTest": {
+        "type": "object",
+        "properties": {
+          "reachable": {
+            "type": "boolean"
+          },
+          "secure": {
+            "type": "boolean"
+          },
+          "certificateMatches": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signedIn": {
+            "type": "boolean"
+          },
+          "fullReport": {
+            "type": "boolean"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrinterState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatusProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reachable",
+          "secure",
+          "certificateMatches",
+          "fingerprint",
+          "signedIn",
+          "fullReport",
+          "state",
+          "problem"
+        ]
+      },
+      "Machines": {
+        "type": "object",
+        "properties": {
+          "machines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Machine"
+            }
+          },
+          "statusUnavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "machines",
+          "statusUnavailable"
+        ]
+      },
       "Material": {
         "type": "object",
         "properties": {
@@ -3802,6 +4466,40 @@
         "required": [
           "name",
           "via"
+        ]
+      },
+      "Nozzle": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "diameterMm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "diameterMm",
+          "type"
         ]
       },
       "OptionKind": {
@@ -4013,6 +4711,132 @@
           "name",
           "model",
           "machinePreset"
+        ]
+      },
+      "PrinterActivity": {
+        "type": "string",
+        "enum": [
+          "IDLE",
+          "PREPARING",
+          "PRINTING",
+          "PAUSED",
+          "FINISHED",
+          "FAILED",
+          "OTHER"
+        ]
+      },
+      "PrinterState": {
+        "type": "object",
+        "properties": {
+          "activity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrinterActivity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activityName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progressPercent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remainingMinutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalLayers": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nozzles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Nozzle"
+            }
+          },
+          "amsUnits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AmsUnit"
+            }
+          },
+          "externalSpools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tray"
+            }
+          },
+          "updatedAtEpochMillis": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "activity",
+          "activityName",
+          "progressPercent",
+          "remainingMinutes",
+          "layer",
+          "totalLayers",
+          "jobName",
+          "nozzles",
+          "amsUnits",
+          "externalSpools",
+          "updatedAtEpochMillis"
         ]
       },
       "Project": {
@@ -4458,6 +5282,40 @@
           "jobs"
         ]
       },
+      "SaveMachine": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "printerId": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "printerId",
+          "host",
+          "serial",
+          "code"
+        ]
+      },
       "SaveMaterial": {
         "type": "object",
         "properties": {
@@ -4649,6 +5507,142 @@
         "required": [
           "filamentSlot",
           "name"
+        ]
+      },
+      "StatusProblem": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/StatusProblemKind"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ]
+      },
+      "StatusProblemKind": {
+        "type": "string",
+        "enum": [
+          "UNKNOWN_HOST",
+          "UNREACHABLE",
+          "PORT_CLOSED",
+          "TLS_FAILED",
+          "WRONG_PRINTER",
+          "CERTIFICATE_CHANGED",
+          "NOT_AUTHORIZED",
+          "SIGN_IN_FAILED",
+          "NOT_ALLOWED_TO_LISTEN",
+          "NO_REPORT",
+          "CONNECTION_CLOSED",
+          "REQUEST_REFUSED",
+          "CODE_NEEDED"
+        ]
+      },
+      "TestMachine": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "serial",
+          "code"
+        ]
+      },
+      "Tray": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "isEmpty": {
+            "type": "boolean"
+          },
+          "materialType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorHex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "filamentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subBrand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remainingPercent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "unit",
+          "position",
+          "isEmpty",
+          "materialType",
+          "colorHex",
+          "filamentId",
+          "subBrand",
+          "remainingPercent"
         ]
       }
     }

@@ -26,6 +26,7 @@ the library.
 | `PRINTDESK_OIDC_CLIENT_SECRET` | with the issuer | Keep it in a secret store, not in the unit file. |
 | `PRINTDESK_OIDC_ALLOWED` | with the issuer | Comma-separated emails, usernames or subject ids allowed to sign in. The server refuses to start without it when an issuer is set. |
 | `PRINTDESK_CATALOG_URL` | no | Where the list of filament makers and colors is downloaded from: about 4 MB, once a week, and the only thing the server fetches from the internet by itself. Unset, it is the Open Filament Database. `off` stops the fetching; the catalog is then empty. |
+| `PRINTDESK_SECRET_KEY` | for printer status | Encrypts the printers' access codes. See "Reading printer status". Keep it in a secret store. |
 
 At the provider, register a client with the redirect address
 `<PRINTDESK_PUBLIC_URL>/auth/callback` and the scopes `openid profile email`.
@@ -64,6 +65,7 @@ printdesk = {
     PRINTDESK_OIDC_ALLOWED = "you@example.com";
   };
   secrets.env.PRINTDESK_OIDC_CLIENT_SECRET = "printdesk/oidc-client-secret";
+  secrets.env.PRINTDESK_SECRET_KEY = "printdesk/secret-key";
 };
 ```
 
@@ -96,6 +98,42 @@ to load, in order. Add `--send` to open each sliced file in Bambu Connect,
 where you choose the printer and start it. A job sliced before is not
 sliced again while its file, presets and colors are unchanged; `--fresh`
 slices it again anyway.
+
+## Reading printer status
+
+The server can read the state and loaded filaments of each machine, which is
+one physical printer (D96). It needs two things: a key and a way through the
+network.
+
+**The key.** Access codes are stored encrypted, with a key that only the
+environment holds. Make one, and put it in the deployment's secret store as
+`PRINTDESK_SECRET_KEY`:
+
+```
+podman exec printdesk printdesk secret-key
+```
+
+It prints a new key each time and keeps nothing.
+
+- Without the key, or with something that is not one, the server runs as
+  usual, but saving a machine or reading its status answers that
+  `PRINTDESK_SECRET_KEY` is needed.
+- If the key is lost or changed, the machines stay, and each needs its access
+  code entered again. Nothing else is encrypted with it.
+- Database snapshots and backups hold the codes only in encrypted form. They
+  are of no use without the key, so do not keep it beside them.
+
+**The network.** The server must reach each printer on TCP port 8883. If the
+printers are on their own network, allow that from the server's address to
+each printer's, such as `192.0.2.10`; nothing needs to be opened the other
+way. Give the printers fixed addresses, since a machine is kept by its
+address.
+
+A machine's certificate is remembered when it is added. If the server later
+says "This is not the printer that was added", something else is at that
+address, or the printer has a new certificate. The access code was not sent.
+If you are sure it is your printer, save the machine again with its access
+code.
 
 ## Probing a printer
 
@@ -143,7 +181,8 @@ these:
 | Closed the connection when asked for its full state | It may refuse requests unless it is in Developer Mode. The probe has already tried again by only listening. |
 | Closed the connection before sending a report | It dropped out for another reason. Try again. |
 
-**No real printer has been probed yet.** A printer that will not give its
+A P2S in its normal cloud-connected mode has been read this way. The
+P1-series has not been tried yet. A printer that will not give its
 status is left as it is; no printer changes mode for this.
 
 ## Building a signed desktop app

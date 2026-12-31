@@ -1,8 +1,8 @@
 package app.printdesk.server
 
-import app.printdesk.server.StatusProblem.Kind
 import app.printdesk.status.PrinterActivity
 import app.printdesk.status.ReportKind
+import app.printdesk.status.StatusProblem.Kind
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -26,8 +26,8 @@ class PrinterStatusTest {
 
   private val source = MqttPrinterStatus(stepTimeout = 3.seconds, now = { TEST_NOW })
 
-  private fun read(target: PrinterTarget, listenFor: Duration = 700.milliseconds) =
-    runBlocking { source.read(target, listenFor) }
+  private fun read(target: PrinterTarget, listenFor: Duration = 700.milliseconds, untilFull: Boolean = false) =
+    runBlocking { source.read(target, listenFor, untilFull) }
 
   @Test
   fun `a full report and what follows it make one state`() {
@@ -83,7 +83,36 @@ class PrinterStatusTest {
       assertEquals(Kind.WRONG_PRINTER, reading.problem?.kind)
       assertEquals("01P00A000000001", reading.certificate?.commonName)
       assertEquals(false, reading.certificate?.isForSerial)
-      assertEquals(emptyList(), printer.signIns)
+      assertEquals(emptyList(), printer.passwords)
+    }
+  }
+
+  @Test
+  fun `a pinned certificate is accepted, and any other stops everything before the access code is sent`() {
+    FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
+      val pin = assertNotNull(read(printer.target()).certificate).sha256
+      assertNull(read(printer.target(pin = pin)).problem?.message)
+
+      FakePrinter(certificate = "another", onRequest = listOf(FULL_REPORT)).use { other ->
+        val reading = read(other.target(pin = pin))
+
+        assertEquals(Kind.CERTIFICATE_CHANGED, reading.problem?.kind)
+        assertEquals(true, reading.certificate?.isForSerial, "only the pin tells them apart")
+        assertFalse(reading.isSignedIn)
+        assertEquals(emptyList(), other.passwords)
+      }
+    }
+  }
+
+  @Test
+  fun `reading until the full report does not wait out the time`() {
+    FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
+      val started = System.nanoTime()
+      val reading = read(printer.target(), listenFor = 60.seconds, untilFull = true)
+
+      assertTrue(reading.hasFullReport)
+      assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(20))
+      printer.awaitGoodbyes(1)
     }
   }
 

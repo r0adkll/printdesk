@@ -13,6 +13,10 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
 - **Material**: a filament that is stocked. Carries one preset per printer.
 - **Color**: a material plus a shade.
 - **Recipe**: process settings for a kind of job, per printer.
+- **Printer**: what a job is sliced for: a model and its machine preset.
+- **Machine**: one physical printer on the network, whose status can be read.
+  It is one of a printer; several machines can share one. Not to be confused
+  with a *machine preset*, the slicer's name for a printer's settings.
 - **Run**: one request to make a project with chosen options and a quantity.
   Resolves into jobs.
 - **Plate template**: the stored form of a job: a 3mf holding geometry,

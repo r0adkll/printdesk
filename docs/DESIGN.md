@@ -1023,6 +1023,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - No printer changes mode for this (D21 stands). A printer that will not
     give status as it is set up today stays manual. Whether the owner's
     printers do is not known yet.
+    2026-12-31: the owner's P2S does; see D96.
   - This step is the reader of reports (`shared/status`), the connection, and
     `printdesk printer-probe`, which the owner runs to find out. Nothing is
     stored, no printer is configured, and the running server connects to none.
@@ -1037,3 +1038,42 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - The MQTT client is HiveMQ's (Apache-2.0). It cannot be told to send the
     serial as the TLS server name, so none is sent.
   - Tested only against a stand-in printer in the tests, not a real one.
+    2026-12-31: the probe has since read a real one (D96).
+- **D96. Machines are the physical printers, kept apart from the printers
+  jobs are sliced for** (2026-12-31, owner's request). Builds on D95 and
+  settles where access codes are kept.
+  - A printer (D49, D66) is what a job is sliced for: a model and a machine
+    preset. The owner found it confusing when printers of their own making
+    were mixed with those, so a printer gains no network settings. A machine
+    is one physical printer: a name, an address, a serial, and which printer
+    it is one of. Two machines of one kind share a printer.
+  - A printer that still has machines cannot be deleted. Taking them along
+    would lose access codes that only the owner can enter again.
+  - A machine is added only once its status has been read. The SHA-256 of the
+    certificate it showed is kept, and from then on no other is accepted,
+    besides the check of the serial (D95). The check is part of the TLS
+    handshake, and the access code is sent only after it, so a stand-in is
+    not given the code. The first contact is still taken on trust.
+  - A changed address is tried with the stored code and the kept certificate.
+    A certificate that has changed is accepted only by entering the code
+    again. Another serial is another machine and always needs its code.
+  - Access codes are in the database, encrypted with AES-256-GCM under a key
+    given to the server as `PRINTDESK_SECRET_KEY` and never written by it.
+    Each has its own nonce and is bound to its machine's id, so it cannot be
+    moved to another row. The API never returns one. Without a usable key the
+    server runs, but does not save machines or read them. With another key,
+    each machine asks for its code again.
+  - Status is read when asked for, never on a clock: connect, ask once, wait
+    up to 8 seconds for the full report, disconnect. An answer, a failure
+    included, is kept for 5 seconds. There is at most one connection to a
+    machine at a time, as some printers allow few; others wait and share the
+    answer. Adding a machine is what turns status on for it (D23).
+  - A machine that cannot be read is a normal answer of the status routes,
+    with the reason, so that one that is off does not hide the others of its
+    printer.
+  - Comparing a job's filaments with what is loaded is a shared function
+    (`compareFilaments`): same plastic, and a color within 10 units of CIE76,
+    in any tray. It only informs (D95); nothing calls it yet.
+  - The owner ran the probe against a P2S in its normal cloud-connected mode:
+    it gave its full status, two AMS units included, without Developer Mode.
+    The P1-series has not been tried, nor has this change on a real printer.

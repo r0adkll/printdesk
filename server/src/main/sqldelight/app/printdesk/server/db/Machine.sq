@@ -1,0 +1,37 @@
+-- One physical printer on the network, and which printer it is one of (D96).
+CREATE TABLE machine (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  printer_id TEXT NOT NULL REFERENCES printer(id),
+  host TEXT NOT NULL,
+  serial TEXT NOT NULL UNIQUE,
+  -- SHA-256 of the certificate it had when it was added.
+  fingerprint TEXT NOT NULL,
+  -- The access code, encrypted for this row alone; see Secrets.
+  sealed_code TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+machines:
+SELECT * FROM machine ORDER BY name, id;
+
+machinesOfPrinter:
+SELECT * FROM machine WHERE printer_id = ? ORDER BY name, id;
+
+machineById:
+SELECT * FROM machine WHERE id = ?;
+
+machineByName:
+SELECT * FROM machine WHERE name = ?;
+
+machineBySerial:
+SELECT * FROM machine WHERE serial = ?;
+
+insertMachine:
+INSERT INTO machine (id, name, printer_id, host, serial, fingerprint, sealed_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+updateMachine:
+UPDATE machine SET name = ?, printer_id = ?, host = ?, serial = ?, fingerprint = ?, sealed_code = ? WHERE id = ?;
+
+deleteMachine:
+DELETE FROM machine WHERE id = ?;

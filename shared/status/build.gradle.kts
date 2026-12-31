@@ -1,11 +1,12 @@
 plugins {
   id("app.printdesk.multiplatform")
+  alias(libs.plugins.kotlin.serialization)
 }
 
 kotlin {
   sourceSets {
     commonMain.dependencies {
-      implementation(libs.kotlinx.serialization.json)
+      api(libs.kotlinx.serialization.json)
     }
   }
 }

@@ -1,0 +1,11 @@
+-- Machines: the physical printers on the network, kept apart from the printers jobs are sliced for (D96).
+CREATE TABLE machine (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  printer_id TEXT NOT NULL REFERENCES printer(id),
+  host TEXT NOT NULL,
+  serial TEXT NOT NULL UNIQUE,
+  fingerprint TEXT NOT NULL,
+  sealed_code TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);

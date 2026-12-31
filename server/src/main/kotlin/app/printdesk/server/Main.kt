@@ -6,6 +6,8 @@ import kotlin.system.exitProcess
 import kotlinx.coroutines.runBlocking
 
 fun main(args: Array<String>) {
+  // For the owner's secret store, so nothing but the key is printed. Needs no settings.
+  if (args.firstOrNull() == "secret-key") return println(Secrets.newKey())
   val config = Config.fromEnv()
   when (args.firstOrNull()) {
     null -> {
@@ -53,7 +55,7 @@ fun main(args: Array<String>) {
       exitProcess(runBlocking { probe.run(args.drop(1)) })
     }
     else -> {
-      System.err.println("unknown command '${args.first()}'. Run with no arguments to serve, 'create-token <name>', 'snapshot', 'openapi' or 'printer-probe'.")
+      System.err.println("unknown command '${args.first()}'. Run with no arguments to serve, 'create-token <name>', 'snapshot', 'openapi', 'printer-probe' or 'secret-key'.")
       exitProcess(2)
     }
   }

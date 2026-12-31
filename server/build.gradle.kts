@@ -50,6 +50,7 @@ dependencies {
   testImplementation(libs.ktor.server.test.host)
   testImplementation(libs.ktor.client.mock)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.logback.classic)
 }
 
 // The built web app (web/dist) is served from classpath:/web. Build it with `npm run build` in web/;
