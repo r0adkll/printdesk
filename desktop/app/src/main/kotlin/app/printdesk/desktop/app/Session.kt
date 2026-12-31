@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.printdesk.desktop.DispatchDriver
+import app.printdesk.desktop.MachineLook
 import app.printdesk.desktop.MaterialServer
+import app.printdesk.desktop.lookAtMachines
 import app.printdesk.desktop.Dispatcher
 import app.printdesk.desktop.PresetLibrary
 import app.printdesk.desktop.PresetServer
@@ -19,6 +21,7 @@ import app.printdesk.model.Project
 import java.io.File
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /** A sliced job and where it came from. */
@@ -100,6 +103,15 @@ class Services(
     driver.send(item.sliced)
     val at = queue.indexOf(item)
     if (at >= 0) queue[at] = item.copy(sent = true)
+  }
+
+  /**
+   * What the machines of a job's printer have loaded, for the check before sending (D97). Null when
+   * the server has no such thing. A check that is closed stops waiting for the answer.
+   */
+  suspend fun lookAtMachines(job: SlicedJob): List<MachineLook>? {
+    val session = session ?: return null
+    return runInterruptible(io) { lookAtMachines(job.job, session.api, session.editor::materials) }
   }
 
   /** What the menu bar asks for. The screen in front answers what it can. */

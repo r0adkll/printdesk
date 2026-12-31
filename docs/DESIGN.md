@@ -1080,3 +1080,32 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     2026-12-31: the web app has a Machines page. It lists machines under their
     printers, each with its state and loaded spools (read on opening the page
     and on Refresh, never on a timer), and adds, tests, edits and deletes them.
+- **D97. The pre-print check shows what the printer has loaded**
+  (2026-12-31, owner's decision that status only informs). Adds to D90 and
+  D96, in the desktop app.
+  - When the check opens, the server is asked for the machines of the printer
+    the job was sliced for. Each filament then says whether the machine shown
+    has it: loaded, and where; the same material in another color, with the
+    closest one and where it is; not loaded; or that it cannot be told, when
+    the machine does not say what a spool is or reports none.
+  - It informs only. Nothing is ticked, unticked, held back or sent because
+    of it, and the check works in full while the answer is awaited or when
+    there is none. A machine that is printing is said to be, and no more.
+  - With several machines there is a choice. The one shown first is one that
+    could be read, then the one with the most of the job's filaments loaded,
+    then one that is not printing, then the server's order: most likely the
+    one the job is meant for. Reading again does not change which is shown.
+    The choice is not kept, and does not reach Bambu Connect, where the
+    printer is still chosen.
+  - A machine that cannot be read shows the server's reason, and the filaments
+    say nothing. A printer with no machines has one line saying they are added
+    in the web app. A server from before machines adds nothing.
+  - It is read when the check opens and when Refresh is pressed, never on a
+    clock, and the time of the reading is shown.
+  - The type of plastic is the material's own, found by the color's material,
+    since a package has only the material's name. Failing that it is the
+    filament preset's. The preset's `filament_id` is compared too, so that of
+    two alike spools the same product is the one named.
+  - "Loaded" means the same plastic in a close color (D96): a matte black
+    counts for a plain one, and nothing is said of how much is left.
+  - Not tried against a real machine.

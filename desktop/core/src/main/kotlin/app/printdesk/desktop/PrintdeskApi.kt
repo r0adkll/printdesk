@@ -30,6 +30,7 @@ import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Project
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
+import app.printdesk.status.MachineStatus
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -61,6 +62,12 @@ interface PrintdeskApi {
   fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null
   /** A job's geometry as a [app.printdesk.model.MeshPack], or null when the server has none or is too old to send it. */
   fun mesh(projectId: String, jobId: String): ByteArray? = null
+
+  /**
+   * Has the server read every machine of a printer (D96), which can take it some seconds. Empty
+   * when the printer has none, null when the server is too old to have machines.
+   */
+  fun machineStatuses(printerId: String): List<MachineStatus>? = emptyList()
 }
 
 class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer, ProjectEditor {
@@ -77,6 +84,12 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
 
   override fun mesh(projectId: String, jobId: String): ByteArray? = try {
     send(request("/projects/$projectId/jobs/$jobId/mesh").GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) null else throw e
+  }
+
+  override fun machineStatuses(printerId: String): List<MachineStatus>? = try {
+    get("/printers/$printerId/status", ListSerializer(MachineStatus.serializer()))
   } catch (e: ServerRefusal) {
     if (e.status == 404) null else throw e
   }
