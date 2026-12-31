@@ -49,6 +49,7 @@ import app.printdesk.desktop.withChoice
 import app.printdesk.desktop.toggleColor
 import app.printdesk.desktop.toggleMaterial
 import app.printdesk.desktop.withDefault
+import app.printdesk.desktop.MachineLook
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.app.Command
 import app.printdesk.desktop.app.RunChoices
@@ -120,6 +121,8 @@ data class ProjectScreen(val projectId: String) : Screen {
     val solid: Solid? = null,
     /** Why there is no model to show, when there is none. */
     val modelNote: String? = null,
+    /** Reads what the job's printer has loaded, for the check before sending. */
+    val look: suspend (SlicedJob) -> List<MachineLook>? = { null },
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -306,7 +309,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
-    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers, model, looking?.jobId, solid, modelNote) { event ->
+    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers, model, looking?.jobId, solid, modelNote, services::lookAtMachines) { event ->
       when (event) {
         is ProjectScreen.Event.Model -> model = event.on
         is ProjectScreen.Event.ModelJob -> modelJob = event.jobId
@@ -496,7 +499,7 @@ private fun JobsTable(state: ProjectScreen.State) {
   // The slice whose check is open. It closes by itself if that slice is put aside.
   var checking by remember { mutableStateOf<SlicedJob?>(null) }
   sliced.values.firstOrNull { it === checking }?.let { made ->
-    PreflightDialog(made, state.driverName, onSend = { checking = null; state.eventSink(ProjectScreen.Event.Send(made.job.jobId)) }, onClose = { checking = null })
+    PreflightDialog(made, state.driverName, state.look, onSend = { checking = null; state.eventSink(ProjectScreen.Event.Send(made.job.jobId)) }, onClose = { checking = null })
   }
   BoxWithConstraints(Modifier.fillMaxWidth()) {
     // The job's name always keeps a readable width. When the rest would squeeze it, the hand-off's

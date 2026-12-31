@@ -57,6 +57,15 @@ import kotlin.test.assertNull
 import app.printdesk.desktop.app.screens.ConnectScreen
 import app.printdesk.desktop.app.screens.ProjectScreen
 import app.printdesk.desktop.app.screens.ProjectsScreen
+import app.printdesk.desktop.app.screens.timeOf
+import app.printdesk.status.AmsUnit
+import app.printdesk.status.MachineStatus
+import app.printdesk.status.PrinterActivity
+import app.printdesk.status.PrinterState
+import app.printdesk.status.StatusProblem
+import app.printdesk.status.Tray
+import java.util.concurrent.CountDownLatch
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import app.printdesk.desktop.ProjectEditor
 import app.printdesk.model.Material
@@ -143,8 +152,17 @@ class AppTest {
       return JobPackage(
         jobId, if (jobId == "j1") "Case and lid" else "Inserts", jobId.repeat(32), 1, p2s, PresetRef("m", "P2S", 1), PresetRef("p", "Case", 1),
         // Positions say where each is loaded; the order they are listed in need not follow them.
-        listOf(PackageFilament(1, "Body", body, "PLA Basic", PresetRef("f", "PLA", 1)), PackageFilament(2, "Logo", gold, "PLA Basic", PresetRef("f", "PLA", 1))).let { if (logoFirst) it.reversed() else it },
+        filaments ?: listOf(PackageFilament(1, "Body", body, "PLA Basic", PresetRef("f", "PLA", 1)), PackageFilament(2, "Logo", gold, "PLA Basic", PresetRef("f", "PLA", 1))).let { if (logoFirst) it.reversed() else it },
       )
+    }
+    /** What each job prints with, in place of a body and a logo. */
+    var filaments: List<PackageFilament>? = null
+    /** Answers what the machines of a printer say, and which printers were asked about. */
+    var machines: () -> List<MachineStatus>? = { emptyList() }
+    val lookedAt = mutableListOf<String>()
+    override fun machineStatuses(printerId: String): List<MachineStatus>? {
+      lookedAt += printerId
+      return machines()
     }
     override fun file(hash: String) = ByteArray(0)
     /** A slab in the Body slot with a small block of the Logo slot on it; asked for per job. */
@@ -281,6 +299,8 @@ class AppTest {
   private fun services(
     server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null,
     materials: FakeMaterials = FakeMaterials(presets), warnings: List<String> = emptyList(), vault: TokenVault = FakeVault(),
+    // Inline, so a screen has settled by the time the test looks at it.
+    io: CoroutineContext = Dispatchers.Unconfined,
   ) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
@@ -294,8 +314,7 @@ class AppTest {
     driver = sent,
     store = ConnectionStore(File(root, "connection.json"), vault),
     workRoot = File(root, "work"),
-    // Inline, so a screen has settled by the time the test looks at it.
-    io = Dispatchers.Unconfined,
+    io = io,
   )
 
   private fun ComposeUiTest.shot(name: String) {
@@ -699,6 +718,222 @@ class AppTest {
     onNodeWithText("Close").performClick()
     waitForIdle()
     assertEquals(3, sent.jobs.size)
+  }
+
+  private val readAt = 1_700_000_000_000
+
+  private fun tray(position: Int, type: String?, hex: String?, unit: Int? = 0) = Tray(unit, position, isEmpty = false, materialType = type, colorHex = hex)
+
+  private fun state(vararg trays: Tray, activity: PrinterActivity = PrinterActivity.IDLE, progress: Int? = null, minutes: Int? = null) = PrinterState(
+    activity, activity.name, progress, minutes, null, null, null, emptyList(),
+    trays.filter { it.unit != null }.groupBy { it.unit!! }.map { (id, held) -> AmsUnit(id, null, null, held) }, trays.filter { it.unit == null }, readAt,
+  )
+
+  private fun read(name: String, state: PrinterState) = MachineStatus("id-$name", name, readAt, state, null)
+  private fun unread(name: String, message: String) = MachineStatus("id-$name", name, readAt, null, StatusProblem(StatusProblem.Kind.UNREACHABLE, message))
+
+  /** Slices the project and opens the check of its first job. */
+  private fun ComposeUiTest.openCheck(server: FakeServer, sent: Sent = Sent()) {
+    val services = services(server, sent)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    handOffs()[0].performClick()
+    waitForIdle()
+  }
+
+  /** The check still asks for every tick, whatever the machine said, and then sends. */
+  private fun ComposeUiTest.assertTicksDecide(sent: Sent) {
+    onNodeWithContentDescription("Not loaded: 1, Black").assertExists()
+    onNodeWithContentDescription("Not loaded: 2, Gold").assertExists()
+    handOffs().onLast().assertIsNotEnabled()
+    onNodeWithContentDescription("Not loaded: 1, Black").performClick()
+    waitForIdle()
+    handOffs().onLast().assertIsNotEnabled()
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    handOffs().onLast().performClick()
+    waitForIdle()
+    assertEquals(listOf("Case and lid"), sent.jobs)
+  }
+
+  private fun ComposeUiTest.assertFit(filament: String, fit: String) =
+    onNode(hasContentDescription("Not loaded: $filament") and androidx.compose.ui.test.hasText(fit)).assertExists()
+
+  @Test
+  fun `without a machine the check is as it was, with a line on adding one`() = runComposeUiTest {
+    val sent = Sent()
+    val server = FakeServer()
+    openCheck(server, sent)
+    assertEquals(listOf("printer"), server.lookedAt)
+    onNodeWithText("No machine is set up for P2S; add one in the web app to see what is loaded.").assertExists()
+    onNodeWithText("ON THE PRINTER").assertDoesNotExist()
+    assertTicksDecide(sent)
+  }
+
+  @Test
+  fun `a server from before machines adds nothing to the check`() = runComposeUiTest {
+    val sent = Sent()
+    openCheck(FakeServer().apply { machines = { null } }, sent)
+    onNodeWithText("No machine is set up", substring = true).assertDoesNotExist()
+    onNodeWithText("ON THE PRINTER").assertDoesNotExist()
+    assertTicksDecide(sent)
+  }
+
+  @Test
+  fun `filaments that are loaded are said to be, and where, and still have to be ticked`() = runComposeUiTest {
+    val sent = Sent()
+    openCheck(FakeServer().apply { machines = { listOf(read("Left", state(tray(2, "PLA", "#161616", unit = 1), tray(254, "PLA", "#C9A24A", unit = null)))) } }, sent)
+    onNodeWithText("Left").assertExists()
+    onNodeWithText("Idle · read at ${timeOf(readAt)}").assertExists()
+    assertFit("1, Black", "Loaded · AMS 2, slot 3")
+    assertFit("2, Gold", "Loaded · external spool")
+    onNodeWithText("This machine is printing now.").assertDoesNotExist()
+    assertTicksDecide(sent)
+  }
+
+  @Test
+  fun `another color, a missing filament and an unknown one are each said, on a machine that is printing`() = runDesktopComposeUiTest(1120, 640) {
+    fun filament(position: Int, slot: String, color: Color, material: String) = PackageFilament(position, slot, color, material, PresetRef("f", material, 1))
+    val server = FakeServer().apply {
+      filaments = listOf(
+        filament(1, "Body", black, "PLA Basic"), filament(2, "Logo", gold, "PLA Basic"),
+        filament(3, "Hinge", Color("c4", "Smoke", "#808080", "tpu"), "TPU 95A"),
+        // A material the server no longer has: its plastic cannot be known.
+        filament(4, "Trim", Color("c5", "Mystery", "#123456", "gone"), "Old stock"),
+      )
+      machines = { listOf(read("Left", state(tray(0, "PLA", "#161616"), tray(2, "PLA", "#E8DBB7"), activity = PrinterActivity.PRINTING, progress = 43, minutes = 75))) }
+    }
+    openCheck(server)
+    onNodeWithText("Printing 43%, 75 min left · read at ${timeOf(readAt)}").assertExists()
+    onNodeWithText("This machine is printing now.").assertExists()
+    assertFit("1, Black", "Loaded · AMS 1, slot 1")
+    assertFit("2, Gold", "Same material, different color")
+    assertFit("2, Gold", "#E8DBB7 · AMS 1, slot 3")
+    assertFit("3, Smoke", "Not loaded")
+    assertFit("4, Mystery", "Can't tell")
+    shot("23-preflight-status")
+
+    // Nothing is held back: not by the printing, not by what is missing.
+    handOffs().onLast().assertIsNotEnabled()
+    onNodeWithContentDescription("Not loaded: 3, Smoke").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Loaded: 3, Smoke").assertIsSelected()
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    handOffs().onLast().assertIsEnabled()
+  }
+
+  @Test
+  fun `of two machines the one with more of the job loaded is shown first, and the other can be chosen`() = runDesktopComposeUiTest(1120, 640) {
+    val server = FakeServer()
+    val left = read("Workshop left", state(tray(0, "PLA", "#161616"), tray(1, "PETG", "#C9A24A")))
+    val right = read("Workshop right", state(tray(0, "PLA", "#C9A24A"), tray(3, "PLA", "#161616"), activity = PrinterActivity.PRINTING, progress = 9, minutes = 240))
+    server.machines = { listOf(left, right) }
+    openCheck(server)
+    onNodeWithText("Workshop right").assertIsSelected()
+    assertFit("1, Black", "Loaded · AMS 1, slot 4")
+    assertFit("2, Gold", "Loaded · AMS 1, slot 1")
+    shot("24-preflight-two-machines")
+
+    // A tick is the person's, and stays through a change of machine.
+    onNodeWithContentDescription("Not loaded: 2, Gold").performClick()
+    waitForIdle()
+    onNodeWithText("Workshop left").performClick()
+    waitForIdle()
+    onNodeWithText("Workshop left").assertIsSelected()
+    onNodeWithText("Idle · read at ${timeOf(readAt)}").assertExists()
+    assertFit("1, Black", "Loaded · AMS 1, slot 1")
+    onNode(hasContentDescription("Loaded: 2, Gold") and androidx.compose.ui.test.hasText("Same material, different color")).assertIsSelected()
+
+    // Reading again keeps the machine being looked at, though the other still fits better.
+    onNodeWithText("Refresh").performClick()
+    waitForIdle()
+    assertEquals(2, server.lookedAt.size)
+    onNodeWithText("Workshop left").assertIsSelected()
+
+    // Nothing is remembered: opened again, the better one is first and nothing is ticked.
+    onNodeWithText("Cancel").performClick()
+    waitForIdle()
+    handOffs()[0].performClick()
+    waitForIdle()
+    onNodeWithText("Workshop right").assertIsSelected()
+    onNodeWithContentDescription("Not loaded: 2, Gold").assertExists()
+  }
+
+  @Test
+  fun `a machine that cannot be read says why, and one that can is shown before it`() = runComposeUiTest {
+    val sent = Sent()
+    val server = FakeServer()
+    val off = unread("Left", "Nothing answered at the machine's address. Is it on?")
+    server.machines = { listOf(off) }
+    openCheck(server, sent)
+    onNodeWithText("Nothing answered at the machine's address. Is it on?").assertExists()
+    onNodeWithText("Loaded · ", substring = true).assertDoesNotExist()
+    onNodeWithText("Not loaded").assertDoesNotExist()
+    onNodeWithText("Can't tell").assertDoesNotExist()
+
+    server.machines = { listOf(off, read("Right", state())) }
+    onNodeWithText("Refresh").performClick()
+    waitForIdle()
+    onNodeWithText("Right").assertIsSelected()
+    // It reported no trays at all, which is not the same as having nothing loaded.
+    assertFit("1, Black", "Can't tell")
+    onNodeWithText("Left").performClick()
+    waitForIdle()
+    onNodeWithText("Nothing answered at the machine's address. Is it on?").assertExists()
+    assertTicksDecide(sent)
+  }
+
+  @Test
+  fun `a status call that fails is said quietly, keeps what was read before, and stops nothing`() = runComposeUiTest {
+    val sent = Sent()
+    val server = FakeServer().apply { machines = { throw ServerRefusal(503, "no key is set") } }
+    openCheck(server, sent)
+    onNodeWithText("What is loaded could not be read: no key is set").assertExists()
+
+    server.machines = { listOf(read("Left", state(tray(0, "PLA", "#161616")))) }
+    onNodeWithText("Refresh").performClick()
+    waitForIdle()
+    assertFit("1, Black", "Loaded · AMS 1, slot 1")
+
+    server.machines = { throw java.net.ConnectException() }
+    onNodeWithText("Refresh").performClick()
+    waitForIdle()
+    onNodeWithText("It could not be read again: the server did not answer").assertExists()
+    assertFit("1, Black", "Loaded · AMS 1, slot 1")
+    assertTicksDecide(sent)
+  }
+
+  @Test
+  fun `a status call that never answers does not hold up ticking and sending`() = runComposeUiTest {
+    val sent = Sent()
+    val never = CountDownLatch(1)
+    val stopped = CountDownLatch(1)
+    val server = FakeServer().apply { machines = { try { never.await(); null } finally { stopped.countDown() } } }
+    // Off the test's thread, as in the real app, or the wait would hold the test up.
+    val services = services(server, sent, io = Dispatchers.IO)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    fun appears(text: String) = waitUntil(timeoutMillis = 10_000) { onAllNodesWithTextCompat(text).fetchSemanticsNodes().isNotEmpty() }
+    start(services)
+    waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("Open Pocket Case")).fetchSemanticsNodes().isNotEmpty() }
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    appears("Slice 2 jobs")
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitUntil(timeoutMillis = 10_000) { handOffs().fetchSemanticsNodes().size == 2 }
+    handOffs()[0].performClick()
+    appears("Reading what is loaded…")
+    onNodeWithText("Reading…").assertIsNotEnabled()
+    onNodeWithContentDescription("Not loaded: 1, Black").performClick()
+    onNodeWithContentDescription("Not loaded: 2, Gold").performClick()
+    handOffs().onLast().assertIsEnabled()
+    handOffs().onLast().performClick()
+    waitUntil(timeoutMillis = 10_000) { sent.jobs == listOf("Case and lid") }
+    // The closed check gave up waiting.
+    waitUntil(timeoutMillis = 10_000) { stopped.count == 0L }
   }
 
   @Test

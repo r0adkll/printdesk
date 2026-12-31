@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import app.printdesk.desktop.MachineLook
 import app.printdesk.desktop.SliceChanged
 import app.printdesk.desktop.SliceUsage
 import app.printdesk.desktop.SlicedJob
@@ -63,6 +64,8 @@ data object QueueScreen : Screen {
     val old: SliceUsage = SliceUsage(0, 0),
     /** What the last tidy-up did. */
     val note: String? = null,
+    /** Reads what the job's printer has loaded, for the check before sending. */
+    val look: suspend (SlicedJob) -> List<MachineLook>? = { null },
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -108,7 +111,7 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
       }
     }
 
-    return QueueScreen.State(jobs, sending, services.driver.name, error, old, note) { event ->
+    return QueueScreen.State(jobs, sending, services.driver.name, error, old, note, services::lookAtMachines) { event ->
       when (event) {
         QueueScreen.Event.ClearSent -> { services.queue.removeAll { it.sent }; note = null }
         is QueueScreen.Event.Remove -> { services.queue.removeAll { it in event.jobs }; note = null }
@@ -157,7 +160,7 @@ fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
   // The slice whose check is open. It closes by itself if the job leaves the queue.
   var checking by remember { mutableStateOf<SlicedJob?>(null) }
   state.jobs.firstOrNull { it.sliced === checking }?.let { item ->
-    PreflightDialog(item.sliced, state.driverName, onSend = { checking = null; sink(QueueScreen.Event.Send(item)) }, onClose = { checking = null })
+    PreflightDialog(item.sliced, state.driverName, state.look, onSend = { checking = null; sink(QueueScreen.Event.Send(item)) }, onClose = { checking = null })
   }
   Toolbar("Queue", note = if (state.jobs.isEmpty()) null else "${state.jobs.size - sent} to send", action = if (sent > 0) "Clear ${count(sent, "sent job")}" else null, onAction = { sink(QueueScreen.Event.ClearSent) })
   Column(modifier.fillMaxSize()) {
