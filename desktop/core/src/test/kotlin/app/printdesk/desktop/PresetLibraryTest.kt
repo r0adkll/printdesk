@@ -135,6 +135,18 @@ class PresetLibraryTest {
   }
 
   @Test
+  fun `a preset of the owner's sets what its own file sets, and one of the slicer's sets nothing`() {
+    val server = FakeServer()
+    write(user, "filament/PLA tuned", """{"name":"PLA tuned","inherits":"PLA @Box","nozzle_temperature":["215"],"fan_speed":["80"],"version":"1.8.0.25","filament_settings_id":["PLA tuned"]}""")
+    val fresh = PresetLibrary(PresetSync(user, system, "ACME 01.00"))
+    val mine = server.save(fresh.prepare(LocalPreset(PresetKind.FILAMENT, "PLA tuned", custom = true)))
+    val theirs = server.save(fresh.prepare(LocalPreset(PresetKind.FILAMENT, "PLA @Box", custom = false)))
+
+    assertEquals(listOf("fan_speed", "nozzle_temperature"), server.version(mine.preset.id, mine.preset.latestVersion).ownSettings())
+    assertEquals(emptyList(), server.version(theirs.preset.id, theirs.preset.latestVersion).ownSettings())
+  }
+
+  @Test
   fun `a preset whose parent is gone is reported, not sent`() {
     val status = PresetComparison(library, FakeServer(), emptyList()).status(LocalPreset(PresetKind.FILAMENT, "Orphan", custom = true))
 
