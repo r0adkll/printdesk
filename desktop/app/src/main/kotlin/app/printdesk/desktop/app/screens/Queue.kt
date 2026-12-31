@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import app.printdesk.desktop.SliceChanged
 import app.printdesk.desktop.SliceUsage
 import app.printdesk.desktop.clearSlices
 import app.printdesk.desktop.sliceUsage
@@ -129,6 +130,8 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
             error = null
             try {
               withContext(services.io) { services.send(event.job) }
+            } catch (e: SliceChanged) {
+              error = e.message
             } catch (e: Exception) {
               error = "${services.driver.name} could not be opened: ${e.message ?: e::class.simpleName}"
             }

@@ -38,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.NotReady
+import app.printdesk.desktop.SliceChanged
+import app.printdesk.desktop.requireIntact
 import app.printdesk.desktop.Solid
 import app.printdesk.model.MeshPack
 import app.printdesk.desktop.OptionEdit
@@ -377,8 +379,10 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
             scope.launch {
               try {
                 val queued = services.queue.firstOrNull { it.sliced === job }
-                withContext(services.io) { if (queued != null) services.send(queued) else services.driver.send(job) }
+                withContext(services.io) { if (queued != null) services.send(queued) else { job.requireIntact(); services.driver.send(job) } }
                 sent = sent + event.jobId
+              } catch (e: SliceChanged) {
+                error = e.message
               } catch (e: Exception) {
                 error = "${services.driver.name} could not be opened: ${e.message ?: e::class.simpleName}"
               }

@@ -906,3 +906,18 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - The printer's place in the list stays empty: the command line never
     keeps a printer's differences.
   - Slices made before this are not reused.
+- **D87. A sliced file that changed after slicing is never reused or
+  sent** (2026-12-31). Found on the owner's Mac: a sliced file was written
+  over 42 seconds after slicing by Bambu Studio itself, as a project with
+  no G-code and the settings of whatever printer Studio had chosen. That
+  is what saving does after opening a sliced file there. Printdesk would
+  still have reused it and handed it to the printer app. Adds to D70.
+  - A hash of the sliced file is taken when it is sliced and kept in the
+    slice's record.
+  - Reuse needs the file to match its hash; otherwise the job is sliced
+    again, as for a lost file.
+  - Sending checks the hash first and refuses, saying to slice again,
+    before the printer app is touched.
+  - A sliced file is made read-only, so that a program which opens it
+    cannot simply save over it. The hash is what is relied on; this only
+    makes the accident less likely.

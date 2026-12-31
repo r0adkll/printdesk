@@ -23,7 +23,35 @@ data class SlicedJob(
   val rearranged: Boolean,
   /** True when this is an earlier slice of exactly the same job, found on disk instead of sliced again. */
   val reused: Boolean = false,
+  /** A hash of [file] as it was sliced; empty when none was taken. See [requireIntact]. */
+  val fingerprint: String = "",
 )
+
+/** The sliced file is no longer what was sliced: something wrote over it since. The message says what to do. */
+class SliceChanged(message: String) : Exception(message)
+
+/** A hash of a file's bytes, or nothing when there is no such file. */
+fun fingerprintOf(file: File): String {
+  if (!file.isFile) return ""
+  val digest = java.security.MessageDigest.getInstance("SHA-256")
+  file.inputStream().use { input ->
+    val buffer = ByteArray(1 shl 16)
+    while (true) { val read = input.read(buffer); if (read < 0) break; digest.update(buffer, 0, read) }
+  }
+  return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** True while the sliced file is still byte for byte what the slicer wrote. */
+fun SlicedJob.isIntact(): Boolean = fingerprint.isEmpty() || fingerprintOf(file) == fingerprint
+
+/**
+ * Refuses to go on with a sliced file that has changed since it was sliced (D87). Opening one in
+ * Bambu Studio and saving writes a project over it, with no G-code and other settings; that must
+ * never reach a printer as if it were the slice.
+ */
+fun SlicedJob.requireIntact() {
+  if (!isIntact()) throw SliceChanged("${file.name} was changed after it was sliced, so it is no longer the slice. Slice ${job.jobName} again before sending it.")
+}
 
 class SliceFailed(message: String) : Exception(message)
 
