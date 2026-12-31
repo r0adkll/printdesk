@@ -92,12 +92,30 @@ fun Toolbar(vararg crumbs: String, note: String? = null, action: String? = null,
 /** Room left at the toolbar's start for the window's close, minimise and zoom buttons. */
 val WINDOW_BUTTONS: Dp = 78.dp
 
-/** The top of the window: where we are, what is going on, reload, and the screen's main action. Drag it to move the window. */
+/** The height of the strip the window's own buttons sit in: the system's title bar, which they are centred in. */
+val WINDOW_STRIP: Dp = 28.dp
+
+/**
+ * The top of the sidebar, where the window's close, minimise and zoom buttons are: the app's name
+ * beside them, on their line. Drag it to move the window.
+ */
 @Composable
-fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Modifier) {
+fun WindowStrip(modifier: Modifier = Modifier) {
+  Row(modifier.fillMaxWidth().height(WINDOW_STRIP).padding(start = WINDOW_BUTTONS), verticalAlignment = Alignment.CenterVertically) {
+    Text("Printdesk", style = Type.label.copy(color = Ink.subtle), maxLines = 1)
+  }
+}
+
+/**
+ * The top of the content: where we are, what is going on, reload, and the screen's main action.
+ * Drag it to move the window. [beside] is true when the sidebar is there to hold the window's own
+ * buttons; without it they sit over this bar's start, and it leaves them room.
+ */
+@Composable
+fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Modifier, beside: Boolean = false) {
   val chrome = services.chrome
   Row(
-    modifier.fillMaxWidth().height(52.dp).background(Ink.raised).padding(start = WINDOW_BUTTONS, end = Space.m),
+    modifier.fillMaxWidth().height(48.dp).background(Ink.raised).padding(start = if (beside) Space.l else WINDOW_BUTTONS, end = Space.m),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(Space.s),
   ) {
@@ -121,7 +139,7 @@ fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Mod
 /** The app's places, always in view, and the projects last listed. */
 @Composable
 fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier: Modifier = Modifier) {
-  Column(modifier.width(216.dp).fillMaxHeight().background(Ink.sunken).padding(horizontal = Space.s, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.l)) {
+  Column(modifier.width(216.dp).fillMaxHeight().background(Ink.sunken).padding(start = Space.s, end = Space.s, top = Space.s, bottom = Space.m), verticalArrangement = Arrangement.spacedBy(Space.l)) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
       val waiting = services.queue.count { !it.sent }
       Place("Projects", null, current == ProjectsScreen) { navigator.resetRoot(ProjectsScreen) }

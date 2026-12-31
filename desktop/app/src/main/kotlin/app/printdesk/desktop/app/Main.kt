@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -124,9 +126,9 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
   .build()
 
 /**
- * The whole window (D67): a toolbar across the top, the app's places down the side, the screen in
- * front in the middle, and a status bar. [titleBar] wraps the toolbar so the real window can make
- * it the handle the window is dragged by.
+ * The whole window (D67, D85): the app's places down the side from the very top, where the window's
+ * own buttons are; beside it a toolbar over the screen in front; and a status bar. [titleBar] wraps
+ * the parts the real window is dragged by.
  */
 @Composable
 fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable () -> Unit) -> Unit = { it() }) {
@@ -154,14 +156,20 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
       val backStack = rememberSaveableBackStack(root = start)
       val navigator = rememberCircuitNavigator(backStack) {}
       Column(Modifier.fillMaxSize().background(Ink.ground)) {
-        titleBar { TitleBar(services, navigator) }
-        Divider()
         Row(Modifier.weight(1f)) {
-          if (services.session != null) {
-            Sidebar(services, navigator, backStack.topRecord?.screen)
+          val connected = services.session != null
+          if (connected) {
+            Column(Modifier.width(216.dp).fillMaxHeight().background(Ink.sunken)) {
+              titleBar { WindowStrip() }
+              Sidebar(services, navigator, backStack.topRecord?.screen, Modifier.weight(1f))
+            }
             Divider(vertical = true)
           }
-          Box(Modifier.weight(1f).fillMaxHeight()) { NavigableCircuitContent(navigator, backStack) }
+          Column(Modifier.weight(1f).fillMaxHeight()) {
+            titleBar { TitleBar(services, navigator, beside = connected) }
+            Divider()
+            Box(Modifier.weight(1f).fillMaxWidth()) { NavigableCircuitContent(navigator, backStack) }
+          }
         }
         Divider()
         StatusBar(services)
@@ -174,7 +182,7 @@ fun main() {
   val graph = createGraph<AppGraph>()
   application {
     Window(onCloseRequest = ::exitApplication, title = "Printdesk", state = rememberWindowState(size = DpSize(1280.dp, 820.dp))) {
-      // The toolbar runs to the top edge, under the window's own buttons, as Mac apps do.
+      // The window's content runs to the top edge, under the window's own buttons, as Mac apps do.
       LaunchedEffect(Unit) {
         window.minimumSize = java.awt.Dimension(1120, 640)
         window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
