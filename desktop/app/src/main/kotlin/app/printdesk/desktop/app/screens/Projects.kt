@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Every project on the server, to pick one to print. */
@@ -77,6 +79,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
     var error by remember { mutableStateOf<String?>(null) }
     var load by remember { mutableIntStateOf(0) }
     val pictures = remember { mutableStateMapOf<String, Picture>() }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(load) {
       error = null
@@ -97,8 +100,8 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
         is ProjectsScreen.Event.Open -> navigator.goTo(ProjectScreen(event.projectId))
         ProjectsScreen.Event.Presets -> navigator.resetRoot(PresetsScreen)
         ProjectsScreen.Event.Reload -> load++
-        ProjectsScreen.Event.Disconnect -> {
-          services.store.forget()
+        ProjectsScreen.Event.Disconnect -> scope.launch {
+          withContext(services.io) { services.store.forget() }
           services.session = null
           navigator.resetRoot(ConnectScreen)
         }

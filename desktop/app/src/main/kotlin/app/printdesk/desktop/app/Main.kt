@@ -19,7 +19,10 @@ import app.printdesk.desktop.app.screens.QueueUi
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
@@ -56,6 +59,7 @@ import com.slack.circuit.foundation.CircuitCompositionLocals
 import com.slack.circuit.foundation.NavigableCircuitContent
 import com.slack.circuit.foundation.rememberCircuitNavigator
 import com.slack.circuit.runtime.presenter.Presenter
+import com.slack.circuit.runtime.screen.Screen
 import com.slack.circuit.runtime.ui.Ui
 import com.slack.circuit.runtime.ui.ui
 import dev.zacsweers.metro.DependencyGraph
@@ -81,6 +85,8 @@ interface AppGraph {
   @Provides @SingleIn(AppScope::class)
   fun services(slicer: SlicerEngine, driver: DispatchDriver): Services {
     val home = File(System.getProperty("user.home"))
+    // -Dprintdesk.connectionFile points a development run at its own file, and at its own Keychain items with it.
+    val ownFile = System.getProperty("printdesk.connectionFile")
     return Services(
       apiFor = { HttpPrintdeskApi(it.server, it.token) },
       presetsFor = { HttpPrintdeskApi(it.server, it.token) },
@@ -89,8 +95,11 @@ interface AppGraph {
       library = { bambuStudioLibrary(home) },
       slicer = slicer,
       driver = driver,
-      // -Dprintdesk.connectionFile points a development run at its own file.
-      store = ConnectionStore(File(System.getProperty("printdesk.connectionFile") ?: File(home, "Library/Application Support/Printdesk/connection.json").path)),
+      store = ConnectionStore(
+        File(ownFile ?: File(home, "Library/Application Support/Printdesk/connection.json").path),
+        // Without a Keychain the token is kept in the file, which only its owner can read.
+        if (MacKeychain.isAvailable()) MacKeychain(SystemCommands, if (ownFile == null) MacKeychain.SERVICE else "${MacKeychain.SERVICE}.development") else null,
+      ),
       workRoot = File(home, "Library/Caches/Printdesk"),
       io = Dispatchers.IO,
     )
@@ -134,14 +143,12 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
 @Composable
 fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable () -> Unit) -> Unit = { it() }) {
   // A saved connection is trusted at launch; if the server refuses it, the projects screen says so.
-  val start = remember {
-    val saved = services.store.load()
-    if (saved != null) {
-      services.session = services.open(saved)
-      ProjectsScreen
-    } else {
-      ConnectScreen
-    }
+  // Reading it asks the Keychain, so it is done off the window's thread and there is no screen until it is known.
+  var start by remember { mutableStateOf<Screen?>(null) }
+  LaunchedEffect(Unit) {
+    val saved = withContext(services.io) { services.store.load() }
+    if (saved != null) services.session = services.open(saved)
+    start = if (saved != null) ProjectsScreen else ConnectScreen
   }
   LaunchedEffect(Unit) {
     services.slicerNote = withContext(services.io) {
@@ -158,7 +165,12 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
   }
   CompositionLocalProvider(LocalChrome provides services.chrome) {
     CircuitCompositionLocals(circuit) {
-      val backStack = rememberSaveableBackStack(root = start)
+      val first = start
+      if (first == null) {
+        Box(Modifier.fillMaxSize().background(Ink.ground)) { titleBar { WindowStrip() } }
+        return@CircuitCompositionLocals
+      }
+      val backStack = rememberSaveableBackStack(root = first)
       val navigator = rememberCircuitNavigator(backStack) {}
       Column(Modifier.fillMaxSize().background(Ink.ground)) {
         Row(Modifier.weight(1f)) {

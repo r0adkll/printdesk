@@ -97,6 +97,31 @@ where you choose the printer and start it. A job sliced before is not
 sliced again while its file, presets and colors are unchanged; `--fresh`
 slices it again anyway.
 
+## Building a signed desktop app
+
+The desktop app is built without a Developer ID signature unless the Mac
+that builds it asks for one. On a Mac with a Developer ID Application
+certificate in its Keychain, put two lines in `~/.gradle/gradle.properties`
+(never in this repository):
+
+```
+compose.desktop.mac.sign=true
+compose.desktop.mac.signing.identity=Your Name
+```
+
+The identity is the certificate's name; `security find-identity -v -p codesigning`
+lists what there is, and the part before the name, `Developer ID
+Application: `, can be left out. Then build, and check the result:
+
+```
+./gradlew :desktop:app:createDistributable
+codesign -dv --verbose=2 desktop/app/build/compose/binaries/main/app/Printdesk.app
+```
+
+A signed app shows `Authority=Developer ID Application: Your Name` among the
+lines. **This has not been tried yet.** Notarization is not set up, so macOS
+still warns about a copy downloaded on another Mac.
+
 ## Backups
 
 Every night at 02:30 the server writes a complete, consistent copy of the
