@@ -985,3 +985,13 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     source art, `printdesk.svg`, is beside it, with a note on remaking one
     from the other.
   - The web app's favicon is unchanged.
+- **D93. The 3D view is large, and can be expanded** (2026-12-31, owner's
+  request; adds to D84).
+  - On a project's page in 3D, the model fills its column and is 60% of the
+    window high, at least 420px where the window allows. On a wide window the
+    preview column takes the larger share while 3D is showing. Picture is as
+    it was.
+  - Expand opens the model over about 90% of the window, keeping the job and
+    the view. The close button, Escape or a click outside puts it back.
+  - The canvas is drawn at its size on screen, at up to 2 pixels to the point
+    and at most 1600 along its long side, as drawing is done in script.

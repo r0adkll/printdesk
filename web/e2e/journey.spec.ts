@@ -189,6 +189,27 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
   await expect.poll(async () => (await drawn()).sum).not.toBe(before.sum);
   // Kept for a person to look at, when asked for.
   if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-model.png` });
+  // Expanded, it takes most of the window and is drawn again at that size; Escape puts it back.
+  const model3d = page.getByRole("img", { name: /^Model of / });
+  const inline = (await model3d.boundingBox())!;
+  expect(inline.height).toBeGreaterThanOrEqual(400);
+  await ready.getByRole("button", { name: "Expand" }).click();
+  const dialog = page.getByRole("dialog", { name: "3D model" });
+  const large = (await dialog.getByRole("img", { name: /^Model of / }).boundingBox())!;
+  expect(large.width * large.height).toBeGreaterThan(inline.width * inline.height * 2);
+  // As many pixels as it covers, up to the cap on the long side, so it is not a small bitmap stretched.
+  await expect.poll(() => model3d.evaluate((element) => (element as HTMLCanvasElement).width)).toBe(Math.min(1600, Math.round(large.width)));
+  await expect.poll(async () => (await drawn()).filled).toBeGreaterThan(20000);
+  const unturned = await drawn();
+  await page.mouse.move(large.x + large.width / 2, large.y + large.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(large.x + large.width / 2 - 90, large.y + large.height / 2 + 20, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await drawn()).sum).not.toBe(unturned.sum);
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-model-expanded.png` });
+  await page.keyboard.press("Escape"); // after a drag, so focus has moved within the dialog
+  await expect(dialog).toHaveCount(0);
+  await expect(ready.getByRole("button", { name: "Expand" })).toBeFocused();
   await ready.getByRole("button", { name: "Inserts", exact: true }).click();
   await expect(page.getByRole("img", { name: "Model of Inserts, drag to turn" })).toBeVisible();
   await ready.getByRole("button", { name: "Picture" }).click();
