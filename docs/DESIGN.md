@@ -193,8 +193,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   gray to black 170 at multiplier 1.7).
 - **OQ3. What Bambu Connect shows** when handed a file by URL scheme was never
   confirmed by eye.
-- **OQ4. Whether a command-line-sliced file prints correctly** has not been
-  tested on a printer.
+- **OQ4. Whether a command-line-sliced file prints correctly** *Answered 2026-12-31:* the owner printed a job on the P2S, sliced by the desktop app with their own tuned filament and process presets and handed to Bambu Connect. The print came out right. Bambu Connect showed the right filaments and printer, with nothing to remap.
 
 ## After the grilling
 
@@ -424,6 +423,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Not verified: `--send` was not run, so what Bambu Connect shows for
     these files is still unconfirmed (OQ3), and nothing sliced this way has
     been printed (OQ4).
+  - Since printed: see OQ4 (2026-12-31).
 - **D58. The licence is AGPL-3.0** (2026-12-29, owner's decision). Settles
   the licence half of OQ2: code may now be ported from Bambu Studio and
   Orca Slicer, which are AGPL-3.0, with its origin noted in the file.
@@ -580,6 +580,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     passes while the slicer runs. While a send waits, its button says so.
   - Still unknown: whether the loaded file shows its filaments and lets
     the right printer be chosen, and whether it prints (OQ4).
+  - Since printed: see OQ4 (2026-12-31).
 - **D69. The Presets screen is a printer at a time, and nothing is sent
   before a review** (2026-12-30, owner's request after finding the first
   screen hard to use; drawn on the design canvas first). Replaces the
@@ -907,6 +908,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - The printer's place in the list stays empty: the command line never
     keeps a printer's differences.
   - Slices made before this are not reused.
+  - Checked by the owner on 2026-12-31: a newly sliced P2S file opened in Bambu Studio showed the tuned plate temperatures and flow ratio correctly.
 - **D87. A sliced file that changed after slicing is never reused or
   sent** (2026-12-31). Found on the owner's Mac: a sliced file was written
   over 42 seconds after slicing by Bambu Studio itself, as a project with
