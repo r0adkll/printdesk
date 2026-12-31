@@ -122,7 +122,7 @@ export function NoPresets({ presets, kind, what }: { presets: Preset[]; kind: Pr
 
 // Printers
 
-function PrinterCard({ printer, presets, onSaved }: { printer?: Printer; presets: Preset[]; onSaved: () => Promise<unknown> }) {
+function PrinterCard({ printer, presets, machines = 0, onSaved }: { printer?: Printer; presets: Preset[]; machines?: number; onSaved: () => Promise<unknown> }) {
   const [name, setName] = useState(printer?.name ?? "");
   const [model, setModel] = useState(printer?.model ?? "");
   const [machine, setMachine] = useState(printer?.machinePreset ?? NONE);
@@ -143,12 +143,15 @@ function PrinterCard({ printer, presets, onSaved }: { printer?: Printer; presets
         <label className="flex flex-col gap-1 text-xs font-medium text-muted">Model<Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="Bambu Lab P2S" aria-label={`Model of ${label}`} /></label>
         <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted">Machine preset<PresetSelect presets={presets} kind="MACHINE" value={machine} onChange={setMachine} label={`Machine preset of ${label}`} /></label>
       </div>
+      {machines > 0 && <Link to="/machines" className="self-start text-xs text-muted underline hover:text-fg">{machines} {machines === 1 ? "machine" : "machines"}</Link>}
     </EditCard>
   );
 }
 
 export function Printers() {
   const { presets, printers, error } = useSetup();
+  // Only for the count on each printer; the page works without it.
+  const machines = useQuery({ queryKey: ["machines"], queryFn: api.machines }).data?.machines ?? [];
   const queryClient = useQueryClient();
   const refresh = () => Promise.all(["printers", "materials", "recipes"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
   return (
@@ -159,7 +162,7 @@ export function Printers() {
         <>
           <NoPresets presets={presets} kind="MACHINE" what="machine" />
           <div className="flex flex-col gap-4">
-            {printers.map((printer) => <PrinterCard key={printer.id} printer={printer} presets={presets} onSaved={refresh} />)}
+            {printers.map((printer) => <PrinterCard key={printer.id} printer={printer} presets={presets} machines={machines.filter((each) => each.printerId === printer.id).length} onSaved={refresh} />)}
             <div>
               <SectionTitle>Add a printer</SectionTitle>
               <PrinterCard presets={presets} onSaved={refresh} />

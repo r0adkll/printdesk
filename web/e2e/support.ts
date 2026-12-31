@@ -14,6 +14,7 @@ export async function signedIn(page: Page, to = "/") {
 }
 
 export const api = (request: APIRequestContext) => ({
+  get: (url: string) => request.get(`/api/v1${url}`, { headers: { Authorization: `Bearer ${token()}` } }),
   post: (url: string, data: unknown) => request.post(`/api/v1${url}`, { data, headers: { Authorization: `Bearer ${token()}` } }),
 });
 

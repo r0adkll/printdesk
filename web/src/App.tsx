@@ -9,6 +9,7 @@ import { Imports } from "@/pages/Imports";
 import { Tokens } from "@/pages/Tokens";
 import { Presets, Printers, Recipes } from "@/pages/Setup";
 import { Materials } from "@/pages/Materials";
+import { Machines } from "@/pages/Machines";
 import { ImportReview } from "@/pages/ImportReview";
 import { Notice } from "@/components/ui";
 
@@ -36,6 +37,7 @@ export default function App() {
         <Route path="/materials" element={<Materials />} />
         <Route path="/recipes" element={<Recipes />} />
         <Route path="/printers" element={<Printers />} />
+        <Route path="/machines" element={<Machines />} />
         <Route path="/presets" element={<Presets />} />
         <Route path="/tokens" element={<Tokens />} />
         <Route path="/imports" element={<Imports />} />

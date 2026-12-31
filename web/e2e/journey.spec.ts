@@ -470,3 +470,143 @@ test("the sidebar stays on screen while a long page scrolls", async ({ page }) =
   await expect(page.getByRole("link", { name: "API tokens" })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
 });
+
+test("machines: none to begin with, and one that cannot be reached is not saved", async ({ page }) => {
+  await signedIn(page, "/printers");
+  await page.getByRole("navigation").getByRole("link", { name: "Machines", exact: true }).click();
+  await expect(page.getByText("No machines yet.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add machine" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a machine" });
+  await dialog.getByLabel("Name").fill("Bench");
+  await dialog.getByLabel("Printer").selectOption({ label: "P2S" });
+  // Nothing listens for a printer on this computer, so the connection is refused.
+  await dialog.getByLabel("Address").fill("127.0.0.1");
+  await dialog.getByLabel("Serial number").fill("01P00A000000000");
+  await expect(dialog.getByLabel("Access code")).toHaveAttribute("type", "password");
+  await expect(dialog.getByLabel("Access code")).toHaveAttribute("autocomplete", "off");
+  await dialog.getByLabel("Access code").fill("12345678");
+
+  const result = dialog.getByRole("status", { name: "Test result" });
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(result.getByRole("listitem").filter({ hasText: "Reachable: failed" })).toContainText("Connection refused");
+  await expect(result.getByRole("listitem").filter({ hasText: "Signed in: not reached" })).toBeVisible();
+
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Connection refused");
+  await expect(result.getByRole("listitem").filter({ hasText: "Reachable: failed" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("No machines yet.")).toBeVisible();
+});
+
+// No printer can be reached from a test, so the server's answers about machines are made up here.
+test("machines: what each has loaded, grouped under its printer", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  expect((await api(request).post("/printers", { name: "P1S", model: "Bambu Lab P1S", machinePreset: null })).ok()).toBeTruthy();
+  const printers: { id: string; name: string }[] = await (await api(request).get("/printers")).json();
+  const id = (name: string) => printers.find((printer) => printer.name === name)!.id;
+
+  const machine = (key: string, name: string, printer: string, host: string) =>
+    ({ id: key, name, printerId: id(printer), host, serial: "01P00A000000000", fingerprint: "00".repeat(32), hasCode: true });
+  const machines = [machine("a", "Left P1S", "P1S", "192.0.2.10"), machine("b", "Right P1S", "P1S", "192.0.2.11"), machine("c", "Desk P2S", "P2S", "192.0.2.12")];
+  const tray = (unit: number | null, position: number, material?: string, colorHex?: string, remainingPercent: number | null = null) =>
+    ({ unit, position, isEmpty: !material, materialType: material?.split(" ")[0] ?? null, subBrand: material ?? null, colorHex: colorHex ?? null, filamentId: null, remainingPercent });
+  const state = {
+    activity: "PRINTING", activityName: "RUNNING", progressPercent: 6, remainingMinutes: 247, layer: 4, totalLayers: 220, jobName: "Case and lid",
+    nozzles: [{ id: 0, diameterMm: 0.4, type: "HS01" }],
+    amsUnits: [
+      { id: 0, humidity: 2, temperatureCelsius: 25.4, trays: [tray(0, 0, "PLA Matte", "#FFFFFF", 0), tray(0, 1, "PLA", "#0D6284"), tray(0, 2, "PLA Matte", "#E8DBB7", 54), tray(0, 3)] },
+      { id: 1, humidity: 2, temperatureCelsius: 27.2, trays: [tray(1, 0, "PLA Basic", "#9D432C", 95), tray(1, 1, "PLA Matte", "#0078BF", 79), tray(1, 2, "PLA Glow", "#F17B8F"), tray(1, 3, "PLA Basic", "#000000", 88)] },
+    ],
+    externalSpools: [tray(null, 255)],
+    updatedAtEpochMillis: Date.now(),
+  };
+  const problem = { kind: "UNREACHABLE", message: "Could not reach port 8883 of 192.0.2.11. The printer is off, the address is wrong, or the network does not let this machine through to it." };
+  const read = { reachable: true, secure: true, certificateMatches: true, fingerprint: "00".repeat(32), signedIn: true, fullReport: false, state, problem: null };
+  let reads = 0;
+  let statusUnavailable: string | null = null;
+  const sent: unknown[] = [];
+  await page.route(/\/api\/v1\/machines(\/|$)/, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1/machines", "");
+    if (path === "") return route.fulfill({ json: { machines, statusUnavailable } });
+    if (path === "/test") return route.fulfill({ json: read });
+    if (path.endsWith("/status")) {
+      const key = path.split("/")[1];
+      if (key === "a") reads++;
+      return route.fulfill({ json: { machineId: key, machineName: key, readAtEpochMillis: Date.now(), state: key === "b" ? null : state, problem: key === "b" ? problem : null } });
+    }
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { error: "The access code must be entered again." } });
+  });
+
+  await signedIn(page, "/machines");
+  const p1s = page.getByRole("region", { name: "P1S machines" });
+  await expect(p1s.getByRole("heading", { level: 3 })).toHaveText(["Left P1S", "Right P1S"]);
+  await expect(page.getByRole("region", { name: "P2S machines" }).getByRole("heading", { level: 3 })).toHaveText(["Desk P2S"]);
+  const left = p1s.getByRole("listitem", { name: "Left P1S" });
+  await expect(left).toContainText("Printing · 6% · 4 h 7 min left · layer 4 of 220");
+  await expect(left).toContainText("01P00…0000");
+  await expect(left.getByRole("list", { name: "AMS 1" }).getByRole("listitem")).toContainText(["PLA Matte", "PLA", "PLA Matte", "Empty"]);
+  await expect(left.getByRole("list", { name: "AMS 2" }).getByRole("listitem")).toHaveCount(4);
+  await expect(left.getByRole("list", { name: "External spool" })).toContainText("Empty");
+  const right = p1s.getByRole("listitem", { name: "Right P1S" });
+  await expect(right).toContainText(problem.message);
+  await expect(right.getByRole("button", { name: "Edit Right P1S" })).toBeEnabled();
+  const before = reads;
+  await left.getByRole("button", { name: "Refresh Left P1S" }).click();
+  await expect.poll(() => reads).toBe(before + 1);
+  await expect(left.getByRole("button", { name: "Refresh Left P1S" })).toBeEnabled();
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/machines.png`, fullPage: true });
+
+  // An access code the server can no longer read has to be typed again.
+  await right.getByRole("button", { name: "Edit Right P1S" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Right P1S" });
+  await expect(edit.getByLabel("Access code")).toHaveValue("");
+  await expect(edit).toContainText("Leave empty to keep the current one.");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toContainText("The access code must be entered again.");
+  await expect(edit.getByLabel("Access code")).toHaveAttribute("required", "");
+  await expect(edit.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(sent).toEqual([{ name: "Right P1S", printerId: id("P1S"), host: "192.0.2.11", serial: "01P00A000000000", code: null }]);
+  await page.keyboard.press("Escape");
+  await expect(edit).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await page.getByRole("button", { name: "Add machine" }).click();
+  const add = page.getByRole("dialog", { name: "Add a machine" });
+  await add.getByLabel("Name").fill("Spare P1S");
+  await add.getByLabel("Printer").selectOption({ label: "P1S" });
+  await add.getByLabel("Address").fill("192.0.2.13");
+  await add.getByLabel("Serial number").fill("01P00A000000000");
+  await add.getByLabel("Access code").fill("12345678");
+  await add.getByRole("button", { name: "Test" }).click();
+  const result = add.getByRole("status", { name: "Test result" });
+  await expect(result).toContainText("Status received: passed");
+  await expect(result).toContainText("some spools may be missing");
+  await expect(result.getByRole("list", { name: "AMS 2" })).toBeVisible();
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/machine-add.png` });
+  await add.getByRole("button", { name: "Close" }).click();
+
+  // The Printers page counts them, and passes on why one with machines stays.
+  await page.route(/\/api\/v1\/printers\/[^/]+$/, (route) =>
+    route.request().method() === "DELETE" ? route.fulfill({ status: 409, json: { error: "machine 'Desk P2S' is of printer 'P2S'; delete it or give it another printer first" } }) : route.continue());
+  await page.getByRole("navigation").getByRole("link", { name: "Printers", exact: true }).click();
+  await expect(page.getByRole("link", { name: "2 machines" })).toBeVisible();
+  await page.getByRole("button", { name: "Delete P2S" }).click();
+  await page.getByRole("button", { name: "Really delete P2S?" }).click();
+  await expect(page.getByRole("alert")).toContainText("Desk P2S");
+
+  await page.getByRole("link", { name: "1 machine", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+
+  // Without its secret key the server can neither save a machine nor read one.
+  statusUnavailable = "The server has no PRINTDESK_SECRET_KEY.";
+  const readsBefore = reads;
+  await page.goto("/machines");
+  await expect(page.getByText(statusUnavailable)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add machine" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Edit Left P1S" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Refresh Left P1S" })).toHaveCount(0);
+  expect(reads).toBe(readsBefore);
+});

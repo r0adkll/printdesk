@@ -2,7 +2,7 @@ import clsx from "clsx";
 import type { ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Boxes, FileUp, KeyRound, Layers, LogOut, Printer, SlidersHorizontal, Spool } from "lucide-react";
+import { Boxes, FileUp, KeyRound, Layers, LogOut, Network, Printer, SlidersHorizontal, Spool } from "lucide-react";
 import { api, forgetToken } from "@/lib/api";
 import type { Me } from "@/lib/api";
 
@@ -15,6 +15,7 @@ const setup = [
   { to: "/materials", label: "Materials", icon: Spool },
   { to: "/recipes", label: "Recipes", icon: Layers },
   { to: "/printers", label: "Printers", icon: Printer },
+  { to: "/machines", label: "Machines", icon: Network },
   { to: "/presets", label: "Presets", icon: SlidersHorizontal },
   { to: "/tokens", label: "API tokens", icon: KeyRound },
 ];
