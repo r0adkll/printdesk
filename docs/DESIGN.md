@@ -868,5 +868,8 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     follow the run's choices at once, with nothing fetched again.
   - The model is fetched only when 3D is opened. A server from before
     this answers that it has none, and the app says to update it.
-  - Not done: panning, the web app, and showing what the slicer made
-    (supports, the purge tower, layers).
+  - The web app has it too, on the project page beside the readiness
+    check: the same pack, drawn the same way on a canvas, with no
+    graphics library added.
+  - Not done: panning (the owner does not need it), and showing what the
+    slicer made (supports, the purge tower, layers).

@@ -168,6 +168,32 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
   await part("Job Inserts").click();
   await expect(page.getByText("Only for With Inserts, of the choice")).toBeVisible();
 
+  // The project as a model to turn: drawn in the slots' colors, a job at a time.
+  const drawn = () => page.getByRole("img", { name: /^Model of / }).evaluate((element) => {
+    const canvas = element as HTMLCanvasElement;
+    const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+    let filled = 0;
+    let sum = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] === 255) { filled++; sum += data[i - 3] * 3 + data[i - 2] * 5 + data[i - 1] * 7 + i % 1013; }
+    return { filled, sum };
+  });
+  await ready.getByRole("button", { name: "3D" }).click();
+  await expect(page.getByRole("img", { name: "Model of Case and lid, drag to turn" })).toBeVisible();
+  await expect.poll(async () => (await drawn()).filled).toBeGreaterThan(2000);
+  const before = await drawn();
+  const box = (await page.getByRole("img", { name: /^Model of / }).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 70, box.y + box.height / 2 - 30, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await drawn()).sum).not.toBe(before.sum);
+  // Kept for a person to look at, when asked for.
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-model.png` });
+  await ready.getByRole("button", { name: "Inserts", exact: true }).click();
+  await expect(page.getByRole("img", { name: "Model of Inserts, drag to turn" })).toBeVisible();
+  await ready.getByRole("button", { name: "Picture" }).click();
+  await expect(page.getByRole("img", { name: /^Model of / })).toHaveCount(0);
+
   // A colorway: a color per slot from what it offers, and an answer for each choice.
   await page.getByRole("button", { name: "+ New colorway" }).click();
   await page.getByLabel("Colorway name").fill("Royal");

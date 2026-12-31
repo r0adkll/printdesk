@@ -137,6 +137,16 @@ export const api = {
   preview: async (projectId: string, jobId: string | null, request: { colorway?: string | null; choices?: Record<string, string>; face?: "top" | "bottom" }) =>
     URL.createObjectURL(await (await send("POST", `${v1}/projects/${projectId}${jobId ? `/jobs/${jobId}` : ""}/preview`, JSON.stringify(request), "application/json")).blob()),
 
+  /** A job's geometry, packed (see lib/solid); null when the server has none for it. */
+  mesh: async (projectId: string, jobId: string): Promise<ArrayBuffer | null> => {
+    try {
+      return await (await send("GET", `${v1}/projects/${projectId}/jobs/${jobId}/mesh`)).arrayBuffer();
+    } catch (e) {
+      if (e instanceof ApiFailure && e.status === 404) return null;
+      throw e;
+    }
+  },
+
   /** A picture behind sign-in, as a local address an <img> can show. The caller revokes it. */
   image: async (path: string) => URL.createObjectURL(await (await send("GET", path)).blob()),
 };

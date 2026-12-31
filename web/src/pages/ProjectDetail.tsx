@@ -8,6 +8,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Check, CircleCheck, Plus, Trash2 } from "lucide-react";
 import { api, offeredBy } from "@/lib/api";
 import type { Color, Colorway, Job, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution } from "@/lib/api";
+import { ModelView } from "@/components/ModelView";
 import { ColorPick, MaterialPickerDialog, matchesColor } from "@/components/ColorPicker";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Preview, Select, Swatch } from "@/components/ui";
 
@@ -35,6 +36,7 @@ export function ProjectDetail() {
   const [checked, setChecked] = useState(DEFAULTS);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [model, setModel] = useState(false);
   const project = useQuery({ queryKey: ["project", id], queryFn: () => api.project(id) });
   const colors = useQuery({ queryKey: ["colors"], queryFn: api.colors });
   const recipes = useQuery({ queryKey: ["recipes"], queryFn: api.recipes });
@@ -192,7 +194,15 @@ export function ProjectDetail() {
 
         <section aria-labelledby="ready" className="flex flex-col gap-3 lg:col-span-2 xl:col-span-1">
           <Card className="flex flex-col gap-3 p-4">
-            <Preview projectId={data.id} colorway={viewing === DEFAULTS ? null : viewing} stamp={stamp} alt={`${data.name} in these colors`} className="aspect-square w-full" />
+            <div role="group" aria-label="How the project is shown" className="inline-flex self-start rounded-lg border border-border bg-bg p-0.5 text-sm">
+              <button type="button" aria-pressed={!model} onClick={() => setModel(false)} className={clsx("rounded-md px-3 py-0.5", !model ? "bg-hover text-fg" : "text-muted")}>Picture</button>
+              <button type="button" aria-pressed={model} onClick={() => setModel(true)} className={clsx("rounded-md px-3 py-0.5", model ? "bg-hover text-fg" : "text-muted")}>3D</button>
+            </div>
+            {model ? (
+              <ModelView projectId={data.id} jobs={check.data?.jobs ?? []} colors={Object.fromEntries((check.data?.slots ?? []).map((slot) => [slot.slotId, slot.color?.hex]))} stamp={version.id} className="aspect-square w-full" />
+            ) : (
+              <Preview projectId={data.id} colorway={viewing === DEFAULTS ? null : viewing} stamp={stamp} alt={`${data.name} in these colors`} className="aspect-square w-full" />
+            )}
             <label className="flex items-center justify-between gap-2 text-sm text-muted">
               <span id="ready" className="font-display text-base font-semibold text-fg">Ready to print?</span>
               <span className="flex items-center gap-2">
