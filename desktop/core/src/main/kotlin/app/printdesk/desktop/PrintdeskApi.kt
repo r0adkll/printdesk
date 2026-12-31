@@ -54,6 +54,8 @@ interface PrintdeskApi {
 
   /** A PNG of the project, or of one job, in the colours the request gives. Null when there is nothing to draw. */
   fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null
+  /** A job's geometry as a [app.printdesk.model.MeshPack], or null when the server has none or is too old to send it. */
+  fun mesh(projectId: String, jobId: String): ByteArray? = null
 }
 
 class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer, ProjectEditor {
@@ -66,6 +68,12 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest) = post("/projects/$projectId/jobs/$jobId/package", request, JobPackage.serializer())
   override fun file(hash: String): ByteArray = send(request("/files/$hash").GET().build(), HttpResponse.BodyHandlers.ofByteArray())
   override fun flattenedPreset(ref: PresetRef) = get("/presets/${ref.presetId}/versions/${ref.version}", PresetVersion.serializer()).flattened
+
+  override fun mesh(projectId: String, jobId: String): ByteArray? = try {
+    send(request("/projects/$projectId/jobs/$jobId/mesh").GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) null else throw e
+  }
 
   override fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? {
     val body = json.encodeToString(PreviewRequest.serializer(), PreviewRequest(colorway = request.colorway, choices = request.choices))

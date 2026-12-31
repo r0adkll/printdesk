@@ -67,6 +67,9 @@ import app.printdesk.model.ShapeChoice
 import app.printdesk.model.offered
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasContentDescription
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -142,6 +145,18 @@ class AppTest {
       )
     }
     override fun file(hash: String) = ByteArray(0)
+    /** A slab in the Body slot with a small block of the Logo slot on it; asked for per job. */
+    val meshed = mutableListOf<String>()
+    var models = true
+    override fun mesh(projectId: String, jobId: String): ByteArray? {
+      meshed += jobId
+      if (!models) return null
+      fun box(slot: String, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) = app.printdesk.model.MeshPart(
+        slot, floatArrayOf(x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1),
+        intArrayOf(0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7),
+      )
+      return app.printdesk.model.MeshPack.encode(listOf(box("s1", 0f, 0f, 0f, 60f, 40f, 8f), box("s2", 20f, 12f, 8f, 40f, 28f, 10f)))
+    }
     override fun flattenedPreset(ref: PresetRef) = JsonObject(emptyMap())
     override fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray {
       pictured = request
@@ -465,6 +480,41 @@ class AppTest {
     onNodeWithText("Let the server pick").performClick()
     waitForIdle()
     assertEquals(ResolveRequest(colorway = "cw1"), server.resolved)
+  }
+
+  @Test
+  fun `the stage shows a job as a model to turn, a job at a time, and says so when the server has none`() = runComposeUiTest {
+    val server = FakeServer()
+    val services = services(server)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    assertEquals(emptyList(), server.meshed) // nothing is fetched until it is asked for
+
+    onNodeWithText("3D").performClick()
+    waitUntil(timeoutMillis = 5_000) { onAllNodesWithTextCompat("Drag to turn · scroll to zoom · 24 triangles").fetchSemanticsNodes().isNotEmpty() }
+    onNodeWithContentDescription("Model of Case and lid, drag to turn").assertExists()
+    assertEquals(listOf("j1"), server.meshed)
+    // Turning it by hand, then putting it back.
+    onNodeWithContentDescription("Model of Case and lid, drag to turn").performMouseInput { moveTo(center); press(); moveBy(Offset(60f, -30f)); release() }
+    waitForIdle()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("20-model")
+    onNodeWithText("Reset view").performClick()
+
+    // The other job's model is a press away.
+    onAllNodesWithTextCompat("Inserts")[0].performClick()
+    waitUntil(timeoutMillis = 5_000) { onAllNodes(hasContentDescription("Model of Inserts, drag to turn")).fetchSemanticsNodes().isNotEmpty() }
+    assertEquals(listOf("j1", "j2"), server.meshed)
+
+    onNodeWithText("Picture").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Model of Inserts, drag to turn").assertDoesNotExist()
+    server.models = false
+    onNodeWithText("3D").performClick()
+    waitUntil(timeoutMillis = 5_000) { onAllNodesWithTextCompat("The server sent no model for this job. If it has not been updated since models were added, update it.").fetchSemanticsNodes().isNotEmpty() }
   }
 
   @Test

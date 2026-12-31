@@ -17,6 +17,7 @@ import app.printdesk.threemf.ZipIo
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
+import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.readRawBytes
@@ -168,6 +169,19 @@ class PreviewApiTest {
 
     assertEquals("red", image.at(20.0, 20.0))
     assertTrue(image.width == image.height && image.width >= 512)
+  }
+
+  @Test
+  fun `a job's geometry is sent a part at a time with the slot it fills`() = scene {
+    val answer = server.client.get("/api/v1/projects/${project.id}/jobs/${job.id}/mesh")
+    assertEquals(HttpStatusCode.OK, answer.status)
+
+    val parts = app.printdesk.model.MeshPack.decode(answer.readRawBytes())
+    val slots = project.versions.single().slots.map { it.id }.toSet()
+    assertEquals(job.parts.size, parts.size)
+    assertTrue(parts.all { it.slotId in slots && it.vertices.isNotEmpty() && it.triangles.size % 3 == 0 })
+    assertEquals(job.parts.map { it.slotId }.toSet(), parts.map { it.slotId }.toSet())
+    assertEquals(HttpStatusCode.NotFound, server.client.get("/api/v1/projects/${project.id}/jobs/nope/mesh").status)
   }
 
   @Test

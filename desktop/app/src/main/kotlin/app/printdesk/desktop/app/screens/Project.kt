@@ -38,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.NotReady
+import app.printdesk.desktop.Solid
+import app.printdesk.model.MeshPack
 import app.printdesk.desktop.OptionEdit
 import app.printdesk.desktop.withChoice
 import app.printdesk.desktop.toggleColor
@@ -106,6 +108,13 @@ data class ProjectScreen(val projectId: String) : Screen {
     val picks: Map<String, String> = emptyMap(),
     /** The printer chosen for a job, by job name; a job not named gets the server's pick. */
     val printers: Map<String, String> = emptyMap(),
+    /** True when the stage shows a job as a model to turn, in place of the flat picture. */
+    val model: Boolean = false,
+    /** The job whose model is shown; null for the first that prints. */
+    val modelJob: String? = null,
+    val solid: Solid? = null,
+    /** Why there is no model to show, when there is none. */
+    val modelNote: String? = null,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -136,6 +145,9 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class Choose(val option: String, val value: String) : Event
     /** Print a job on this printer; null leaves the pick to the server. */
     data class Printer(val job: String, val printerId: String?) : Event
+    /** Show the stage as a model to turn, or as the flat picture. */
+    data class Model(val on: Boolean) : Event
+    data class ModelJob(val jobId: String) : Event
     /** [fresh] slices each job anew, whatever was sliced before. */
     data class Slice(val fresh: Boolean = false) : Event
     data class Send(val jobId: String) : Event
@@ -178,6 +190,10 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     var draft by remember { mutableStateOf<Map<String, String>?>(null) }
     var picks by remember { mutableStateOf(emptyMap<String, String>()) }
     var printers by remember { mutableStateOf(emptyMap<String, String>()) }
+    var model by remember { mutableStateOf(false) }
+    var modelJob by remember { mutableStateOf<String?>(null) }
+    var solid by remember { mutableStateOf<Solid?>(null) }
+    var modelNote by remember { mutableStateOf<String?>(null) }
     // Changes are made one after another, each starting from what the last one left.
     val changes = remember { Mutex() }
     val scope = rememberCoroutineScope()
@@ -208,6 +224,23 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     }
 
     // The editor's lists are fetched when it is first opened, and again on reload.
+    // The model follows the job being looked at; a job that stops printing gives way to the first that does.
+    val printing = resolution?.jobs.orEmpty()
+    val looking = printing.firstOrNull { it.jobId == modelJob } ?: printing.firstOrNull()
+    LaunchedEffect(model, looking?.jobId, project?.versions?.lastOrNull()?.id) {
+      solid = null
+      modelNote = null
+      val current = project
+      if (!model || current == null || looking == null) return@LaunchedEffect
+      try {
+        val pack = withContext(services.io) { session.api.mesh(current.id, looking.jobId) }
+        if (pack == null) modelNote = "The server sent no model for this job. If it has not been updated since models were added, update it."
+        else solid = withContext(services.io) { Solid(MeshPack.decode(pack)) }
+      } catch (e: Exception) {
+        modelNote = e.message ?: "The model could not be loaded."
+      }
+    }
+
     // Printing uses them too, to offer each slot's colors; only the editor cannot do without.
     LaunchedEffect(load, mode) {
       try {
@@ -263,8 +296,10 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
-    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers) { event ->
+    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers, model, looking?.jobId, solid, modelNote) { event ->
       when (event) {
+        is ProjectScreen.Event.Model -> model = event.on
+        is ProjectScreen.Event.ModelJob -> modelJob = event.jobId
         is ProjectScreen.Event.Printer -> printers = if (event.printerId == null) printers - event.job else printers + (event.job to event.printerId)
         is ProjectScreen.Event.Choose -> picks = picks + (event.option to event.value)
         is ProjectScreen.Event.Mode -> { mode = event.mode; draft = null; refusal = null }
@@ -398,7 +433,10 @@ private fun PrintUi(state: ProjectScreen.State, project: Project, modifier: Modi
     Column(Modifier.weight(1f).fillMaxHeight()) {
       // The stage: the project as it will look in the chosen colors.
       Box(Modifier.weight(1f).fillMaxWidth().heightIn(min = 160.dp), contentAlignment = Alignment.Center) {
-        PictureBox(state.picture, "${project.name} in the chosen colors", Modifier.fillMaxSize().padding(Space.xl))
+        if (state.model) ModelStage(state) else PictureBox(state.picture, "${project.name} in the chosen colors", Modifier.fillMaxSize().padding(Space.xl))
+        Box(Modifier.align(Alignment.TopStart).padding(Space.m)) {
+          Segments(listOf(false to "Picture", true to "3D"), state.model) { state.eventSink(ProjectScreen.Event.Model(it)) }
+        }
       }
       state.error?.let { Notice(listOf(it), Tone.Bad, Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
       (state.run as? ProjectScreen.Run.Failed)?.let { Notice(it.lines, Tone.Bad, Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
@@ -407,6 +445,29 @@ private fun PrintUi(state: ProjectScreen.State, project: Project, modifier: Modi
     }
     Divider(vertical = true)
     Inspector(state, project)
+  }
+}
+
+/** A job as a model to turn, in the colors chosen, with the other jobs a press away. */
+@Composable
+private fun ModelStage(state: ProjectScreen.State) {
+  val jobs = state.resolution?.jobs.orEmpty()
+  val solid = state.solid
+  var reset by remember { mutableIntStateOf(0) }
+  // A lighter ground than the window's, so that dark colors stand out against it.
+  Box(Modifier.fillMaxSize().background(Color(0xFF24272D))) {
+    if (solid != null) {
+      val shades = state.resolution?.slots.orEmpty().associate { it.slotId to it.color?.hex }
+      val colors = solid.slots.map { slot -> shades[slot]?.removePrefix("#")?.toIntOrNull(16) ?: 0x8A8F98 }
+      ModelView(solid, colors, "Model of ${jobs.firstOrNull { it.jobId == state.modelJob }?.name ?: "the job"}, drag to turn", reset, Modifier.fillMaxSize())
+    } else {
+      Text(state.modelNote ?: if (jobs.isEmpty()) "Nothing prints with these choices." else "Loading the model…", Modifier.align(Alignment.Center).padding(Space.xl), style = Type.muted)
+    }
+    Row(Modifier.align(Alignment.TopEnd).padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+      if (jobs.size > 1) for (job in jobs) Chip(job.name, on = job.jobId == state.modelJob) { state.eventSink(ProjectScreen.Event.ModelJob(job.jobId)) }
+      if (solid != null) Button("Reset view", { reset++ })
+    }
+    if (solid != null) Text("Drag to turn · scroll to zoom · ${"%,d".format(java.util.Locale.ROOT, solid.triangles)} triangles", Modifier.align(Alignment.BottomStart).padding(Space.m), style = Type.label)
   }
 }
 
