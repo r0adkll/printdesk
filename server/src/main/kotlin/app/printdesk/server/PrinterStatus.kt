@@ -2,17 +2,29 @@ package app.printdesk.server
 
 import app.printdesk.status.PrinterState
 import app.printdesk.status.ReportKind
+import app.printdesk.status.StatusProblem
+import app.printdesk.status.StatusProblem.Kind
 import java.time.Instant
 import kotlin.time.Duration
 
 /** Reads what a printer says about itself (D23, D95). Never changes anything on the printer. */
 fun interface PrinterStatusSource {
-  /** Listens for [listenFor] and gives back everything learned, including how far it got if it failed. */
-  suspend fun read(target: PrinterTarget, listenFor: Duration): StatusReading
+  /**
+   * Listens for [listenFor] and gives back everything learned, including how far it got if it
+   * failed. With [untilFull], stops as soon as a full report has arrived.
+   */
+  suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean): StatusReading
 }
 
 /** Not a data class, so that the access code cannot end up in a log through `toString`. */
-class PrinterTarget(val host: String, val serial: String, val accessCode: String, val port: Int = 8883) {
+class PrinterTarget(
+  val host: String,
+  val serial: String,
+  val accessCode: String,
+  val port: Int = 8883,
+  /** The SHA-256 the certificate must have, as lowercase hex; null accepts any that names the serial. */
+  val pinnedSha256: String? = null,
+) {
   init {
     // The serial becomes part of a topic name, where some characters have a meaning.
     require(isSerial(serial)) { "a serial number has only letters and digits" }
@@ -39,7 +51,12 @@ class StatusReading(
   val state: PrinterState?,
   /** What stopped the reading, or null when there is a state to show. */
   val problem: StatusProblem?,
-)
+) {
+  /** Whether something accepted a connection at the address and port. */
+  val isPortOpen get() = problem?.kind !in setOf(Kind.UNKNOWN_HOST, Kind.UNREACHABLE, Kind.PORT_CLOSED)
+
+  val hasFullReport get() = reports.any { it.kind == ReportKind.FULL }
+}
 
 class PresentedCertificate(
   val commonName: String?,
@@ -62,20 +79,3 @@ enum class FullStateRequest {
 }
 
 class ReceivedReport(val text: String, val kind: ReportKind)
-
-/** [message] is plain enough to show as it is, and never holds the access code. */
-class StatusProblem(val kind: Kind, val message: String) {
-  enum class Kind {
-    UNKNOWN_HOST,
-    UNREACHABLE,
-    PORT_CLOSED,
-    TLS_FAILED,
-    WRONG_PRINTER,
-    NOT_AUTHORIZED,
-    SIGN_IN_FAILED,
-    NOT_ALLOWED_TO_LISTEN,
-    NO_REPORT,
-    CONNECTION_CLOSED,
-    REQUEST_REFUSED,
-  }
-}

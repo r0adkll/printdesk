@@ -224,8 +224,10 @@ printer, shipped disabled.
 - **Exit:** with a firewall rule in place, one printer's state and AMS contents
   appear in preflight beside the manual spool confirmation, which stays
   [D95]; the LAN driver passes its tests against the simulator.
-- Started: the report parser and `printdesk printer-probe` [D95]. Next, the
-  owner runs the probe against each printer (`docs/DEPLOY.md`).
+- Started: the report parser and `printdesk printer-probe` [D95], which has
+  read a P2S. The server keeps machines and reads their status on request
+  [D96]. Next: machines in the web and desktop apps, status in the pre-print
+  check, and trying the P1-series.
 - **TODO when the owner is ready:** move one printer to LAN-only Developer
   Mode and verify the LAN driver on hardware [D21].
 

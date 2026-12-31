@@ -128,11 +128,18 @@ class Settings(
 
   /**
    * Deletes a printer and, with it, the preset each material and recipe had for it: those mean
-   * nothing without the printer. False when there is no such printer.
+   * nothing without the printer. Refused while machines are of this printer, since adding one again
+   * takes its access code. False when there is no such printer.
    */
   fun deletePrinter(id: String): Boolean {
-    printer(id) ?: return false
+    val printer = printer(id) ?: return false
     db.transaction {
+      val machines = db.machineQueries.machinesOfPrinter(id).executeAsList()
+      if (machines.isNotEmpty()) {
+        val names = machines.joinToString { "'${it.name}'" }
+        val (are, them) = if (machines.size == 1) "machine $names is" to "it" else "machines $names are" to "them"
+        throw InUseException("$are of printer '${printer.name}'; delete $them or give $them another printer first")
+      }
       q.deleteMaterialPresetsOfPrinter(id)
       q.deleteRecipePresetsOfPrinter(id)
       q.deletePrinter(id)

@@ -21,6 +21,9 @@ import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SaveOptions
 import app.printdesk.server.db.PrintdeskDb
+import app.printdesk.status.MachineNotRead
+import app.printdesk.status.SaveMachine
+import app.printdesk.status.TestMachine
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.http.ContentType
@@ -62,6 +65,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.LocalTime
 import java.util.Properties
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,6 +85,8 @@ data class Config(
   val snapshotAt: LocalTime? = null,
   /** Where the filament catalog is downloaded from. Null means the server never fetches it. */
   val catalogUrl: String? = null,
+  /** Encrypts the machines' access codes. Without a key everything else still works (D96). */
+  val secrets: Secrets = Secrets.fromText(null),
 ) {
   companion object {
     fun fromEnv(env: Map<String, String> = System.getenv()): Config {
@@ -104,6 +110,7 @@ data class Config(
           "off" -> null
           else -> set
         },
+        secrets = Secrets.fromText(env[Secrets.VARIABLE]),
       )
     }
   }
@@ -117,6 +124,8 @@ class ServerGraph(
   http: HttpClient? = null,
   /** Downloads the filament catalog; tests pass a fake. Left out, it is fetched from the configured address. */
   catalogFetch: (() -> ByteArray)? = null,
+  /** Reads printers over the network; tests pass one that leads to a fake printer. */
+  printerStatus: PrinterStatusSource = MqttPrinterStatus(stepTimeout = 5.seconds, now = clock),
 ) {
   private val driver = run {
     File(config.dataDir, "db").mkdirs()
@@ -131,6 +140,7 @@ class ServerGraph(
   val projects = Projects(db, clock)
   val settings = Settings(db, clock).also { projects.settings = it }
   val options = Options(db, clock, settings).also { projects.options = it; settings.materialUse = it::materialUse }
+  val machines = Machines(db, clock, printerStatus, config.secrets)
   val packages = Packages(db, files, options, settings)
   val previews = Previews(files, options)
   val snapshots = Snapshots(driver, config.dataDir, clock)
@@ -243,6 +253,15 @@ fun Application.printdesk(graph: ServerGraph) {
     }
     exception<CatalogUnavailable> { call, cause ->
       call.respond(HttpStatusCode.BadGateway, ApiError(cause.message ?: "the filament catalog is not available"))
+    }
+    exception<MachineNotReadException> { call, cause ->
+      call.respond(HttpStatusCode.BadGateway, MachineNotRead(cause.problem.message, cause.test))
+    }
+    exception<CodeNeededException> { call, cause ->
+      call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "The access code must be entered again."))
+    }
+    exception<SecretKeyException> { call, cause ->
+      call.respond(HttpStatusCode.ServiceUnavailable, ApiError(cause.message))
     }
     exception<OidcException> { call, cause ->
       call.respond(HttpStatusCode.BadGateway, ApiError(cause.message ?: "sign-in failed"))
@@ -429,6 +448,29 @@ fun Application.printdesk(graph: ServerGraph) {
           val printer = graph.settings.savePrinter(call.parameters["id"].orEmpty(), call.receive<SavePrinter>())
             ?: return@put call.respond(HttpStatusCode.NotFound, ApiError("no such printer"))
           call.respond(printer)
+        }
+
+        // Status of every machine of one printer, for a check before printing (D96).
+        get("/printers/{id}/status") {
+          val statuses = graph.machines.statusOfPrinter(call.parameters["id"].orEmpty())
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such printer"))
+          call.respond(statuses)
+        }
+
+        get("/machines") { call.respond(graph.machines.list()) }
+        post("/machines") { call.respond(HttpStatusCode.Created, graph.machines.save(null, call.receive<SaveMachine>())!!) }
+        // Stores nothing. A machine that cannot be read is a normal answer here.
+        post("/machines/test") { call.respond(graph.machines.test(call.receive<TestMachine>())) }
+        put("/machines/{id}") {
+          val machine = graph.machines.save(call.parameters["id"].orEmpty(), call.receive<SaveMachine>())
+            ?: return@put call.respond(HttpStatusCode.NotFound, ApiError("no such machine"))
+          call.respond(machine)
+        }
+        delete("/machines/{id}") { call.deleted(graph.machines.delete(call.parameters["id"].orEmpty()), "machine") }
+        get("/machines/{id}/status") {
+          val status = graph.machines.status(call.parameters["id"].orEmpty())
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such machine"))
+          call.respond(status)
         }
 
         get("/materials") { call.respond(graph.settings.materials()) }

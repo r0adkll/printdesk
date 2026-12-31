@@ -18,10 +18,13 @@ fun withServer(
   clock: () -> Long = { TEST_NOW },
   /** Stands in for the download of the filament catalog. */
   catalog: (() -> ByteArray)? = null,
+  secrets: Secrets = Secrets.fromText(null),
+  /** Left out, reading a printer fails the test: nothing here may reach a real network. */
+  printers: PrinterStatusSource = PrinterStatusSource { _, _, _ -> error("this test has no printers") },
   block: suspend TestServer.() -> Unit,
 ) {
   val dir = Files.createTempDirectory("printdesk-test").toFile()
-  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc), clock, providerHttp, catalog)
+  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers)
   try {
     val secret = graph.tokens.create("test").secret
     testApplication {

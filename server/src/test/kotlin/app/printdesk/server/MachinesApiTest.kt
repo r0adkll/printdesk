@@ -1,0 +1,499 @@
+package app.printdesk.server
+
+import app.printdesk.model.ApiError
+import app.printdesk.model.SavePrinter
+import app.printdesk.status.Machine
+import app.printdesk.status.MachineNotRead
+import app.printdesk.status.MachineStatus
+import app.printdesk.status.MachineTest
+import app.printdesk.status.Machines as MachineList
+import app.printdesk.status.PrinterActivity
+import app.printdesk.status.SaveMachine
+import app.printdesk.status.StatusProblem.Kind
+import app.printdesk.status.TestMachine
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import io.ktor.client.request.delete
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import java.io.File
+import java.nio.file.Files
+import java.sql.DriverManager
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import org.slf4j.LoggerFactory
+
+private const val HOST = "192.0.2.10"
+private const val OTHER_HOST = "192.0.2.11"
+private const val OTHER_SERIAL = "01P00A000000001"
+
+class MachinesApiTest {
+  private val opened = mutableListOf<AutoCloseable>()
+
+  @AfterTest
+  fun closeAll() = opened.forEach { it.close() }
+
+  private fun printer(serial: String = TEST_SERIAL, certificate: String = "first", reports: List<String> = listOf(FULL_REPORT)) =
+    FakePrinter(certificateSerial = serial, certificate = certificate, onRequest = reports).also { opened += it }
+
+  /** A server with a key and one printer, "P1S", to have machines of. Every answer is kept, to look for the code in. */
+  private inner class Scene(private val server: TestServer) {
+    val graph get() = server.graph
+    val printerId = graph.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!.id
+    val answers: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    suspend fun get(path: String) = server.client.get("/api/v1$path").kept()
+    suspend fun delete(path: String) = server.client.delete("/api/v1$path").kept()
+
+    suspend fun <T> post(path: String, serializer: KSerializer<T>, body: T) = server.client.post("/api/v1$path") {
+      contentType(ContentType.Application.Json)
+      setBody(Json.encodeToString(serializer, body))
+    }.kept()
+
+    suspend fun save(
+      id: String? = null, name: String = "Left", printerId: String = this.printerId, host: String = HOST,
+      serial: String = TEST_SERIAL, code: String? = TEST_CODE,
+    ): HttpResponse {
+      val body = SaveMachine(name, printerId, host, serial, code)
+      if (id == null) return post("/machines", SaveMachine.serializer(), body)
+      return server.client.put("/api/v1/machines/$id") {
+        contentType(ContentType.Application.Json)
+        setBody(Json.encodeToString(SaveMachine.serializer(), body))
+      }.kept()
+    }
+
+    suspend fun added(name: String = "Left", host: String = HOST, serial: String = TEST_SERIAL): Machine =
+      save(name = name, host = host, serial = serial).also { assertEquals(HttpStatusCode.Created, it.status, it.bodyAsText()) }.read(Machine.serializer())
+
+    suspend fun test(host: String = HOST, serial: String = TEST_SERIAL, code: String = TEST_CODE) =
+      post("/machines/test", TestMachine.serializer(), TestMachine(host, serial, code)).read(MachineTest.serializer())
+
+    suspend fun list() = get("/machines").read(MachineList.serializer())
+    suspend fun status(id: String) = get("/machines/$id/status").read(MachineStatus.serializer())
+
+    fun sql(statement: String) = DriverManager.getConnection("jdbc:sqlite:${File(graph.config.dataDir, "db/printdesk.db").path}").use { connection ->
+      connection.createStatement().use { it.executeUpdate(statement) }
+    }
+
+    private suspend fun HttpResponse.kept() = also { answers += it.bodyAsText() }
+  }
+
+  private fun scene(
+    network: FakeNetwork,
+    secrets: Secrets = Secrets.fromText(Secrets.newKey()),
+    clock: () -> Long = { TEST_NOW },
+    block: suspend Scene.() -> Unit,
+  ) = withServer(secrets = secrets, printers = network, clock = clock) {
+    val scene = Scene(this)
+    scene.block()
+    assertTrue(scene.answers.none { TEST_CODE in it }, "an answer held the access code")
+  }
+
+  private suspend fun <T> HttpResponse.read(serializer: KSerializer<T>): T = Json.decodeFromString(serializer, bodyAsText())
+  private suspend fun HttpResponse.error() = read(ApiError.serializer()).error
+
+  /** Every column of every machine, as SQLite has it. */
+  private fun rawRows(dataDir: File): List<Map<String, String>> =
+    DriverManager.getConnection("jdbc:sqlite:${File(dataDir, "db/printdesk.db").path}").use { connection ->
+      connection.createStatement().executeQuery("SELECT * FROM machine ORDER BY name").use { rows ->
+        buildList {
+          while (rows.next()) add((1..rows.metaData.columnCount).associate { rows.metaData.getColumnName(it) to rows.getString(it) })
+        }
+      }
+    }
+
+  @Test
+  fun `testing says how far it got and stores nothing`() {
+    val printer = printer()
+    scene(FakeNetwork(HOST to printer)) {
+      val good = test()
+      assertNull(good.problem)
+      assertTrue(good.reachable && good.secure && good.signedIn && good.fullReport)
+      assertEquals(true, good.certificateMatches)
+      assertTrue(Regex("[0-9a-f]{64}").matches(good.fingerprint.orEmpty()))
+      assertEquals(PrinterActivity.PRINTING, good.state?.activity)
+      assertEquals("PLA", good.state?.amsUnits?.first()?.trays?.first()?.materialType)
+
+      val wrongCode = test(code = "87654321")
+      assertEquals(Kind.NOT_AUTHORIZED, wrongCode.problem?.kind)
+      assertTrue(wrongCode.reachable && wrongCode.secure && !wrongCode.signedIn && !wrongCode.fullReport)
+
+      val wrongSerial = test(serial = OTHER_SERIAL)
+      assertEquals(Kind.WRONG_PRINTER, wrongSerial.problem?.kind)
+      assertEquals(false, wrongSerial.certificateMatches)
+      assertFalse(wrongSerial.secure)
+
+      val nothingThere = test(host = OTHER_HOST)
+      assertEquals(Kind.PORT_CLOSED, nothingThere.problem?.kind)
+      assertFalse(nothingThere.reachable)
+      assertNull(nothingThere.certificateMatches)
+
+      assertEquals(emptyList(), list().machines)
+      assertEquals(listOf(TEST_CODE, "87654321"), printer.passwords)
+    }
+  }
+
+  @Test
+  fun `a machine is added, listed, renamed and deleted`() {
+    val printer = printer()
+    val network = FakeNetwork(HOST to printer)
+    scene(network) {
+      val machine = added(name = " Left ")
+      assertEquals(Machine(machine.id, "Left", printerId, HOST, TEST_SERIAL, machine.fingerprint, hasCode = true), machine)
+      assertEquals(MachineList(listOf(machine), null), list())
+
+      val renamed = save(machine.id, name = "Right", code = null).read(Machine.serializer())
+      assertEquals(machine.copy(name = "Right"), renamed)
+      assertEquals(1, network.readings.get(), "a new name is no reason to connect")
+
+      assertEquals(HttpStatusCode.NoContent, delete("/machines/${machine.id}").status)
+      assertEquals(emptyList(), list().machines)
+      assertEquals(HttpStatusCode.NotFound, delete("/machines/${machine.id}").status)
+      assertEquals(HttpStatusCode.NotFound, get("/machines/${machine.id}/status").status)
+      assertEquals(HttpStatusCode.NotFound, save(machine.id).status)
+    }
+  }
+
+  @Test
+  fun `nothing is saved when the status cannot be read, and the answer says why`() = scene(FakeNetwork(HOST to printer())) {
+    val refused = save(code = "87654321")
+    assertEquals(HttpStatusCode.BadGateway, refused.status)
+    val answer = refused.read(MachineNotRead.serializer())
+    assertEquals("The printer refused the access code.", answer.error)
+    assertEquals(Kind.NOT_AUTHORIZED, answer.test.problem?.kind)
+    assertTrue(answer.test.secure)
+
+    assertEquals(HttpStatusCode.BadGateway, save(host = OTHER_HOST).status)
+    assertEquals(HttpStatusCode.BadGateway, save(serial = OTHER_SERIAL).status)
+    assertEquals(emptyList(), rawRows(graph.config.dataDir))
+  }
+
+  @Test
+  fun `what makes no sense is refused before connecting`() {
+    val network = FakeNetwork(HOST to printer())
+    scene(network) {
+      added()
+      val before = network.readings.get()
+
+      suspend fun refusal(response: HttpResponse): String {
+        assertEquals(HttpStatusCode.UnprocessableEntity, response.status)
+        return response.error()
+      }
+      assertEquals("a machine needs a name", refusal(save(name = " ")))
+      assertEquals("a machine needs its access code", refusal(save(name = "Two", serial = OTHER_SERIAL, code = null)))
+      assertEquals("there is already a machine named 'left'", refusal(save(name = "left", serial = OTHER_SERIAL)))
+      assertEquals("the machine with that serial is already here, as 'Left'", refusal(save(name = "Two", serial = TEST_SERIAL.lowercase())))
+      assertContains(refusal(save(name = "Two", serial = OTHER_SERIAL, printerId = "nope")), "a printer that does not exist")
+      assertContains(refusal(save(name = "Two", serial = "a/#")), "only letters and digits")
+      for (host in listOf("", "192.0.2.10:8883", "http://192.0.2.10", "two words")) {
+        assertContains(refusal(save(name = "Two", serial = OTHER_SERIAL, host = host)), "an address or a name")
+      }
+      assertEquals(before, network.readings.get())
+    }
+  }
+
+  @Test
+  fun `a new address or code is tried before it is kept`() {
+    val printer = printer()
+    val network = FakeNetwork(HOST to printer)
+    scene(network) {
+      val machine = added()
+
+      assertEquals(HttpStatusCode.BadGateway, save(machine.id, host = OTHER_HOST, code = null).status)
+      assertEquals(HttpStatusCode.BadGateway, save(machine.id, code = "87654321").status)
+      assertEquals(listOf(machine), list().machines)
+
+      network.move(printer, OTHER_HOST)
+      val moved = save(machine.id, host = OTHER_HOST, code = null).read(Machine.serializer())
+      assertEquals(machine.copy(host = OTHER_HOST), moved)
+      assertNull(status(machine.id).problem)
+    }
+  }
+
+  @Test
+  fun `the stored code is not given to another certificate at a new address, but a typed one is`() {
+    val impostor = printer(certificate = "another")
+    scene(FakeNetwork(HOST to printer(), OTHER_HOST to impostor)) {
+      val machine = added()
+
+      val refused = save(machine.id, host = OTHER_HOST, code = null)
+      assertEquals(Kind.CERTIFICATE_CHANGED, refused.read(MachineNotRead.serializer()).test.problem?.kind)
+      assertEquals(emptyList(), impostor.passwords)
+
+      val trusted = save(machine.id, host = OTHER_HOST).read(Machine.serializer())
+      assertNotEquals(machine.fingerprint, trusted.fingerprint)
+      assertNull(status(machine.id).problem)
+    }
+  }
+
+  @Test
+  fun `another serial needs its own code`() {
+    val other = printer(serial = OTHER_SERIAL)
+    scene(FakeNetwork(HOST to printer(), OTHER_HOST to other)) {
+      val machine = added()
+
+      val refused = save(machine.id, host = OTHER_HOST, serial = OTHER_SERIAL, code = null)
+      assertEquals(HttpStatusCode.UnprocessableEntity, refused.status)
+      assertEquals(emptyList(), other.passwords)
+
+      val replaced = save(machine.id, host = OTHER_HOST, serial = OTHER_SERIAL).read(Machine.serializer())
+      assertEquals(OTHER_SERIAL, replaced.serial)
+      assertNotEquals(machine.fingerprint, replaced.fingerprint)
+    }
+  }
+
+  @Test
+  fun `status is read, kept for a few seconds, then read again`() {
+    val now = AtomicLong(TEST_NOW)
+    val network = FakeNetwork(HOST to printer())
+    scene(network, clock = now::get) {
+      val machine = added()
+      val before = network.readings.get()
+
+      val first = status(machine.id)
+      assertNull(first.problem)
+      assertEquals(machine.id to "Left", first.machineId to first.machineName)
+      assertEquals(TEST_NOW, first.readAtEpochMillis)
+      assertEquals(42, first.state?.progressPercent)
+
+      now.addAndGet(4_999)
+      assertEquals(first, status(machine.id))
+      assertEquals(before + 1, network.readings.get())
+
+      now.addAndGet(1)
+      assertEquals(TEST_NOW + 5_000, status(machine.id).readAtEpochMillis)
+      assertEquals(before + 2, network.readings.get())
+
+      save(machine.id, name = "Right", code = null)
+      assertEquals("Right", status(machine.id).machineName)
+    }
+  }
+
+  @Test
+  fun `a machine that cannot be read says so in its status`() {
+    val printer = printer(reports = emptyList())
+    val network = FakeNetwork(HOST to printer())
+    scene(network) {
+      val machine = added()
+      network.move(printer, HOST)
+
+      val silent = get("/machines/${machine.id}/status")
+      assertEquals(HttpStatusCode.OK, silent.status)
+      val status = silent.read(MachineStatus.serializer())
+      assertNull(status.state)
+      assertEquals(Kind.NO_REPORT, status.problem?.kind)
+    }
+  }
+
+  @Test
+  fun `one printer never has two connections at once`() {
+    val network = FakeNetwork(HOST to printer())
+    scene(network) {
+      val machine = added()
+      val before = network.readings.get()
+
+      coroutineScope {
+        val statuses = List(5) { async { status(machine.id) } }
+        val tests = List(3) { async { test() } }
+        assertEquals(1, statuses.awaitAll().toSet().size)
+        assertTrue(tests.awaitAll().all { it.problem == null })
+      }
+
+      assertEquals(1, network.mostAtOnce.get())
+      assertEquals(before + 1 + 3, network.readings.get(), "those that waited share one reading")
+    }
+  }
+
+  @Test
+  fun `a changed certificate is refused before the code is sent`() {
+    val impostor = printer(certificate = "another")
+    val network = FakeNetwork(HOST to printer())
+    scene(network) {
+      val machine = added()
+      network.move(impostor, HOST)
+
+      val problem = assertNotNull(status(machine.id).problem)
+      assertEquals(Kind.CERTIFICATE_CHANGED, problem.kind)
+      assertContains(problem.message, "This is not the printer that was added (its certificate changed)")
+      assertEquals(emptyList(), impostor.passwords)
+      assertEquals(emptyList(), impostor.signIns)
+    }
+  }
+
+  @Test
+  fun `all machines of a printer are read in one call`() {
+    scene(FakeNetwork(HOST to printer())) {
+      assertEquals("[]", get("/printers/$printerId/status").bodyAsText())
+      val left = added()
+      assertEquals(listOf(left.id), get("/printers/$printerId/status").read(ListSerializer(MachineStatus.serializer())).map { it.machineId })
+      assertEquals(HttpStatusCode.NotFound, get("/printers/nope/status").status)
+    }
+    val network = FakeNetwork(HOST to printer(), OTHER_HOST to printer(serial = OTHER_SERIAL))
+    scene(network) {
+      added("Left")
+      added("Right", OTHER_HOST, OTHER_SERIAL)
+      network.move(printer(serial = OTHER_SERIAL, certificate = "another"), OTHER_HOST)
+
+      val (left, right) = get("/printers/$printerId/status").read(ListSerializer(MachineStatus.serializer()))
+      assertEquals("Left" to "Right", left.machineName to right.machineName)
+      assertNotNull(left.state)
+      assertEquals(Kind.CERTIFICATE_CHANGED, right.problem?.kind)
+    }
+  }
+
+  @Test
+  fun `a printer with machines is not deleted`() = scene(FakeNetwork(HOST to printer())) {
+    val machine = added()
+
+    val refused = delete("/printers/$printerId")
+    assertEquals(HttpStatusCode.Conflict, refused.status)
+    assertEquals("machine 'Left' is of printer 'P1S'; delete it or give it another printer first", refused.error())
+    assertEquals(1, graph.settings.printers().size)
+
+    delete("/machines/${machine.id}")
+    assertEquals(HttpStatusCode.NoContent, delete("/printers/$printerId").status)
+  }
+
+  @Test
+  fun `the code is encrypted in the database, for its own row only`() {
+    scene(FakeNetwork(HOST to printer(), OTHER_HOST to printer(serial = OTHER_SERIAL))) {
+      val left = added("Left")
+      val right = added("Right", OTHER_HOST, OTHER_SERIAL)
+      val (leftRow, rightRow) = rawRows(graph.config.dataDir)
+      assertTrue(leftRow.values.none { TEST_CODE in it })
+      assertNotEquals(leftRow["sealed_code"], rightRow["sealed_code"])
+      val snapshot = graph.snapshots.take()
+      assertFalse(TEST_CODE in snapshot.readBytes().toString(Charsets.ISO_8859_1))
+
+      sql("UPDATE machine SET sealed_code = '${leftRow["sealed_code"]}' WHERE id = '${right.id}'")
+
+      assertEquals(listOf(left.id to true, right.id to false), list().machines.map { it.id to it.hasCode })
+      assertEquals(Kind.CODE_NEEDED, status(right.id).problem?.kind)
+      assertNull(status(left.id).problem)
+    }
+  }
+
+  @Test
+  fun `without a key everything but saving and reading works`() {
+    val network = FakeNetwork(HOST to printer())
+    for (key in listOf(null, "not a key")) {
+      scene(network, secrets = Secrets.fromText(key)) {
+        assertContains(assertNotNull(list().statusUnavailable), "PRINTDESK_SECRET_KEY")
+        val refused = save()
+        assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
+        assertContains(refused.error(), "PRINTDESK_SECRET_KEY")
+        assertNull(test().problem)
+        assertEquals(HttpStatusCode.OK, get("/printers").status)
+        assertEquals("[]", get("/printers/$printerId/status").bodyAsText())
+      }
+    }
+  }
+
+  @Test
+  fun `after a restart with another key or none, machines are kept and say what they need`() = runBlocking {
+    val dir = Files.createTempDirectory("printdesk-test").toFile()
+    try {
+      val network = FakeNetwork(HOST to printer(), OTHER_HOST to printer(certificate = "another"))
+      fun <T> started(secrets: Secrets, block: suspend (ServerGraph) -> T): T {
+        val graph = ServerGraph(Config(dir, 0, secrets = secrets), { TEST_NOW }, printerStatus = network)
+        return try {
+          runBlocking { block(graph) }
+        } finally {
+          graph.close()
+        }
+      }
+      val key = Secrets.newKey()
+      val machine = started(Secrets.fromText(key)) {
+        val printer = it.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+        it.machines.save(null, SaveMachine("Left", printer.id, HOST, TEST_SERIAL, TEST_CODE))!!
+      }
+      started(Secrets.fromText(key)) { assertNull(it.machines.status(machine.id)?.problem) }
+
+      started(Secrets.fromText(null)) {
+        assertEquals(listOf(machine), it.machines.list().machines)
+        assertTrue(runCatching { it.machines.status(machine.id) }.exceptionOrNull() is SecretKeyException)
+        assertTrue(runCatching { it.machines.statusOfPrinter(machine.printerId) }.exceptionOrNull() is SecretKeyException)
+      }
+
+      val readings = network.readings.get()
+      started(Secrets.fromText(Secrets.newKey())) {
+        assertEquals(listOf(machine.copy(hasCode = false)), it.machines.list().machines)
+        val problem = assertNotNull(it.machines.status(machine.id)?.problem)
+        assertEquals(Kind.CODE_NEEDED, problem.kind)
+        assertContains(problem.message, "The access code must be entered again")
+        val moved = SaveMachine("Left", machine.printerId, OTHER_HOST, TEST_SERIAL)
+        assertTrue(runCatching { it.machines.save(machine.id, moved) }.exceptionOrNull() is CodeNeededException)
+        assertEquals(readings, network.readings.get(), "there was no code to connect with")
+
+        assertEquals(true, it.machines.save(machine.id, SaveMachine("Left", machine.printerId, HOST, TEST_SERIAL, TEST_CODE))?.hasCode)
+        assertNull(it.machines.status(machine.id)?.problem)
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+    Unit
+  }
+
+  @Test
+  fun `the code is in no log line, even at the most talkative level`() {
+    val root = LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as Logger
+    val lines = ListAppender<ILoggingEvent>().apply { start() }
+    val level = root.level
+    val console = root.getAppender("STDOUT")
+    root.detachAppender(console)
+    root.addAppender(lines)
+    root.level = Level.TRACE
+    try {
+      scene(FakeNetwork(HOST to printer())) {
+        val machine = added()
+        status(machine.id)
+        test()
+        save(machine.id, host = OTHER_HOST)
+        // A body that cannot be read, with a code in it.
+        val broken = post("/machines", JsonElement.serializer(), Json.parseToJsonElement("""{"name":1,"code":"$TEST_CODE"}"""))
+        assertEquals(HttpStatusCode.BadRequest, broken.status)
+      }
+    } finally {
+      root.level = level
+      root.detachAppender(lines)
+      root.addAppender(console)
+    }
+    assertTrue(lines.list.isNotEmpty())
+    val told = lines.list.toList().filter { event ->
+      TEST_CODE in event.formattedMessage || generateSequence(event.throwableProxy) { it.cause }.any { TEST_CODE in it.message.orEmpty() }
+    }
+    assertEquals(emptyList(), told.map { it.loggerName + ": " + it.formattedMessage })
+  }
+
+  @Test
+  fun `what carries a code does not show it as text`() {
+    assertFalse(TEST_CODE in SaveMachine("Left", "p", HOST, TEST_SERIAL, TEST_CODE).toString())
+    assertFalse(TEST_CODE in TestMachine(HOST, TEST_SERIAL, TEST_CODE).toString())
+  }
+}

@@ -33,7 +33,7 @@ class PrinterProbeTest {
     source: PrinterStatusSource = MqttPrinterStatus(stepTimeout = 3.seconds),
   ): Int = runBlocking { PrinterProbe(source, env, askForCode, out::add, err::add, port).run(args.toList()) }
 
-  private val notUsed = PrinterStatusSource { _, _ -> error("nothing should be contacted") }
+  private val notUsed = PrinterStatusSource { _, _, _ -> error("nothing should be contacted") }
 
   @Test
   fun `a printer that answers is described`() {

@@ -1,8 +1,9 @@
 package app.printdesk.server
 
-import app.printdesk.server.StatusProblem.Kind
 import app.printdesk.status.PrinterStateMerger
 import app.printdesk.status.ReportKind
+import app.printdesk.status.StatusProblem
+import app.printdesk.status.StatusProblem.Kind
 import com.hivemq.client.mqtt.datatypes.MqttQos
 import com.hivemq.client.mqtt.mqtt3.Mqtt3AsyncClient
 import com.hivemq.client.mqtt.mqtt3.Mqtt3Client
@@ -53,7 +54,7 @@ class MqttPrinterStatus(
   private val now: () -> Long = System::currentTimeMillis,
 ) : PrinterStatusSource {
 
-  override suspend fun read(target: PrinterTarget, listenFor: Duration): StatusReading {
+  override suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean): StatusReading {
     val address = try {
       withContext(Dispatchers.IO) { InetAddress.getByName(target.host) }
     } catch (_: UnknownHostException) {
@@ -62,13 +63,13 @@ class MqttPrinterStatus(
     }
 
     val first = Session(target)
-    val problem = first.run(address, listenFor, askForFullState = true)
+    val problem = first.run(address, listenFor, untilFull, askForFullState = true)
     if (!first.wasClosedAfterAsking || first.hasFullReport) {
       return first.reading(if (first.hasAsked) FullStateRequest.SENT else FullStateRequest.NOT_SENT, problem)
     }
 
     val second = Session(target)
-    val secondProblem = second.run(address, listenFor, askForFullState = false)
+    val secondProblem = second.run(address, listenFor, untilFull, askForFullState = false)
     // Whatever little the first connection gave is still better than nothing.
     val best = if (second.state == null && first.state != null) first else second
     val refused = secondProblem?.takeIf { best.state == null }?.let {
@@ -83,7 +84,7 @@ class MqttPrinterStatus(
 
   /** One connection, from opening it to closing it. */
   private inner class Session(private val target: PrinterTarget) {
-    private val trust = SerialTrustManager(target.serial)
+    private val trust = PrinterTrustManager(target.serial, target.pinnedSha256)
     private val merger = PrinterStateMerger()
     private val reports = mutableListOf<ReceivedReport>()
     private val events = Channel<Event>(Channel.UNLIMITED)
@@ -101,7 +102,7 @@ class MqttPrinterStatus(
     fun reading(request: FullStateRequest, problem: StatusProblem?) =
       StatusReading(trust.presented, tlsVersion, isSignedIn, request, reports.toList(), merger.state, problem)
 
-    suspend fun run(address: InetAddress, listenFor: Duration, askForFullState: Boolean): StatusProblem? {
+    suspend fun run(address: InetAddress, listenFor: Duration, untilFull: Boolean, askForFullState: Boolean): StatusProblem? {
       val client = client(address)
       try {
         try {
@@ -120,7 +121,7 @@ class MqttPrinterStatus(
 
         subscribe(client)?.let { return it }
         if (askForFullState) ask(client)
-        return listen(listenFor)
+        return listen(listenFor, untilFull)
       } finally {
         withContext(NonCancellable) { close(client) }
       }
@@ -192,12 +193,16 @@ class MqttPrinterStatus(
       }
     }
 
-    private suspend fun listen(listenFor: Duration): StatusProblem? {
+    private suspend fun listen(listenFor: Duration, untilFull: Boolean): StatusProblem? {
       var isClosed = false
       withTimeoutOrNull(listenFor) {
         for (event in events) {
           when (event) {
-            is Event.Message -> reports += ReceivedReport(event.text, merger.accept(event.text, now()))
+            is Event.Message -> {
+              val kind = merger.accept(event.text, now())
+              reports += ReceivedReport(event.text, kind)
+              if (untilFull && kind == ReportKind.FULL) break
+            }
             Event.Closed -> {
               isClosed = true
               break
@@ -229,6 +234,12 @@ class MqttPrinterStatus(
           Kind.WRONG_PRINTER,
           "The certificate is for '${it.commonName ?: "no name"}', not for the serial given. This is another printer, " +
             "or the serial has a typo. The access code was not sent.",
+        )
+      }
+      if (trust.isPinBroken) {
+        return StatusProblem(
+          Kind.CERTIFICATE_CHANGED,
+          "This is not the printer that was added (its certificate changed). The access code was not sent.",
         )
       }
       if (causes.any { it is ConnectException || it is NoRouteToHostException }) {
@@ -291,11 +302,15 @@ private fun String.capitalized() = replaceFirstChar(Char::uppercase)
 /**
  * Accepts any issuer but only a certificate whose common name is the serial, and keeps what was
  * presented. Printers use certificates from the maker's own authority, which is not bundled here;
- * the fingerprint is reported so that it can be pinned later.
+ * instead the fingerprint is reported, and once it is pinned no other certificate is accepted.
+ *
+ * Refusing here ends the TLS handshake, and the sign-in that carries the access code is only sent
+ * over a finished one.
  */
-private class SerialTrustManager(private val serial: String) : X509ExtendedTrustManager() {
+private class PrinterTrustManager(private val serial: String, private val pinnedSha256: String?) : X509ExtendedTrustManager() {
   @Volatile var presented: PresentedCertificate? = null
     private set
+  val isPinBroken get() = pinnedSha256 != null && presented?.let { it.sha256 != pinnedSha256 } == true
 
   private fun check(chain: Array<out X509Certificate>) {
     val leaf = chain.firstOrNull() ?: throw CertificateException("no certificate was presented")
@@ -311,6 +326,7 @@ private class SerialTrustManager(private val serial: String) : X509ExtendedTrust
     )
     presented = certificate
     if (!certificate.isForSerial) throw CertificateException("the certificate is for another serial")
+    if (isPinBroken) throw CertificateException("the certificate is not the pinned one")
   }
 
   override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) = check(chain)

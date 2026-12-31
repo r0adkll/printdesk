@@ -6,15 +6,19 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.security.KeyStore
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 const val TEST_SERIAL = "01P00A000000000"
 const val TEST_CODE = "12345678"
@@ -25,6 +29,8 @@ const val TEST_CODE = "12345678"
  */
 class FakePrinter(
   private val certificateSerial: String = TEST_SERIAL,
+  /** Two fakes of one serial have the same certificate unless this differs. */
+  certificate: String = "first",
   /** Sent to whoever subscribes, whether or not they ask for anything. */
   private val unprompted: List<String> = emptyList(),
   /** Sent when the full state is asked for. */
@@ -37,13 +43,15 @@ class FakePrinter(
   val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
   /** Topics anything else was published to. There should never be any. */
   val strayTopics: MutableList<String> = Collections.synchronizedList(mutableListOf())
+  /** Every password sent, right or wrong. */
+  val passwords: MutableList<String> = Collections.synchronizedList(mutableListOf())
   /** Connections that signed in, and those that said goodbye properly. */
   val signIns: MutableList<String> = Collections.synchronizedList(mutableListOf())
   val goodbyes: MutableList<String> = Collections.synchronizedList(mutableListOf())
   /** The TLS version of each handshake that finished. */
   val tlsVersions: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
-  private val server = (tls(certificateSerial).serverSocketFactory.createServerSocket(0, 5, InetAddress.getLoopbackAddress()) as SSLServerSocket)
+  private val server = (tls(certificateSerial, certificate).serverSocketFactory.createServerSocket(0, 5, InetAddress.getLoopbackAddress()) as SSLServerSocket)
     .apply { enabledProtocols = protocols.toTypedArray() }
   val port: Int = server.localPort
 
@@ -64,7 +72,8 @@ class FakePrinter(
     }
   }
 
-  fun target(serial: String = TEST_SERIAL, code: String = TEST_CODE) = PrinterTarget("127.0.0.1", serial, code, port)
+  fun target(serial: String = TEST_SERIAL, code: String = TEST_CODE, pin: String? = null) =
+    PrinterTarget("127.0.0.1", serial, code, port, pin)
 
   override fun close() {
     server.close()
@@ -85,7 +94,9 @@ class FakePrinter(
         CONNECT -> {
           body.skip(2 + 4 + 1 + 1 + 2) // protocol name and level, flags, keep-alive
           val client = body.text()
-          val isAllowed = body.text() == "bblp" && body.text() == TEST_CODE
+          val user = body.text()
+          val password = body.text().also { passwords += it }
+          val isAllowed = user == "bblp" && password == TEST_CODE
           output.packet(0x20, byteArrayOf(0, if (isAllowed) 0 else 5))
           if (!isAllowed) return
           signIns += client
@@ -169,7 +180,7 @@ class FakePrinter(
     val contexts = ConcurrentHashMap<String, SSLContext>()
 
     /** The JDK has no public way to make a certificate, but it ships `keytool`, which does. */
-    fun tls(serial: String): SSLContext = contexts.getOrPut(serial) {
+    fun tls(serial: String, certificate: String): SSLContext = contexts.getOrPut("$serial/$certificate") {
       val password = "for-the-test"
       val store = File.createTempFile("fake-printer", ".p12").apply { delete() }
       try {
@@ -186,6 +197,35 @@ class FakePrinter(
       } finally {
         store.delete()
       }
+    }
+  }
+}
+
+/**
+ * Leads made-up addresses to fake printers, so that no test touches the network outside this
+ * machine. An address with no printer is a closed port. Also counts the readings.
+ */
+class FakeNetwork(vararg printers: Pair<String, FakePrinter>) : PrinterStatusSource {
+  private val ports = ConcurrentHashMap(printers.associate { (host, printer) -> host to printer.port })
+  private val closedPort = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+  private val source = MqttPrinterStatus(stepTimeout = 3.seconds, now = { TEST_NOW })
+  private val open = AtomicInteger()
+
+  val readings = AtomicInteger()
+  val mostAtOnce = AtomicInteger()
+
+  fun move(printer: FakePrinter, host: String) {
+    ports[host] = printer.port
+  }
+
+  override suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean): StatusReading {
+    readings.incrementAndGet()
+    mostAtOnce.accumulateAndGet(open.incrementAndGet(), ::maxOf)
+    try {
+      val port = ports[target.host] ?: closedPort
+      return source.read(PrinterTarget("127.0.0.1", target.serial, target.accessCode, port, target.pinnedSha256), minOf(listenFor, 2.seconds), untilFull)
+    } finally {
+      open.decrementAndGet()
     }
   }
 }

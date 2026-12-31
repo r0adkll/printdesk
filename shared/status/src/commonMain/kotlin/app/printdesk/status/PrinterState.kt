@@ -1,5 +1,7 @@
 package app.printdesk.status
 
+import kotlinx.serialization.Serializable
+
 enum class PrinterActivity {
   IDLE,
   PREPARING,
@@ -13,6 +15,7 @@ enum class PrinterActivity {
 }
 
 /** What a printer last said about itself. Everything it left out is null or an empty list. */
+@Serializable
 data class PrinterState(
   val activity: PrinterActivity?,
   /** The printer's own word for [activity], such as `RUNNING`. */
@@ -29,14 +32,17 @@ data class PrinterState(
   val updatedAtEpochMillis: Long,
 )
 
+@Serializable
 data class Nozzle(val id: Int, val diameterMm: Double?, val type: String?)
 
+@Serializable
 data class AmsUnit(val id: Int, val humidity: Int?, val temperatureCelsius: Double?, val trays: List<Tray>)
 
 /**
  * One place a spool can be. "Tray" is the printer's word; a slot in Printdesk is a color role in a
  * project.
  */
+@Serializable
 data class Tray(
   /** The AMS unit the tray is in; null for an external spool. */
   val unit: Int?,

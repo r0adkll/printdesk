@@ -38,6 +38,13 @@ import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SavedPreset
 import app.printdesk.model.SignInOptions
+import app.printdesk.status.Machine
+import app.printdesk.status.MachineNotRead
+import app.printdesk.status.MachineStatus
+import app.printdesk.status.MachineTest
+import app.printdesk.status.Machines
+import app.printdesk.status.SaveMachine
+import app.printdesk.status.TestMachine
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -72,6 +79,8 @@ object OpenApi {
     val status: Int = 200,
     /** Other statuses this operation can answer with, beyond the ones implied by its shape. */
     val alsoAnswers: Map<Int, String> = emptyMap(),
+    /** The bodies of those of [alsoAnswers] that say more than [ApiError]. */
+    val errorBodies: Map<Int, KSerializer<*>> = emptyMap(),
     val binaryBody: Boolean = false,
     val binaryResponse: Boolean = false,
     val query: List<String> = emptyList(),
@@ -83,6 +92,8 @@ object OpenApi {
 
   private fun <T> list(serializer: KSerializer<T>) = ListSerializer(serializer)
   private const val P = "/api/v1"
+  private const val NO_KEY = "The server has no usable PRINTDESK_SECRET_KEY"
+  private const val NOT_READ = "The machine's status could not be read, so nothing was saved"
 
   val operations: List<Operation> = listOf(
     Operation("GET", "/auth/options", "How a person can sign in to this server", response = SignInOptions.serializer(), open = true),
@@ -135,7 +146,15 @@ object OpenApi {
     Operation("GET", "$P/printers", "List printers", response = list(Printer.serializer())),
     Operation("POST", "$P/printers", "Add a printer", SavePrinter.serializer(), Printer.serializer(), 201),
     Operation("PUT", "$P/printers/{id}", "Change a printer", SavePrinter.serializer(), Printer.serializer()),
-    Operation("DELETE", "$P/printers/{id}", "Delete a printer and the presets materials and recipes had for it", status = 204),
+    Operation("DELETE", "$P/printers/{id}", "Delete a printer and the presets materials and recipes had for it", status = 204, alsoAnswers = mapOf(409 to "Machines are still of the printer")),
+    Operation("GET", "$P/printers/{id}/status", "Read every machine of a printer now, each with its state or why there is none", response = list(MachineStatus.serializer()), alsoAnswers = mapOf(503 to NO_KEY)),
+
+    Operation("GET", "$P/machines", "List machines, the physical printers on the network, without their access codes", response = Machines.serializer()),
+    Operation("POST", "$P/machines", "Read a machine's status and, only if that worked, add it", SaveMachine.serializer(), Machine.serializer(), 201, mapOf(502 to NOT_READ, 503 to NO_KEY), mapOf(502 to MachineNotRead.serializer())),
+    Operation("POST", "$P/machines/test", "Connect to a machine once and say how far it got; stores nothing", TestMachine.serializer(), MachineTest.serializer()),
+    Operation("PUT", "$P/machines/{id}", "Change a machine; another address, serial or access code is tried first", SaveMachine.serializer(), Machine.serializer(), alsoAnswers = mapOf(409 to "The stored access code cannot be decrypted, so it must be sent again", 502 to NOT_READ, 503 to NO_KEY), errorBodies = mapOf(502 to MachineNotRead.serializer())),
+    Operation("DELETE", "$P/machines/{id}", "Delete a machine", status = 204),
+    Operation("GET", "$P/machines/{id}/status", "Read a machine now: its state, or why there is none", response = MachineStatus.serializer(), alsoAnswers = mapOf(503 to NO_KEY)),
 
     Operation("GET", "$P/materials", "List materials", response = list(Material.serializer())),
     Operation("POST", "$P/materials", "Add a material", SaveMaterial.serializer(), Material.serializer(), 201),
@@ -158,9 +177,9 @@ object OpenApi {
   fun document(): JsonObject {
     val schemas = sortedMapOf<String, JsonObject>()
     val error = ref(ApiError.serializer().descriptor, schemas)
-    fun errorAnswer(description: String) = buildJsonObject {
+    fun errorAnswer(description: String, body: JsonObject = error) = buildJsonObject {
       put("description", description)
-      putJsonObject("content") { putJsonObject("application/json") { put("schema", error) } }
+      putJsonObject("content") { putJsonObject("application/json") { put("schema", body) } }
     }
 
     val paths = sortedMapOf<String, MutableMap<String, JsonObject>>()
@@ -206,7 +225,9 @@ object OpenApi {
             answers[400] = errorAnswer("The body could not be read")
             answers[422] = errorAnswer("The request does not make sense here; the error says why")
           }
-          for ((status, description) in op.alsoAnswers) answers[status] = errorAnswer(description)
+          for ((status, description) in op.alsoAnswers) {
+            answers[status] = errorAnswer(description, op.errorBodies[status]?.let { ref(it.descriptor, schemas) } ?: error)
+          }
           for ((status, answer) in answers) put(status.toString(), answer)
         }
       }

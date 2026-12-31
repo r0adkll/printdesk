@@ -2,11 +2,15 @@ package app.printdesk.server
 
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
+import app.printdesk.model.SavePrinter
+import app.printdesk.status.SaveMachine
 import java.io.File
 import java.nio.file.Files
 import java.sql.DriverManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlinx.coroutines.runBlocking
 
 class MigrationTest {
   /** Puts the color table back the way the first release made it, with its data, and marks the database as that release's. */
@@ -17,6 +21,7 @@ class MigrationTest {
         statement.executeUpdate("CREATE TABLE color (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, hex TEXT NOT NULL, material_id TEXT REFERENCES material(id), created_at INTEGER NOT NULL)")
         statement.executeUpdate("INSERT INTO color SELECT id, name, hex, material_id, created_at FROM color_now")
         statement.executeUpdate("DROP TABLE color_now")
+        statement.executeUpdate("DROP TABLE machine")
         statement.executeUpdate("PRAGMA user_version = 1")
       }
     }
@@ -49,5 +54,38 @@ class MigrationTest {
     } finally {
       dir.deleteRecursively()
     }
+  }
+
+  @Test
+  fun `a database from before machines keeps its printers, and then takes machines`() = runBlocking {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.executeUpdate("DROP TABLE machine")
+          it.executeUpdate("PRAGMA user_version = 2")
+        }
+      }
+
+      FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
+        val config = Config(dir, 0, secrets = Secrets.fromText(Secrets.newKey()))
+        val upgraded = ServerGraph(config, { TEST_NOW }, printerStatus = FakeNetwork("192.0.2.10" to printer))
+        try {
+          assertEquals(listOf(p1s), upgraded.settings.printers())
+          assertEquals(emptyList(), upgraded.machines.list().machines)
+          val machine = upgraded.machines.save(null, SaveMachine("Left", p1s.id, "192.0.2.10", TEST_SERIAL, TEST_CODE))
+          assertEquals(listOf(machine), upgraded.machines.list().machines)
+          assertFailsWith<InUseException> { upgraded.settings.deletePrinter(p1s.id) }
+        } finally {
+          upgraded.close()
+        }
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+    Unit
   }
 }

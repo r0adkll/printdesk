@@ -1,6 +1,5 @@
 package app.printdesk.server
 
-import app.printdesk.server.StatusProblem.Kind
 import app.printdesk.status.PrinterState
 import app.printdesk.status.ReportKind
 import app.printdesk.status.Tray
@@ -51,7 +50,7 @@ class PrinterProbe(
     out("Probing ${options.host} (serial ${options.serial}), listening for ${options.listenFor}. Nothing on the printer is changed.")
     out("")
     val target = PrinterTarget(options.host, options.serial, code, port)
-    val reading = source.read(target, options.listenFor)
+    val reading = source.read(target, options.listenFor, untilFull = false)
     describe(reading, options.listenFor).forEach { out(it.printable()) }
     val isSaved = options.save?.let { save(it, reading, target) } ?: true
     return if (reading.problem == null && isSaved) 0 else 1
@@ -84,9 +83,8 @@ class PrinterProbe(
   }
 
   private fun describe(reading: StatusReading, listenFor: Duration): List<String> = buildList {
-    val isPortOpen = reading.problem?.kind !in setOf(Kind.UNKNOWN_HOST, Kind.UNREACHABLE, Kind.PORT_CLOSED)
-    line("Port $port", if (isPortOpen) "open" else "not reachable")
-    if (isPortOpen) {
+    line("Port $port", if (reading.isPortOpen) "open" else "not reachable")
+    if (reading.isPortOpen) {
       line("TLS", reading.tlsVersion?.let { "$it (only 1.2 is offered; no server name is sent)" } ?: "not established")
       reading.certificate?.let { certificate ->
         line("Certificate", "${certificate.commonName ?: "no name"} (${if (certificate.isForSerial) "matches" else "DOES NOT MATCH"} the serial)")
@@ -120,7 +118,7 @@ class PrinterProbe(
     FullStateRequest.CONNECTION_CLOSED ->
       "asked for (pushall), and the printer closed the connection; connected again only to listen"
     FullStateRequest.SENT ->
-      if (reading.reports.any { it.kind == ReportKind.FULL }) {
+      if (reading.hasFullReport) {
         "asked for (pushall), and a full report arrived"
       } else {
         "asked for (pushall); the connection stayed open, but no full report arrived"
