@@ -25,6 +25,8 @@ import app.printdesk.model.PresetVersion
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SavedPreset
+import app.printdesk.desktop.MachineServer
+import app.printdesk.desktop.MachineUnread
 import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.SliceFailed
@@ -59,7 +61,13 @@ import app.printdesk.desktop.app.screens.ProjectScreen
 import app.printdesk.desktop.app.screens.ProjectsScreen
 import app.printdesk.desktop.app.screens.timeOf
 import app.printdesk.status.AmsUnit
+import app.printdesk.status.Machine
 import app.printdesk.status.MachineStatus
+import app.printdesk.status.MachineTest
+import app.printdesk.status.Machines
+import app.printdesk.status.Nozzle
+import app.printdesk.status.SaveMachine
+import app.printdesk.status.TestMachine
 import app.printdesk.status.PrinterActivity
 import app.printdesk.status.PrinterState
 import app.printdesk.status.StatusProblem
@@ -101,7 +109,7 @@ class AppTest {
     return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
   }
 
-  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true, val logoFirst: Boolean = false) : PrintdeskApi, ProjectEditor {
+  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true, val logoFirst: Boolean = false) : PrintdeskApi, ProjectEditor, MachineServer {
     val goodToken = "pd_good"
     var token = ""
     private val version = ProjectVersion("v1", 2, "t", 0, listOf(Slot("s1", 1, "Body"), Slot("s2", 2, "Logo")), listOf(Job("j1", 1, "Case and lid", emptyMap(), emptyList()), Job("j2", 2, "Inserts", emptyMap(), emptyList())))
@@ -162,8 +170,39 @@ class AppTest {
     val lookedAt = mutableListOf<String>()
     override fun machineStatuses(printerId: String): List<MachineStatus>? {
       lookedAt += printerId
-      return machines()
+      return machines.invoke()
     }
+    /** The machines kept; null stands for a server from before machines. */
+    var kept: MutableList<Machine>? = null
+    var statusUnavailable: String? = null
+    /** What each machine says when it is read, by id, and which were read, in order. */
+    val states = mutableMapOf<String, () -> MachineStatus>()
+    val statusReads = mutableListOf<String>()
+    /** Answers a test, and the reading a save begins with. */
+    var tried: () -> MachineTest = { passed(state()) }
+    /** Whether the stored access codes can still be used. */
+    var codesUsable = true
+    /** What was saved: the machine's id if it had one, and whether an access code came with it. */
+    val saves = mutableListOf<Pair<String?, Boolean>>()
+    var listFails = false
+    override fun machines() = if (listFails) throw ServerRefusal(500, "something broke") else kept?.let { Machines(it.toList(), statusUnavailable) }
+    override fun machineStatus(id: String): MachineStatus {
+      statusReads += id
+      return states[id]?.invoke() ?: MachineStatus(id, id, readAt, state(), null)
+    }
+    override fun testMachine(machine: TestMachine) = tried()
+    override fun saveMachine(id: String?, machine: SaveMachine): Machine {
+      val all = kept ?: throw ServerRefusal(404, "no such thing")
+      val old = all.firstOrNull { it.id == id }
+      if (machine.code == null && old?.host != machine.host && !codesUsable) throw ServerRefusal(409, "The access code must be entered again.")
+      if (machine.code != null) tried().let { test -> test.problem?.let { throw MachineUnread(it.message, test) } }
+      saves += id to (machine.code != null)
+      val saved = Machine(id ?: "m${all.size + 1}", machine.name, machine.printerId, machine.host, machine.serial, "ab", true)
+      if (old == null) all += saved else all[all.indexOf(old)] = saved
+      return saved
+    }
+    override fun deleteMachine(id: String) { kept?.removeAll { it.id == id } }
+
     override fun file(hash: String) = ByteArray(0)
     /** A slab in the Body slot with a small block of the Logo slot on it; asked for per job. */
     val meshed = mutableListOf<String>()
@@ -306,6 +345,7 @@ class AppTest {
     presetsFor = { presets },
     materialsFor = { materials },
     editorFor = { server },
+    machinesFor = { server },
     library = library ?: slicer(),
     slicer = SlicerEngine { job, _, workDir ->
       if (failSlice) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
@@ -769,7 +809,7 @@ class AppTest {
     val server = FakeServer()
     openCheck(server, sent)
     assertEquals(listOf("printer"), server.lookedAt)
-    onNodeWithText("No machine is set up for P2S; add one in the web app to see what is loaded.").assertExists()
+    onNodeWithText("No machine is set up for P2S; add one under Machines to see what is loaded.").assertExists()
     onNodeWithText("ON THE PRINTER").assertDoesNotExist()
     assertTicksDecide(sent)
   }
@@ -1715,6 +1755,351 @@ class AppTest {
   }
 
   /** Runs only when pointed at a real home folder: draws the screen with the slicer's real presets, sending nothing anywhere. */
+  private val p1s = Printer("p1s", "P1S", "Bambu Lab P1S", "m2")
+  private fun machine(id: String, name: String, printer: Printer) = Machine(id, name, printer.id, "192.0.2.10", "01P00A000000000", "ab", true)
+  private fun passed(state: PrinterState) = MachineTest(true, true, true, "ab", signedIn = true, fullReport = true, state = state, problem = null)
+  private val wrongCode = MachineTest(true, true, true, "ab", signedIn = false, fullReport = false, state = null, problem = StatusProblem(StatusProblem.Kind.NOT_AUTHORIZED, "The access code was not accepted."))
+  private fun spool(position: Int, brand: String, hex: String, left: Int?, unit: Int? = 0) = Tray(unit, position, false, "PLA", hex, subBrand = brand, remainingPercent = left)
+
+  private fun printers() = FakePresets().apply { printers += listOf(p2s, p1s) }
+  private fun twoMachines() = FakeServer().apply {
+    kept = mutableListOf(machine("m1", "Left P1S", p1s), machine("m2", "Right P1S", p1s))
+    machines = {
+      listOf(
+        MachineStatus("m1", "Left P1S", readAt, state(activity = PrinterActivity.PRINTING, progress = 43, minutes = 75), null),
+        MachineStatus("m2", "Right P1S", readAt, null, StatusProblem(StatusProblem.Kind.UNREACHABLE, "Nothing answered.")),
+      )
+    }
+  }
+
+  private fun ComposeUiTest.openProject(services: Services, printers: Map<String, String> = emptyMap()) {
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    services.runChoices["p1"] = RunChoices(printers = printers)
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+  }
+
+  private fun ComposeUiTest.assertMachine(name: String, words: String) =
+    onNode(androidx.compose.ui.test.hasText(name) and androidx.compose.ui.test.hasText(words)).assertExists()
+
+  private fun ComposeUiTest.press(description: String) {
+    onNodeWithContentDescription(description).performClick()
+    waitForIdle()
+  }
+
+  @Test
+  fun `where a printer is chosen its machines are named, and each one's state is read once`() {
+    for ((width, height) in listOf(1024 to 768, 1120 to 640, 1280 to 820)) runDesktopComposeUiTest(width, height) {
+      val server = twoMachines()
+      openProject(services(server, presets = printers()), mapOf("Inserts" to "p1s"))
+      // In the row: the P2S has none, the P1S has two.
+      onNodeWithText("Left P1S, Right P1S").assertExists()
+      assertEquals(2, onAllNodesWithTextCompat("no machine set up").fetchSemanticsNodes().size) // the row, and the line below
+      assertMachine("Left P1S", "printing 43%")
+      assertMachine("Right P1S", "could not be read")
+      // Only the printer with machines was asked about, and only once.
+      assertEquals(listOf("p1s"), server.lookedAt)
+      shot(if (width == 1024) "27-project-machines" else "27-project-machines-$width")
+      val name = onNodeWithText("Case and lid").fetchSemanticsNode().boundsInRoot
+      assertTrue(name.width >= 140, "the name has ${name.width} at $width")
+
+      press("Printer for Inserts")
+      onNodeWithText("P1S · Left P1S, Right P1S").assertExists()
+      shot("27-project-machines-menu-$width")
+      onNodeWithText("P2S · no machine set up").performClick()
+      waitForIdle()
+      // Choosing another printer reads nothing: with neither job on a P1S there is only the way to add one.
+      assertEquals(listOf("p1s"), server.lookedAt)
+      onNodeWithText("No machine set up yet. Add one under Machines.").assertExists()
+      shot("27-project-machines-none-$width")
+      press("Printer for Inserts")
+      onNodeWithText("P1S · Left P1S, Right P1S").performClick()
+      waitForIdle()
+      assertMachine("Left P1S", "printing 43%")
+
+      onNodeWithText("Slice 2 jobs").performClick()
+      waitForIdle()
+      assertEquals(listOf("p1s"), server.lookedAt)
+      assertEquals(2, handOffs().fetchSemanticsNodes().size)
+      assertTrue(onNodeWithText("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
+      shot("27-project-machines-sliced-$width")
+
+      onNodeWithText("Refresh").performClick()
+      waitForIdle()
+      assertEquals(listOf("p1s", "p1s"), server.lookedAt)
+      // Reading again leaves the slice as it is.
+      assertEquals(2, handOffs().fetchSemanticsNodes().size)
+      onNodeWithText("Reload").performClick()
+      waitForIdle()
+      assertEquals(listOf("p1s", "p1s", "p1s"), server.lookedAt)
+    }
+  }
+
+  @Test
+  fun `a printer chosen after the page was read says it was not read, until asked`() = runComposeUiTest {
+    val server = twoMachines()
+    openProject(services(server, presets = printers()))
+    assertEquals(emptyList(), server.lookedAt)
+    press("Printer for Inserts")
+    onNodeWithText("P1S · Left P1S, Right P1S").performClick()
+    waitForIdle()
+    assertMachine("Left P1S", "not read yet")
+    onNodeWithText("Refresh").performClick()
+    waitForIdle()
+    assertMachine("Left P1S", "printing 43%")
+    assertEquals(listOf("p1s"), server.lookedAt)
+  }
+
+  @Test
+  fun `with no machine for any of its printers the project page points to where they are added`() = runComposeUiTest {
+    val server = FakeServer().apply { kept = mutableListOf() }
+    openProject(services(server, presets = printers()))
+    onNodeWithText("Open Machines").performClick()
+    waitForIdle()
+    onNodeWithText("No machines yet. Add the first to see what it has loaded.").assertExists()
+    assertEquals(emptyList(), server.lookedAt)
+  }
+
+  @Test
+  fun `a server without machines, or whose list fails, leaves the project page as it was`() = runComposeUiTest {
+    val server = FakeServer()
+    openProject(services(server, presets = printers()))
+    fun asBefore() {
+      onNodeWithText("no machine set up", substring = true).assertDoesNotExist()
+      onNodeWithText("Open Machines").assertDoesNotExist()
+      onNodeWithText("something broke").assertDoesNotExist()
+      onNodeWithText("Slice 2 jobs").assertIsEnabled()
+      assertEquals(emptyList(), server.lookedAt)
+    }
+    asBefore()
+    server.kept = mutableListOf(machine("m1", "Bench P2S", p2s))
+    server.listFails = true
+    onNodeWithText("Reload").performClick()
+    waitForIdle()
+    asBefore()
+  }
+
+  @Test
+  fun `slicing works while the machines' state is awaited, and when it fails`() = runComposeUiTest {
+    val never = CountDownLatch(1)
+    val server = twoMachines().apply { machines = { never.await(); null } }
+    val services = services(server, presets = printers(), io = Dispatchers.IO)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    services.runChoices["p1"] = RunChoices(printers = mapOf("Inserts" to "p1s"))
+    fun until(done: () -> Boolean) = waitUntil(timeoutMillis = 10_000) { done() }
+    start(services)
+    until { onAllNodes(hasContentDescription("Open Pocket Case")).fetchSemanticsNodes().isNotEmpty() }
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    until { onAllNodesWithTextCompat("Reading…").fetchSemanticsNodes().isNotEmpty() }
+    // The names are there without a state.
+    onNodeWithText("Left P1S").assertExists()
+    onNodeWithText("could not be read").assertDoesNotExist()
+    onNodeWithText("Slice 2 jobs").performClick()
+    until { handOffs().fetchSemanticsNodes().size == 2 }
+    onNodeWithText("Reading…").assertExists()
+
+    server.machines = { throw ServerRefusal(500, "something broke") }
+    onNodeWithText("Reload").performClick()
+    until { onAllNodesWithTextCompat("something broke").fetchSemanticsNodes().isNotEmpty() }
+    assertMachine("Left P1S", "could not be read")
+    until { handOffs().fetchSemanticsNodes().size == 2 }
+  }
+
+  /** Everything on screen that is or could be read out: no text node may hold an access code. */
+  private fun ComposeUiTest.assertNeverShown(secret: String) {
+    for (root in onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes()) {
+      fun look(node: androidx.compose.ui.semantics.SemanticsNode) {
+        for ((key, value) in node.config) assertTrue(secret !in value.toString(), "${key.name} holds the access code")
+        node.children.forEach(::look)
+      }
+      look(root)
+    }
+  }
+
+  private fun ComposeUiTest.openMachines(server: FakeServer, presets: FakePresets = printers()) {
+    val services = services(server, presets = presets)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    press("Machines")
+  }
+
+  @Test
+  fun `machines are listed under their printers with their spools, and read again one at a time`() = runComposeUiTest {
+    val server = twoMachines().apply {
+      kept!!.add(0, machine("m3", "Bench P2S", p2s))
+      states["m1"] = { MachineStatus("m1", "Left P1S", readAt, state(spool(0, "PLA Basic", "#C12E1F", 82), Tray(0, 1, isEmpty = true), tray(2, "PETG", "#1B1B1D"), spool(3, "PLA Matte", "#E8DBB7", 54)), null) }
+      states["m2"] = { MachineStatus("m2", "Right P1S", readAt, null, StatusProblem(StatusProblem.Kind.UNREACHABLE, "Nothing answered at the machine's address. Is it on?")) }
+      states["m3"] = {
+        val spools = (0..1).flatMap { unit -> listOf(spool(0, "PLA Basic", "#0078BF", 95, unit), spool(1, "PLA Matte", "#FFFFFF", 12, unit), spool(2, "PLA Silk+", "#C9A24A", null, unit), spool(3, "Support for PLA", "#F4F4F4", 40, unit)) }
+        MachineStatus("m3", "Bench P2S", readAt, state(*spools.toTypedArray(), tray(254, "TPU", "#808080", unit = null), activity = PrinterActivity.PRINTING, progress = 43, minutes = 75).copy(jobName = "Pocket Case_Inserts", nozzles = listOf(Nozzle(0, 0.4, null))), null)
+      }
+    }
+    openMachines(server)
+    assertEquals(listOf("m3", "m1", "m2"), server.statusReads)
+    onNodeWithText("P2S").assertExists()
+    onNodeWithText("P1S").assertExists()
+    assertEquals(3, onAllNodesWithTextCompat("192.0.2.10 · 01P00…0000").fetchSemanticsNodes().size)
+    onNodeWithText("Printing 43%, 75 min left").assertExists()
+    onNodeWithText("Pocket Case_Inserts · 0.4 mm nozzle").assertExists()
+    onNodeWithContentDescription("AMS 2, slot 1: PLA Basic, #0078BF, 95% left").assertExists()
+    onNodeWithContentDescription("AMS 1, slot 2: Empty").assertExists()
+    onNodeWithContentDescription("external spool: TPU, #808080").assertExists()
+    onNodeWithText("Nothing answered at the machine's address. Is it on?").assertExists()
+    assertEquals(2, onAllNodesWithTextCompat("Read at ${timeOf(readAt)}").fetchSemanticsNodes().size)
+    onNodeWithText("Tried at ${timeOf(readAt)}").assertExists()
+    shot("25-machines")
+
+    server.states["m2"] = { MachineStatus("m2", "Right P1S", readAt, state(), null) }
+    press("Refresh Right P1S")
+    assertEquals(listOf("m3", "m1", "m2", "m2"), server.statusReads)
+    onNodeWithText("Nothing answered at the machine's address. Is it on?").assertDoesNotExist()
+    onNodeWithText("Reload").performClick()
+    waitForIdle()
+    assertEquals(7, server.statusReads.size)
+  }
+
+  @Test
+  fun `a machine is added once its status is read, and its access code is never shown`() = runComposeUiTest {
+    val server = FakeServer().apply { kept = mutableListOf(); tried = { wrongCode } }
+    openMachines(server)
+    onNodeWithText("Add machine").performClick()
+    waitForIdle()
+    onNodeWithText("Test").assertIsNotEnabled()
+    onNodeWithContentDescription("Machine name").performTextInput("Left P1S")
+    onNodeWithContentDescription("Address").performTextInput("192.0.2.10")
+    onNodeWithContentDescription("Serial number").performTextInput("01P00A000000000")
+    waitForIdle()
+    onNodeWithText("Test").assertIsNotEnabled()
+    onNodeWithContentDescription("Access code").performTextInput("12345678")
+    waitForIdle()
+    assertNeverShown("12345678")
+    onNodeWithText("Save").assertIsNotEnabled() // which printer it is has not been said
+    press("Printer")
+    onNodeWithText("P1S").performClick()
+    waitForIdle()
+
+    onNodeWithText("Test").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Certificate matches the serial: passed").assertExists()
+    onNodeWithContentDescription("Signed in: failed").assertExists()
+    onNodeWithContentDescription("Status received: not reached").assertExists()
+    onNodeWithText("The access code was not accepted.").assertExists()
+    shot("26-machine-add-failed")
+
+    // A save is refused for the same reason, and shows the same stages. Nothing typed is lost.
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    assertEquals(emptyList(), server.kept!!.toList())
+    onNodeWithContentDescription("Signed in: failed").assertExists()
+    assertEquals(2, onAllNodesWithTextCompat("The access code was not accepted.").fetchSemanticsNodes().size)
+    assertNeverShown("12345678")
+
+    // What was found goes when what was tried changes.
+    onNodeWithContentDescription("Access code").performTextClearance()
+    onNodeWithContentDescription("Access code").performTextInput("87654321")
+    waitForIdle()
+    onNodeWithContentDescription("Signed in: failed").assertDoesNotExist()
+    server.tried = { passed(state(spool(0, "PLA Basic", "#C12E1F", 82), spool(1, "PLA Matte", "#E8DBB7", 54), Tray(0, 2, isEmpty = true), Tray(0, 3, isEmpty = true))) }
+    onNodeWithText("Test").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Status received: passed").assertExists()
+    onNodeWithContentDescription("AMS 1, slot 1: PLA Basic, #C12E1F, 82% left").assertExists()
+    assertNeverShown("87654321")
+    shot("26-machine-add")
+
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    onNodeWithText("Added Left P1S.").assertExists()
+    assertEquals(listOf("Left P1S" to "p1s"), server.kept!!.map { it.name to it.printerId })
+    assertEquals(listOf("m1"), server.statusReads)
+    assertNeverShown("87654321")
+
+    // Opened again, there is nothing of the last one.
+    press("Edit Left P1S")
+    assertNeverShown("87654321")
+    onNodeWithText("Leave empty to keep the current one.").assertExists()
+    onNodeWithText("Testing needs the access code.").assertExists()
+  }
+
+  @Test
+  fun `a machine is changed without its access code, unless the server asks for it again`() = runComposeUiTest {
+    val server = twoMachines()
+    openMachines(server)
+    press("Edit Left P1S")
+    onNodeWithContentDescription("Machine name").performTextClearance()
+    onNodeWithContentDescription("Machine name").performTextInput("Shelf P1S")
+    waitForIdle()
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    assertEquals(listOf<Pair<String?, Boolean>>("m1" to false), server.saves)
+    onNodeWithText("Saved Shelf P1S.").assertExists()
+    // Only the one that was saved is read again.
+    assertEquals(listOf("m1", "m2", "m1"), server.statusReads)
+
+    server.codesUsable = false
+    press("Edit Shelf P1S")
+    onNodeWithContentDescription("Address").performTextClearance()
+    onNodeWithContentDescription("Address").performTextInput("192.0.2.11")
+    waitForIdle()
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    onNodeWithText("The access code must be entered again.").assertExists()
+    onNodeWithText("Save").assertIsNotEnabled()
+    shot("26-machine-edit-code-needed")
+    onNodeWithContentDescription("Access code").performTextInput("12345678")
+    waitForIdle()
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    assertEquals("m1" to true, server.saves.last())
+    assertEquals("192.0.2.11", server.kept!!.first().host)
+    assertNeverShown("12345678")
+  }
+
+  @Test
+  fun `deleting a machine takes a second press`() = runComposeUiTest {
+    val server = twoMachines()
+    openMachines(server)
+    press("Delete Left P1S")
+    assertEquals(2, server.kept!!.size)
+    onNodeWithText("Its access code is forgotten with it.").assertExists()
+    onNodeWithText("Really delete?").performClick()
+    waitForIdle()
+    assertEquals(listOf("Right P1S"), server.kept!!.map { it.name })
+    onNodeWithText("Deleted Left P1S.").assertExists()
+  }
+
+  @Test
+  fun `without a key on the server machines are listed, but neither read, added nor changed`() = runComposeUiTest {
+    val server = twoMachines().apply { statusUnavailable = "Set PRINTDESK_SECRET_KEY to use machines." }
+    openMachines(server)
+    onNodeWithText("Set PRINTDESK_SECRET_KEY to use machines.").assertExists()
+    onNodeWithText("Add machine").assertIsNotEnabled()
+    onNodeWithContentDescription("Edit Left P1S").assertIsNotEnabled()
+    onNodeWithContentDescription("Refresh Left P1S").assertDoesNotExist()
+    assertEquals(emptyList(), server.statusReads)
+    // The project page names them and reads nothing either.
+    press("Open Pocket Case")
+    press("Printer for Inserts")
+    onNodeWithText("P1S · Left P1S, Right P1S").performClick()
+    waitForIdle()
+    onNodeWithText("Set PRINTDESK_SECRET_KEY to use machines.").assertExists()
+    assertEquals(emptyList(), server.lookedAt)
+  }
+
+  @Test
+  fun `machines say when printers come first, and when the server is too old for them`() = runComposeUiTest {
+    val server = FakeServer().apply { kept = mutableListOf() }
+    openMachines(server, FakePresets())
+    onNodeWithText("No printers yet. They come first, from Presets: every machine is one of them.").assertExists()
+    onNodeWithText("Add machine").assertDoesNotExist()
+    server.kept = null
+    onNodeWithText("Reload").performClick()
+    waitForIdle()
+    onNodeWithText("This server is older than the app and has no machines yet. Update the server, then reload.").assertExists()
+    onNodeWithText("Open Presets").assertDoesNotExist()
+  }
+
   @Test
   fun `the presets screen with the real slicer's presets, when asked for`() = runComposeUiTest {
     val home = System.getenv("PRINTDESK_REAL_HOME")?.let(::File)?.takeIf { it.isDirectory } ?: return@runComposeUiTest
@@ -1772,7 +2157,7 @@ class AppTest {
     val graph = dev.zacsweers.metro.createGraph<AppGraph>()
 
     assertEquals(graph.services, graph.services) // one instance, not one per ask
-    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen, app.printdesk.desktop.app.screens.QueueScreen, app.printdesk.desktop.app.screens.MaterialsScreen)) {
+    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen, app.printdesk.desktop.app.screens.QueueScreen, app.printdesk.desktop.app.screens.MaterialsScreen, app.printdesk.desktop.app.screens.MachinesScreen)) {
       assertNotNull(graph.circuit.presenter(screen, com.slack.circuit.runtime.Navigator.NoOp), "presenter for $screen")
       assertNotNull(graph.circuit.ui(screen), "ui for $screen")
     }

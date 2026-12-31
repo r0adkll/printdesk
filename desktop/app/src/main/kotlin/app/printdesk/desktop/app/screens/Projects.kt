@@ -112,6 +112,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
           Command.Reload -> sink(ProjectsScreen.Event.Reload)
           Command.Disconnect -> sink(ProjectsScreen.Event.Disconnect)
           Command.Presets -> navigator.resetRoot(PresetsScreen)
+          Command.Machines -> navigator.resetRoot(MachinesScreen)
           Command.Back, Command.Primary -> Unit
         }
       }

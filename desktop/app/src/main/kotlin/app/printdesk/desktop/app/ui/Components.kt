@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
@@ -45,9 +46,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.inputText
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.DropdownMenuPanel
 import com.composeunstyled.UnstyledButton
@@ -87,13 +94,14 @@ fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, ki
 }
 
 @Composable
-fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, secret: Boolean = false, placeholder: String = "", description: String = label) {
+fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, secret: Boolean = false, placeholder: String = "", description: String = label, enabled: Boolean = true) {
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
     // A field in a toolbar row says what it is by its placeholder and has no label above it.
     if (label.isNotEmpty()) Text(label, style = Type.label)
     val shape = RoundedCornerShape(Space.radius)
     // The field owns its text while it is on screen and reports every change.
-    val state = rememberTextFieldState(value)
+    // A secret is left out of what is saved for coming back to a screen, so it goes when the field does.
+    val state = if (secret) remember { TextFieldState(value) } else rememberTextFieldState(value)
     LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect { onChange(it) } }
     val decorator = TextFieldDecorator { inner ->
       Box(Modifier.clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape).padding(horizontal = 10.dp, vertical = 9.dp)) {
@@ -101,18 +109,26 @@ fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Mo
         inner()
       }
     }
-    val fieldModifier = Modifier.fillMaxWidth().semantics { contentDescription = description }
+    val fieldModifier = Modifier.fillMaxWidth().semantics {
+      contentDescription = description
+      // A secure field draws dots but still describes itself with what was typed, so it is given dots there too.
+      if (secret) {
+        val dots = AnnotatedString("•".repeat(state.text.length))
+        inputText = dots
+        editableText = dots
+      }
+    }
     if (secret) {
-      BasicSecureTextField(state, fieldModifier, textStyle = Type.body, cursorBrush = SolidColor(Ink.accent), decorator = decorator)
+      BasicSecureTextField(state, fieldModifier, enabled = enabled, textStyle = Type.body, cursorBrush = SolidColor(Ink.accent), decorator = decorator)
     } else {
-      BasicTextField(state, fieldModifier, textStyle = Type.body, cursorBrush = SolidColor(Ink.accent), lineLimits = TextFieldLineLimits.SingleLine, decorator = decorator)
+      BasicTextField(state, fieldModifier, enabled = enabled, textStyle = Type.body, cursorBrush = SolidColor(Ink.accent), lineLimits = TextFieldLineLimits.SingleLine, decorator = decorator)
     }
   }
 }
 
-/** A drop-down of named choices. */
+/** A drop-down of named choices. In the open list a choice can have a [detail] after its name, said more quietly. */
 @Composable
-fun <T> Select(label: String, options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier, labelled: Boolean = true) {
+fun <T> Select(label: String, options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier, labelled: Boolean = true, enabled: Boolean = true, detail: (T) -> String? = { null }) {
   var open by remember { mutableStateOf(false) }
   Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
     // Unlabelled, the label is still what the control is called, for those who cannot see it.
@@ -133,13 +149,20 @@ fun <T> Select(label: String, options: List<Pair<T, String>>, chosen: T, onChoos
               interactionSource = interaction,
               modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else Color.Transparent).hoverable(interaction).padding(horizontal = 10.dp, vertical = 7.dp),
             ) {
-              Text(name, style = Type.body.copy(color = if (value == chosen) Ink.accent else Ink.text))
+              val more = detail(value)
+              BasicText(
+                buildAnnotatedString {
+                  append(name)
+                  if (more != null) withStyle(SpanStyle(color = Ink.muted)) { append(" · $more") }
+                },
+                style = Type.body.copy(color = if (value == chosen) Ink.accent else Ink.text),
+              )
             }
           }
         }
       },
     ) {
-      Button((options.firstOrNull { it.first == chosen }?.second ?: "") + "  ▾", onClick = { open = !open }, modifier = Modifier.semantics { contentDescription = label })
+      Button((options.firstOrNull { it.first == chosen }?.second ?: "") + "  ▾", onClick = { open = !open }, modifier = Modifier.semantics { contentDescription = label }, enabled = enabled)
     }
   }
 }

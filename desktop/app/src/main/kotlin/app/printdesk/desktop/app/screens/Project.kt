@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -65,6 +66,8 @@ import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Tone
 import app.printdesk.desktop.app.ui.Type
 import app.printdesk.model.Material
+import app.printdesk.status.MachineStatus
+import app.printdesk.status.Machines
 import app.printdesk.model.OptionKind
 import app.printdesk.model.offered
 import app.printdesk.desktop.app.ui.Select
@@ -79,7 +82,11 @@ import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -123,8 +130,15 @@ data class ProjectScreen(val projectId: String) : Screen {
     val modelNote: String? = null,
     /** Reads what the job's printer has loaded, for the check before sending. */
     val look: suspend (SlicedJob) -> List<MachineLook>? = { null },
+    /** The machines there are; null while that is not known, or when the server has no such thing. */
+    val machines: Machines? = null,
+    /** What the machines of each printer last said, by printer id. A printer not here has not been read. */
+    val readings: Map<String, PrinterReading> = emptyMap(),
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
+
+  /** The machines of one printer as last read, and whether they are being read now. [problem] is why they could not be. */
+  data class PrinterReading(val reading: Boolean, val statuses: List<MachineStatus>? = null, val problem: String? = null)
 
   enum class Mode { Print, SetUp }
 
@@ -160,6 +174,9 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class Slice(val fresh: Boolean = false) : Event
     data class Send(val jobId: String) : Event
     data object Reload : Event
+    /** Read the machines of the run's printers again. */
+    data object ReadMachines : Event
+    data object OpenMachines : Event
     data object Back : Event
     data class Mode(val mode: ProjectScreen.Mode) : Event
     data class Pick(val part: Part) : Event
@@ -275,6 +292,35 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
+    // The list comes with the page and with Reload. It only says which machines there are, and contacts none.
+    var listed by remember { mutableStateOf<Pair<Int, Machines?>?>(null) }
+    LaunchedEffect(load) {
+      // Without it the page is as it was before there were machines.
+      val found = try { withContext(services.io) { session.machines.machines() } } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+      listed = load to found
+    }
+
+    // Reading connects to each machine, so it is done once for the printers in use, and again only when asked (D98).
+    var readings by remember { mutableStateOf(emptyMap<String, ProjectScreen.PrinterReading>()) }
+    var reread by remember { mutableIntStateOf(0) }
+    LaunchedEffect(load, reread) {
+      val machines = snapshotFlow { listed }.first { it?.first == load }?.second
+      if (machines == null || machines.statusUnavailable != null) { readings = emptyMap(); return@LaunchedEffect }
+      val using = snapshotFlow { resolution }.filterNotNull().first().jobs.mapNotNull { printers[it.name] ?: it.printer?.id }.toSet()
+      val reading = using.filter { id -> machines.machines.any { it.printerId == id } }
+      readings = reading.associateWith { ProjectScreen.PrinterReading(true, readings[it]?.statuses) }
+      for (id in reading) launch {
+        val result = try {
+          ProjectScreen.PrinterReading(false, runInterruptible(services.io) { session.api.machineStatuses(id) }.orEmpty())
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          ProjectScreen.PrinterReading(false, problem = e.message ?: "the server did not answer")
+        }
+        readings = readings + (id to result)
+      }
+    }
+
     // What would print, and its picture, follow the chosen colorway. A slice made for other colours no longer applies.
     LaunchedEffect(project, colorway, draft, picks, printers) {
       val current = project ?: return@LaunchedEffect
@@ -300,6 +346,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
           Command.Reload -> load++
           Command.Back -> navigator.pop()
           Command.Presets -> navigator.resetRoot(PresetsScreen)
+          Command.Machines -> navigator.resetRoot(MachinesScreen)
           Command.Primary -> services.chrome.act()
           Command.Disconnect -> {
             services.disconnect()
@@ -309,7 +356,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
-    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers, model, looking?.jobId, solid, modelNote, services::lookAtMachines) { event ->
+    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers, model, looking?.jobId, solid, modelNote, services::lookAtMachines, listed?.second, readings) { event ->
       when (event) {
         is ProjectScreen.Event.Model -> model = event.on
         is ProjectScreen.Event.ModelJob -> modelJob = event.jobId
@@ -358,6 +405,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         is ProjectScreen.Event.Colorway -> { colorway = event.id; picks = emptyMap() }
         ProjectScreen.Event.Back -> navigator.pop()
         ProjectScreen.Event.Reload -> load++
+        ProjectScreen.Event.ReadMachines -> reread++
+        ProjectScreen.Event.OpenMachines -> navigator.resetRoot(MachinesScreen)
         is ProjectScreen.Event.Slice -> {
           val current = project
           if (current != null && run !is ProjectScreen.Run.Slicing) {
@@ -505,15 +554,19 @@ private fun JobsTable(state: ProjectScreen.State) {
     // The job's name always keeps a readable width. When the rest would squeeze it, the hand-off's
     // label is shortened and the time and filament share a column.
     val tight = done && maxWidth - Space.l * 2 < NAME_MIN + PRINTER_WIDTH + TIME_WIDTH + FILAMENT_WIDTH + ACTION_WIDTH + Space.m * 4
-    JobRows(state, sliced, done, tight, onCheck = { checking = it })
+    // The machines have their own place under the jobs, which scroll above them.
+    Column(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+      JobRows(state, sliced, done, tight, Modifier.weight(1f, fill = false), onCheck = { checking = it })
+      RunMachines(state)
+    }
   }
 }
 
 @Composable
-private fun JobRows(state: ProjectScreen.State, sliced: Map<String, SlicedJob>, done: Boolean, tight: Boolean, onCheck: (SlicedJob) -> Unit) {
+private fun JobRows(state: ProjectScreen.State, sliced: Map<String, SlicedJob>, done: Boolean, tight: Boolean, modifier: Modifier, onCheck: (SlicedJob) -> Unit) {
   val actionWidth = if (tight) SHORT_ACTION_WIDTH else ACTION_WIDTH
   // With many jobs the tray scrolls and the picture above keeps its room.
-  Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m)) {
+  Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m)) {
     Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
       Text("JOB", Modifier.weight(1f), style = Type.label, maxLines = 1)
       Text("PRINTER", if (done) Modifier.width(PRINTER_WIDTH) else Modifier.weight(1f), style = Type.label)
@@ -530,31 +583,38 @@ private fun JobRows(state: ProjectScreen.State, sliced: Map<String, SlicedJob>, 
       Row(Modifier.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         Text(job.name, Modifier.weight(1f), style = Type.heading, maxLines = 1)
         val known = state.setup?.printers.orEmpty()
+        val on = state.printerOf(job)
         if (!done) {
-          Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            if (known.size > 1) {
-              // More than one printer: this job can be given one, in place of the server's pick.
-              val chosen = state.printers[job.name]
-              Select(
-                "Printer for ${job.name}", listOf<Pair<String?, String>>(null to (job.printer?.takeIf { chosen == null }?.name ?: "Let the server pick")) + known.map { it.id to it.name },
-                chosen, { state.eventSink(ProjectScreen.Event.Printer(job.name, it)) }, labelled = false,
-              )
-              Text(if (chosen == null) "picked for you" else "your pick", style = Type.muted, maxLines = 1)
-            } else {
-              Text(job.printer?.name ?: "none yet", style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+              if (known.size > 1) {
+                // More than one printer: this job can be given one, in place of the server's pick.
+                val chosen = state.printers[job.name]
+                Select(
+                  "Printer for ${job.name}", listOf<Pair<String?, String>>(null to (job.printer?.takeIf { chosen == null }?.name ?: "Let the server pick")) + known.map { it.id to it.name },
+                  chosen, { state.eventSink(ProjectScreen.Event.Printer(job.name, it)) }, labelled = false,
+                  detail = { id -> known.firstOrNull { it.id == id }?.let { state.machinesInMenu(it) } },
+                )
+                Text(if (chosen == null) "picked for you" else "your pick", style = Type.muted, maxLines = 1)
+              } else {
+                Text(job.printer?.name ?: "none yet", style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
+              }
             }
+            MachineNames(state, on)
           }
         } else {
-          Box(Modifier.width(PRINTER_WIDTH)) {
+          Column(Modifier.width(PRINTER_WIDTH), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (known.size > 1) {
               // Still to be changed after slicing: another printer puts the slice aside and asks for a new one.
               Select(
                 "Printer for ${job.name}", listOf<Pair<String?, String>>(null to "Let the server pick") + known.map { it.id to it.name },
                 state.printers[job.name] ?: job.printer?.id, { state.eventSink(ProjectScreen.Event.Printer(job.name, it)) }, labelled = false,
+                detail = { id -> known.firstOrNull { it.id == id }?.let { state.machinesInMenu(it) } },
               )
             } else {
               Text(job.printer?.name ?: "none yet", style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
             }
+            MachineNames(state, on)
           }
           TimeAndFilament(tight, made?.let { duration(it.printSeconds) } ?: "—", made?.let { grams(it.grams.sum()) } ?: "—", Type.mono)
           Box(Modifier.width(actionWidth), contentAlignment = Alignment.CenterEnd) {

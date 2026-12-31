@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import app.printdesk.desktop.app.screens.MachinesPresenter
+import app.printdesk.desktop.app.screens.MachinesScreen
+import app.printdesk.desktop.app.screens.MachinesUi
 import app.printdesk.desktop.app.screens.MaterialsPresenter
 import app.printdesk.desktop.app.screens.MaterialsScreen
 import app.printdesk.desktop.app.screens.MaterialsUi
@@ -92,6 +95,7 @@ interface AppGraph {
       presetsFor = { HttpPrintdeskApi(it.server, it.token) },
       materialsFor = { HttpPrintdeskApi(it.server, it.token) },
       editorFor = { HttpPrintdeskApi(it.server, it.token) },
+      machinesFor = { HttpPrintdeskApi(it.server, it.token) },
       library = { bambuStudioLibrary(home) },
       slicer = slicer,
       driver = driver,
@@ -119,6 +123,7 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       PresetsScreen -> PresetsPresenter(navigator, services)
       QueueScreen -> QueuePresenter(navigator, services)
       MaterialsScreen -> MaterialsPresenter(navigator, services)
+      MachinesScreen -> MachinesPresenter(navigator, services)
       else -> null
     }
   })
@@ -130,6 +135,7 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       PresetsScreen -> ui<PresetsScreen.State> { state, modifier -> PresetsUi(state, modifier) }
       QueueScreen -> ui<QueueScreen.State> { state, modifier -> QueueUi(state, modifier) }
       MaterialsScreen -> ui<MaterialsScreen.State> { state, modifier -> MaterialsUi(state, modifier) }
+      MachinesScreen -> ui<MachinesScreen.State> { state, modifier -> MachinesUi(state, modifier) }
       else -> null
     }
   })
@@ -224,6 +230,7 @@ private fun FrameWindowScope.AppMenu(services: Services) {
       Item("Reload", enabled = connected, shortcut = KeyShortcut(Key.R, meta = true), onClick = { services.commands.tryEmit(Command.Reload) })
       Item("Do the Main Action", enabled = connected, shortcut = KeyShortcut(Key.Enter, meta = true), onClick = { services.commands.tryEmit(Command.Primary) })
       Item("Presets", enabled = connected, shortcut = KeyShortcut(Key.P, meta = true, shift = true), onClick = { services.commands.tryEmit(Command.Presets) })
+      Item("Machines", enabled = connected, shortcut = KeyShortcut(Key.M, meta = true, shift = true), onClick = { services.commands.tryEmit(Command.Machines) })
       Item("Back to Projects", enabled = connected, shortcut = KeyShortcut(Key.LeftBracket, meta = true), onClick = { services.commands.tryEmit(Command.Back) })
     }
   }

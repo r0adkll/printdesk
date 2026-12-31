@@ -1109,3 +1109,35 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - "Loaded" means the same plastic in a close color (D96): a matte black
     counts for a plain one, and nothing is said of how much is left.
   - Not tried against a real machine.
+- **D98. The desktop app names the machines wherever a printer is chosen, and
+  has its own Machines screen** (2026-12-31, owner asked for it to be more
+  obvious which machines are set up when slicing or choosing a printer). Adds
+  to D83, D96 and D97.
+  - A job's printer picker lists each printer with its machines, by name or
+    how many when the names are too long, and says so when it has none. The
+    job's row says the same under its printer, before and after slicing.
+    Choosing is still of a printer (D83); the machine is chosen in Bambu
+    Connect.
+  - Under the jobs, each printer the run uses has a line with its machines and
+    a few words on each: idle, printing and how far, or could not be read.
+    When none of them has a machine, one line leads to the Machines screen.
+  - It informs only. Slicing neither waits for it nor depends on it, and a
+    server from before machines leaves the page as it was.
+  - Machines is a place in the sidebar, with what the web page does: the list
+    under each printer with state and spools, and adding, testing, changing
+    and deleting. A machine's serial is not changed there: another serial is
+    another machine (D96), so it is added as one.
+  - Listing machines contacts none. The project page has the printers of the
+    run read once when it opens, and again on Reload or Refresh. A printer
+    chosen after that says it was not read yet, until asked. The Machines
+    screen reads every machine when it opens and on Reload, one on its
+    Refresh, and one just saved. Nothing is read by a clock, since some
+    printers allow few connections. The time of the reading is shown.
+  - The access code is held only by the open form, and goes when that closes.
+    Secret fields are also left out of what the app saves of a screen, and
+    describe themselves to other software as dots.
+  - The check before sending (D97) now says that machines are added under
+    Machines, not in the web app.
+  - The owner has read three real machines through the server, a P2S and two
+    P1S, in their normal cloud-connected mode. These screens were only tried
+    against stand-ins in the tests.
