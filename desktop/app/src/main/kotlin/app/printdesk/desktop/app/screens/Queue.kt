@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import app.printdesk.desktop.SliceChanged
 import app.printdesk.desktop.SliceUsage
+import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.clearSlices
 import app.printdesk.desktop.sliceUsage
 import app.printdesk.desktop.app.ui.Card
@@ -144,7 +145,7 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
 }
 
 private fun megabytes(bytes: Long) = if (bytes < 1_000_000) "${(bytes + 999) / 1000} KB" else "%.1f MB".format(java.util.Locale.ROOT, bytes / 1_000_000.0)
-private fun grams(value: Double) = "%.1f g".format(java.util.Locale.ROOT, value)
+internal fun grams(value: Double) = "%.1f g".format(java.util.Locale.ROOT, value)
 
 /**
  * The queue: sliced jobs waiting to be handed over, a run at a time, with what to load for each
@@ -154,6 +155,11 @@ private fun grams(value: Double) = "%.1f g".format(java.util.Locale.ROOT, value)
 fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
   val sent = state.jobs.count { it.sent }
   val sink = state.eventSink
+  // The slice whose check is open. It closes by itself if the job leaves the queue.
+  var checking by remember { mutableStateOf<SlicedJob?>(null) }
+  state.jobs.firstOrNull { it.sliced === checking }?.let { item ->
+    PreflightDialog(item.sliced, state.driverName, onSend = { checking = null; sink(QueueScreen.Event.Send(item)) }, onClose = { checking = null })
+  }
   Toolbar("Queue", note = if (state.jobs.isEmpty()) null else "${state.jobs.size - sent} to send", action = if (sent > 0) "Clear ${count(sent, "sent job")}" else null, onAction = { sink(QueueScreen.Event.ClearSent) })
   Column(modifier.fillMaxSize()) {
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.l)) {
@@ -174,7 +180,7 @@ fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
           }
           for (item in items) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.border))
-            QueueRow(item, state)
+            QueueRow(item, state, onCheck = { checking = item.sliced })
           }
         }
       }
@@ -194,7 +200,7 @@ fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
 
 /** One job: what it is, what to load for it, and what can be done with it. */
 @Composable
-private fun QueueRow(item: QueuedJob, state: QueueScreen.State) {
+private fun QueueRow(item: QueuedJob, state: QueueScreen.State, onCheck: () -> Unit) {
   val sink = state.eventSink
   val job = item.sliced.job
   Row(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -224,7 +230,7 @@ private fun QueueRow(item: QueuedJob, state: QueueScreen.State) {
       if (state.sending === item) {
         Button("Opening ${state.driverName}…", {}, enabled = false)
       } else {
-        Button(if (item.sent) "Open again" else "Open in ${state.driverName}", { sink(QueueScreen.Event.Send(item)) }, kind = if (item.sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
+        Button(if (item.sent) "Open again" else "Open in ${state.driverName}", { if (item.sent) sink(QueueScreen.Event.Send(item)) else onCheck() }, kind = if (item.sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
       }
     }
   }

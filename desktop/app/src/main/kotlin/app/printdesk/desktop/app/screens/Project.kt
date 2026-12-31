@@ -492,6 +492,11 @@ private fun JobsTable(state: ProjectScreen.State) {
   // Before slicing there is a job and its printer to see and choose, so those two share the width.
   // Once sliced, the printer is settled and the room goes to time, filament and the hand-off.
   val done = sliced.isNotEmpty()
+  // The slice whose check is open. It closes by itself if that slice is put aside.
+  var checking by remember { mutableStateOf<SlicedJob?>(null) }
+  sliced.values.firstOrNull { it === checking }?.let { made ->
+    PreflightDialog(made, state.driverName, onSend = { checking = null; state.eventSink(ProjectScreen.Event.Send(made.job.jobId)) }, onClose = { checking = null })
+  }
   // With many jobs the tray scrolls and the picture above keeps its room.
   Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m)) {
     Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -545,7 +550,7 @@ private fun JobsTable(state: ProjectScreen.State) {
               if (state.sending == job.jobId) {
                 Button("Opening ${state.driverName}…", {}, enabled = false)
               } else {
-                Button(if (sent) "Open again" else "Open in ${state.driverName}", { state.eventSink(ProjectScreen.Event.Send(job.jobId)) }, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
+                Button(if (sent) "Open again" else "Open in ${state.driverName}", { if (sent) state.eventSink(ProjectScreen.Event.Send(job.jobId)) else checking = made }, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
               }
             }
           }
