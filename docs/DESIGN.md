@@ -423,6 +423,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Not verified: `--send` was not run, so what Bambu Connect shows for
     these files is still unconfirmed (OQ3), and nothing sliced this way has
     been printed (OQ4).
+  - Since printed: see OQ4 (2026-12-31).
 - **D58. The licence is AGPL-3.0** (2026-12-29, owner's decision). Settles
   the licence half of OQ2: code may now be ported from Bambu Studio and
   Orca Slicer, which are AGPL-3.0, with its origin noted in the file.
@@ -579,6 +580,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     passes while the slicer runs. While a send waits, its button says so.
   - Still unknown: whether the loaded file shows its filaments and lets
     the right printer be chosen, and whether it prints (OQ4).
+  - Since printed: see OQ4 (2026-12-31).
 - **D69. The Presets screen is a printer at a time, and nothing is sent
   before a review** (2026-12-30, owner's request after finding the first
   screen hard to use; drawn on the design canvas first). Replaces the

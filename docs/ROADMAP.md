@@ -184,9 +184,9 @@ Milestone 3 progress:
   colors added a line at a time from the slicer's list (D71).
 - The Bambu Connect hand-off loads the file, once Bambu Connect has been
   given 8 seconds to start (D68; OQ3 answered as far as "the file shows").
-- Next: the owner sets up a project on the real server, slices it from
-  the desktop app and prints it. Nothing has been printed yet (OQ4), and
-  what Bambu Connect offers for the file (filaments, printer) is unseen.
+- Done (2026-12-31): the owner sliced a project from the desktop app and
+  printed it on a P2S through Bambu Connect. The print came out right (OQ4),
+  and Bambu Connect showed the right filaments and printer.
 - Still open from milestone 1: Metro wiring in place of the hand-built
   graph on the server (D39); a home in the model for project-level process
   overrides found at import (for example `enable_prime_tower`).
@@ -212,7 +212,8 @@ preflight, slice, hand off to Bambu Connect, cache results.
   inserts served from the cache.
 
 Spikes, first: OQ1 (desktop UI toolkit, one day), OQ3 (what Connect shows),
-OQ4 (a command-line-sliced file prints correctly), OQ2 finished (computed purge
+OQ4 finished (a desktop-sliced file printed correctly on a P2S, 2026-12-31),
+OQ2 finished (computed purge
 matrix matches Studio's for known pairs).
 
 ## Milestone 4: Printers
