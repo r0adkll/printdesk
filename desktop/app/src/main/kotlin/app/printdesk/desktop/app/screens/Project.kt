@@ -83,7 +83,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * One project, in two modes. Print: choose a colorway, see what would print, slice it, and hand the
- * result to the printer app. Set up: what each slot is printed in, each job's recipe, the colorways (D77).
+ * result to the printer app. Configure: what each slot is printed in, each job's recipe, the colorways (D77).
  */
 data class ProjectScreen(val projectId: String) : Screen {
   data class State(
@@ -433,7 +433,7 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
   }
   Column(modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-      Segments(listOf(ProjectScreen.Mode.Print to "Print", ProjectScreen.Mode.SetUp to "Set up"), state.mode) { state.eventSink(ProjectScreen.Event.Mode(it)) }
+      Segments(listOf(ProjectScreen.Mode.Print to "Print", ProjectScreen.Mode.SetUp to "Configure"), state.mode) { state.eventSink(ProjectScreen.Event.Mode(it)) }
       Text(if (state.mode == ProjectScreen.Mode.Print) "Start from a colorway, change the variant or a color for this run, then slice." else "Slots, jobs and colorways. Changes are saved as you make them.", style = Type.muted, maxLines = 1)
     }
     Divider()
@@ -630,7 +630,7 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
     if (resolution.ready) {
       if (sliced == null) Notice(listOf("Ready to print", "Every job has a printer, a recipe and a material for each color."), Tone.Good)
     } else {
-      Notice(listOf("Not ready to print. Still to set up, under Set up:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
+      Notice(listOf("Not ready to print. Still to set up, under Configure:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
     }
   }
 }

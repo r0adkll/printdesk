@@ -654,7 +654,7 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Set up").performClick()
+    onNodeWithText("Configure").performClick()
     waitForIdle()
   }
 
@@ -842,7 +842,7 @@ class AppTest {
     onNodeWithText("Print").performClick()
     waitForIdle()
     onNodeWithContentDescription("Colorway: Royal").assertIsSelected()
-    onNodeWithText("Set up").performClick()
+    onNodeWithText("Configure").performClick()
     waitForIdle()
     onNodeWithContentDescription("Colorway Royal").performClick()
     waitForIdle()
