@@ -29,6 +29,14 @@ export type Recipe = Schemas["Recipe"];
 export type ResolvedJob = Schemas["ResolvedJob"];
 export type ApiToken = Schemas["ApiToken"];
 export type CreatedToken = Schemas["CreatedToken"];
+export type Machine = Schemas["Machine"];
+export type Machines = Schemas["Machines"];
+export type SaveMachine = Schemas["SaveMachine"];
+export type TestMachine = Schemas["TestMachine"];
+export type MachineTest = Schemas["MachineTest"];
+export type MachineStatus = Schemas["MachineStatus"];
+export type PrinterState = Schemas["PrinterState"];
+export type Tray = Schemas["Tray"];
 export type CatalogStatus = Schemas["CatalogStatus"];
 export type CatalogBrand = Schemas["CatalogBrand"];
 export type CatalogType = Schemas["CatalogType"];
@@ -38,7 +46,8 @@ export type AddedCatalogColors = Schemas["AddedCatalogColors"];
 
 /** The server said no. `message` is its own explanation, written to be shown as it is. */
 export class ApiFailure extends Error {
-  constructor(public status: number, message: string) {
+  /** `body` is everything the server said, for refusals that carry more than a sentence. */
+  constructor(public status: number, message: string, public body?: unknown) {
     super(message);
   }
 }
@@ -58,12 +67,14 @@ async function send(method: string, path: string, body?: BodyInit, contentType?:
   const response = await fetch(path, { method, headers, body, credentials: "same-origin" });
   if (!response.ok) {
     let message = `The server answered ${response.status}.`;
+    let answer: unknown;
     try {
-      message = (await response.json()).error ?? message;
+      answer = await response.json();
+      message = (answer as { error?: string }).error ?? message;
     } catch {
       // not JSON; keep the generic message
     }
-    throw new ApiFailure(response.status, message);
+    throw new ApiFailure(response.status, message, answer);
   }
   return response;
 }
@@ -118,6 +129,12 @@ export const api = {
   printers: () => json<Printer[]>("GET", `${v1}/printers`),
   savePrinter: (id: string | null, printer: { name: string; model: string; machinePreset: string | null }) =>
     json<Printer>(id ? "PUT" : "POST", `${v1}/printers${id ? `/${id}` : ""}`, printer),
+  // Machines: the physical printers on the network (D96).
+  machines: () => json<Machines>("GET", `${v1}/machines`),
+  testMachine: (machine: TestMachine) => json<MachineTest>("POST", `${v1}/machines/test`, machine),
+  saveMachine: (id: string | null, machine: SaveMachine) => json<Machine>(id ? "PUT" : "POST", `${v1}/machines${id ? `/${id}` : ""}`, machine),
+  deleteMachine: (id: string) => json<void>("DELETE", `${v1}/machines/${id}`),
+  machineStatus: (id: string) => json<MachineStatus>("GET", `${v1}/machines/${id}/status`),
   presets: () => json<Preset[]>("GET", `${v1}/presets`),
   saveJobRecipes: (projectId: string, jobs: Record<string, string>) => json<Project>("PUT", `${v1}/projects/${projectId}/recipes`, { jobs }),
   addVersion: (projectId: string, draftId: string, slots: SlotChoice[], jobs: JobChoice[]) =>
