@@ -1011,3 +1011,29 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - `favicon-32.png` and `apple-touch-icon.png` (180px, square corners, opaque,
     as iOS rounds it) sit beside it. Remake them with `rsvg-convert` when the
     art changes.
+- **D95. The server reads printer status over the local network, and never
+  writes** (2026-12-31, owner's choices). Builds the first step of D23.
+  - Status is read by the server from the printer's own MQTT service (TCP
+    8883), signed in with the printer's LAN access code. The only message ever
+    published asks for the full state, at most once per reading. If the
+    printer hangs up over it, a second connection only listens.
+  - The pre-print check (D90) will be informed by status. Status never ticks a
+    filament and never blocks sending. Changes D23, which had the manual check
+    only until status existed.
+  - No printer changes mode for this (D21 stands). A printer that will not
+    give status as it is set up today stays manual. Whether the owner's
+    printers do is not known yet.
+  - This step is the reader of reports (`shared/status`), the connection, and
+    `printdesk printer-probe`, which the owner runs to find out. Nothing is
+    stored, no printer is configured, and the running server connects to none.
+  - The access code is typed at a prompt or taken from the environment, never
+    an argument. Where the server will keep access codes is still to be
+    decided.
+  - Only TLS 1.2 is offered, as some firmware never answers a client that
+    offers 1.3. The certificate must name the printer's serial, but who issued
+    it is not checked, so something on the network that knew the serial could
+    pose as the printer and be given the access code. The probe shows the
+    certificate's fingerprint so that it can be pinned before codes are kept.
+  - The MQTT client is HiveMQ's (Apache-2.0). It cannot be told to send the
+    serial as the TLS server name, so none is sent.
+  - Tested only against a stand-in printer in the tests, not a real one.

@@ -23,8 +23,10 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   print options) -> outcome`. Implemented by the Bambu Connect hand-off
   (desktop only). The direct LAN driver is implemented against a simulator and
   disabled [D25].
-- **Printer status** [D23]: `observe(printer) -> state, loaded filaments`.
-  Optional; nothing in version 1 may require it.
+- **Printer status** [D23, D95]: `observe(printer) -> state, loaded filaments`.
+  Optional; nothing in version 1 may require it. It informs the pre-print
+  check and never ticks or blocks it. So far there is one timed reading,
+  `PrinterStatusSource.read`, on the server, used only by `printer-probe`.
 - **Platform services** on the desktop [D36]: slicer location, Bambu Studio
   preset folder, Connect launch.
 - **Shopkeep** [D16, D27]: nothing in the model may assume it exists.
@@ -98,6 +100,7 @@ shared/model        domain types, API contract (kotlinx.serialization)
 shared/api-client   handwritten Ktor client
 shared/threemf      read, strip, rewrite 3mf
 shared/presets      flatten, diff, flavor handling
+shared/status       printer report parsing and merging [D95]
 shared/purge        purge matrix calculation
 shared/preview      flat layered preview rendering
 shared/engine       slicer-engine interface

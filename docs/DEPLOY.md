@@ -97,6 +97,55 @@ where you choose the printer and start it. A job sliced before is not
 sliced again while its file, presets and colors are unchanged; `--fresh`
 slices it again anyway.
 
+## Probing a printer
+
+Finds out whether a printer lets the server read its status (D95). It
+listens, asks once for the printer's full state, and prints what came back.
+It changes nothing on the printer and stores nothing.
+
+The server must be able to reach the printer on TCP port 8883. If the
+printers are on their own network, that takes a firewall rule from the
+server to each printer; nothing needs to be opened the other way.
+
+You need the printer's address, its serial number and its LAN access code,
+all shown on the printer's screen. Run it where the server runs:
+
+```
+podman exec -it printdesk /opt/printdesk/bin/printdesk printer-probe \
+  --host 192.0.2.10 --serial 01P00A000000000
+```
+
+It asks for the access code and does not show it as you type. `-it` is what
+lets it ask. Without a terminal, put the code in the environment variable
+`PRINTDESK_PRINTER_CODE`; it is never an argument, since other programs can
+see those.
+
+- `--seconds 60` listens for longer than the usual 20.
+- `--save /tmp/reports.jsonl` also writes the messages to a new file, one per
+  line, with serial numbers, spool tags and network addresses replaced.
+  Names of print jobs are kept. Look it over before sharing it. Fetch it with
+  `podman cp printdesk:/tmp/reports.jsonl .`.
+
+It ends with "status can be read" and what the printer said, or with one of
+these:
+
+| It says | It means |
+|---|---|
+| There is no address for the name | The name is wrong, or the container cannot look it up. Use the address. |
+| Could not reach port 8883 | The printer is off, the address is wrong, or a firewall drops the connection. |
+| Connection refused | Something is at that address but does not listen on 8883, or a firewall turned the connection away. |
+| No secure connection could be made | The port is open but the TLS handshake failed. It may not be a printer. |
+| The certificate is for another serial | The address belongs to another printer, or the serial has a typo. The code was not sent. |
+| The printer refused the access code | The code is wrong, or was changed on the printer. |
+| The printer did not answer the sign-in, or refused it for another reason | It may be busy, or have too many connections. Try again. |
+| Refused to send its reports, or never agreed to | The sign-in worked but reading did not. |
+| Sent no report within the time | Signed in, but nothing came. Try `--seconds 60`. |
+| Closed the connection when asked for its full state | It may refuse requests unless it is in Developer Mode. The probe has already tried again by only listening. |
+| Closed the connection before sending a report | It dropped out for another reason. Try again. |
+
+**No real printer has been probed yet.** A printer that will not give its
+status is left as it is; no printer changes mode for this.
+
 ## Building a signed desktop app
 
 The desktop app is built without a Developer ID signature unless the Mac

@@ -27,6 +27,7 @@ application {
 
 dependencies {
   implementation(projects.shared.model)
+  implementation(projects.shared.status)
   implementation(projects.shared.threemf)
 
   implementation(libs.kotlinx.coroutines.core)
@@ -42,6 +43,7 @@ dependencies {
   implementation(libs.ktor.client.cio)
   implementation(libs.sqldelight.sqlite.driver)
   implementation(libs.sqlite.jdbc)
+  implementation(libs.hivemq.mqtt.client)
   runtimeOnly(libs.logback.classic)
 
   testImplementation(kotlin("test"))

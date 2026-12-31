@@ -6,6 +6,7 @@ ktor = "3.6.2"
 sqldelight = "2.4.1"
 sqlite-jdbc = "3.53.4.0"
 logback = "1.6.5"
+hivemq-mqtt = "1.4.2"
 
 compose = "1.13.0"
 compose-unstyled = "2.11.0"
@@ -49,6 +50,7 @@ sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", versi
 sqldelight-dialect-sqlite = { module = "app.cash.sqldelight:sqlite-3-38-dialect", version.ref = "sqldelight" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite-jdbc" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+hivemq-mqtt-client = { module = "com.hivemq:hivemq-mqtt-client", version.ref = "hivemq-mqtt" }
 
 [bundles]
 test-common = ["kotlin-test", "assertk"]
