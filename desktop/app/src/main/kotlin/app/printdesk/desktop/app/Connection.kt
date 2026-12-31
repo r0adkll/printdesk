@@ -9,6 +9,9 @@ import kotlinx.serialization.json.Json
 /** Where the server is and the API token for it. */
 data class Connection(val server: String, val token: String)
 
+/** The vault would not delete the token, so it is still in there. [reason] is what the vault said, if anything. */
+class TokenLeft(val reason: String?)
+
 /**
  * Remembers the connection between launches (D62, D91). The server's address is in [file] and the
  * token in [vault], under that address. Without a vault, as on a computer with no Keychain, the
@@ -49,10 +52,14 @@ class ConnectionStore(private val file: File, private val vault: TokenVault?) {
     if (before != null && before != connection.server) runCatching { vault.delete(before) }
   }
 
-  /** The file goes even if the vault refuses, so that disconnecting always disconnects. */
-  fun forget() {
-    server()?.let { server -> runCatching { vault?.delete(server) } }
+  /**
+   * The file goes even if the vault refuses, so that disconnecting always disconnects. Returns null
+   * unless the vault refused, leaving the token behind.
+   */
+  fun forget(): TokenLeft? {
+    val refusal = server()?.let { server -> runCatching { vault?.delete(server) }.exceptionOrNull() }
     file.delete()
+    return refusal?.let { TokenLeft(it.message) }
   }
 
   /** Moves a token out of the file. The file is left as it is, to try again next launch, unless the vault is seen to have the token. */

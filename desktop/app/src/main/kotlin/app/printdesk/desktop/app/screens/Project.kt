@@ -299,8 +299,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
           Command.Presets -> navigator.resetRoot(PresetsScreen)
           Command.Primary -> services.chrome.act()
           Command.Disconnect -> {
-            withContext(services.io) { services.store.forget() }
-            services.session = null
+            services.disconnect()
             navigator.resetRoot(ConnectScreen)
           }
         }

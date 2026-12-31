@@ -19,6 +19,7 @@ import app.printdesk.model.Project
 import java.io.File
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.withContext
 
 /** A sliced job and where it came from. */
 data class QueuedJob(val projectId: String, val project: String, val colorway: String?, val sliced: SlicedJob, val sent: Boolean)
@@ -48,6 +49,19 @@ class Services(
   val io: CoroutineContext,
 ) {
   var session: Session? by mutableStateOf(null)
+
+  /** What the Connect screen has to warn of after a disconnect, until there is a connection again. */
+  var disconnectWarning: String? by mutableStateOf(null)
+
+  /** Forgets the connection and ends the session. The screen that calls this then goes to Connect. */
+  suspend fun disconnect() {
+    val left = withContext(io) { store.forget() }
+    disconnectWarning = left?.let {
+      "Disconnected, but the API token could not be removed from the macOS Keychain. Remove it in Keychain Access: search for Printdesk." +
+        it.reason?.let { reason -> " The reason given: $reason" }.orEmpty()
+    }
+    session = null
+  }
 
   /** One line for the status bar about the slicer, found once in the background. */
   var slicerNote: String by mutableStateOf("Looking for Bambu Studio…")

@@ -380,7 +380,31 @@ class AppTest {
     waitForIdle()
 
     onNodeWithText("Connect to Printdesk").assertExists()
+    onNodeWithText("could not be removed", substring = true).assertDoesNotExist()
     assertNull(services.store.load())
+  }
+
+  @Test
+  fun `a token the vault will not delete is warned of after disconnecting, until there is a connection again`() = runComposeUiTest {
+    val vault = FakeVault()
+    val services = services(FakeServer(), vault = vault)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    vault.refuseDelete = "the macOS Keychain did not delete the API token: User interaction is not allowed."
+    start(services)
+
+    onNodeWithText("Disconnect").performClick()
+    waitForIdle()
+
+    val warning = "Disconnected, but the API token could not be removed from the macOS Keychain. Remove it in Keychain Access: search for Printdesk."
+    onNodeWithText("Connect to Printdesk").assertExists()
+    onNodeWithText("$warning The reason given: ${vault.refuseDelete}").assertExists()
+    assertNull(services.session)
+    assertEquals(false, File(root, "connection.json").exists())
+    shot("2-connect-token-left")
+
+    connect()
+    onNodeWithContentDescription("Open Pocket Case").assertExists()
+    assertNull(services.disconnectWarning)
   }
 
   @Test

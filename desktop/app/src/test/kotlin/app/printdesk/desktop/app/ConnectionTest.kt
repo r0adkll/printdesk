@@ -17,11 +17,13 @@ internal class FakeVault : TokenVault {
   var refuse: String? = null
   /** True when a token written comes back as something else. */
   var garbles = false
+  /** Why deleting alone fails, when it should. */
+  var refuseDelete: String? = null
 
   private fun check() { refuse?.let { throw KeychainRefusal(it) } }
   override fun read(server: String): String? { check(); return tokens[server] }
   override fun write(server: String, token: String) { check(); tokens[server] = if (garbles) "$token?" else token }
-  override fun delete(server: String) { check(); tokens.remove(server) }
+  override fun delete(server: String) { check(); refuseDelete?.let { throw KeychainRefusal(it) }; tokens.remove(server) }
 }
 
 /** Where the connection and its token are kept (D91). Nothing here touches a real Keychain. */
@@ -88,11 +90,22 @@ class ConnectionTest {
   @Test
   fun `forgetting removes the token and the file`() {
     store.save(connection)
-    store.forget()
+    assertNull(store.forget())
 
     assertFalse(file.exists())
     assertTrue(vault.tokens.isEmpty())
     assertNull(store.load())
+  }
+
+  @Test
+  fun `a vault that refuses to delete still loses the file, and the refusal is reported`() {
+    store.save(connection)
+    vault.refuseDelete = "locked"
+
+    assertEquals("locked", store.forget()?.reason)
+    assertFalse(file.exists())
+    assertNull(store.load())
+    assertEquals("pd_secret", vault.tokens["https://printdesk.test"])
   }
 
   @Test

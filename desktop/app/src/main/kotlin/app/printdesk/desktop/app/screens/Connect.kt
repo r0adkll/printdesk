@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 
 /** Asks where the server is and for a token, and checks them before going on. */
 data object ConnectScreen : Screen {
-  data class State(val server: String, val token: String, val busy: Boolean, val error: String?, val eventSink: (Event) -> Unit) : CircuitUiState
+  data class State(val server: String, val token: String, val busy: Boolean, val error: String?, val warning: String?, val eventSink: (Event) -> Unit) : CircuitUiState
 
   sealed interface Event : CircuitUiEvent {
     data class Server(val value: String) : Event
@@ -56,7 +56,7 @@ class ConnectPresenter(private val navigator: Navigator, private val services: S
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    return ConnectScreen.State(server, token, busy, error) { event ->
+    return ConnectScreen.State(server, token, busy, error, services.disconnectWarning) { event ->
       when (event) {
         is ConnectScreen.Event.Server -> server = event.value
         is ConnectScreen.Event.Token -> token = event.value
@@ -95,6 +95,7 @@ class ConnectPresenter(private val navigator: Navigator, private val services: S
                 if (unsaved != null) {
                   error = unsaved
                 } else {
+                  services.disconnectWarning = null
                   services.session = opened
                   navigator.resetRoot(ProjectsScreen)
                 }
@@ -117,6 +118,7 @@ fun ConnectUi(state: ConnectScreen.State, modifier: Modifier = Modifier) {
         Text("This app slices and sends prints. Projects, colors and settings live on your server.", style = Type.muted)
         Field("Server address", state.server, { state.eventSink(ConnectScreen.Event.Server(it)) }, placeholder = "https://printdesk.example.com")
         Field("API token", state.token, { state.eventSink(ConnectScreen.Event.Token(it)) }, secret = true)
+        state.warning?.let { Notice(listOf(it), Tone.Warning) }
         state.error?.let { Notice(listOf(it), Tone.Bad) }
         Button(if (state.busy) "Connecting…" else "Connect", { state.eventSink(ConnectScreen.Event.Connect) }, kind = ButtonKind.Primary, enabled = !state.busy)
       }
