@@ -615,6 +615,49 @@ class AppTest {
   }
 
   @Test
+  fun `the queue and a project's run choices are there at the next launch, for the same server only`() = runComposeUiTest {
+    val server = FakeServer()
+    val presets = FakePresets()
+    presets.printers += listOf(p2s, Printer("p1s", "P1S", "Bambu Lab P1S", "m2"))
+    val services = services(server, presets = presets)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Colorway: Royal").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Printer for Inserts").performClick()
+    waitForIdle()
+    onNodeWithText("P1S").performClick()
+    waitForIdle()
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onAllNodesWithTextCompat("Open in Bambu Connect")[0].performClick()
+    waitForIdle()
+    // The stand-in slicer writes no files; a real one would have left these.
+    services.queue.forEach { it.sliced.file.apply { parentFile.mkdirs(); writeText("gcode") } }
+
+    // The app, started again on the same folders.
+    val again = services(server, presets = presets)
+    again.session = again.open(Connection("https://printdesk.test", "pd_good"))
+    assertEquals(listOf("Inserts" to true, "Case and lid" to false), again.queue.map { it.sliced.job.jobName to it.sent })
+    assertEquals(listOf("Royal", "Royal"), again.queue.map { it.colorway })
+    assertEquals(RunChoices(colorway = "cw1", printers = mapOf("Inserts" to "p1s")), again.runChoices["p1"])
+
+    // A job whose sliced file is gone is not brought back; and another server sees none of it.
+    again.queue.first().sliced.file.delete()
+    val later = services(server, presets = presets)
+    later.open(Connection("https://printdesk.test", "pd_good"))
+    assertEquals(listOf("Case and lid"), later.queue.map { it.sliced.job.jobName })
+    val elsewhere = services(server, presets = presets)
+    elsewhere.open(Connection("https://other.test", "pd_good"))
+    assertEquals(0, elsewhere.queue.size)
+    assertEquals(emptyMap(), elsewhere.runChoices.toMap())
+  }
+
+  @Test
   fun `old slices are counted and cleared, but never one a queued job uses, and a project can be sliced anew`() = runComposeUiTest {
     val server = FakeServer()
     val services = services(server)

@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -150,6 +151,10 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
         e.message ?: "Bambu Studio was not found"
       }
     }
+  }
+  // The queue and the run choices are written down whenever they change, to be there at the next launch.
+  LaunchedEffect(Unit) {
+    snapshotFlow { services.queue.toList() to services.runChoices.toMap() }.collect { withContext(services.io) { services.keep() } }
   }
   CompositionLocalProvider(LocalChrome provides services.chrome) {
     CircuitCompositionLocals(circuit) {

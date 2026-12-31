@@ -932,3 +932,15 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - A slice still running when a choice changes is not shown as the new
     choice's result. What it made is in the queue under what it was
     asked for.
+- **D89. The queue and the run choices are kept between launches**
+  (2026-12-31). Changes D82 and D88, which kept them only while the app
+  ran.
+  - They are written, whenever they change, to one file beside the sliced
+    files they are about, in the app's cache folder.
+  - What is kept belongs to one server's address; connected to another,
+    none of it is shown.
+  - At launch a queued job comes back only if its sliced file is still
+    there. Whether the file is still the slice is checked when it is
+    sent, as always (D87).
+  - Clearing the cache folder clears the queue with it, which is right:
+    the files it pointed at are gone.
