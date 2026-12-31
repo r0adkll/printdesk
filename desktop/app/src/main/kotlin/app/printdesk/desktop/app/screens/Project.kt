@@ -49,6 +49,7 @@ import app.printdesk.desktop.toggleMaterial
 import app.printdesk.desktop.withDefault
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.app.Command
+import app.printdesk.desktop.app.RunChoices
 import app.printdesk.desktop.app.Services
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
@@ -176,7 +177,11 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
   override fun present(): ProjectScreen.State {
     val session = services.session ?: return ProjectScreen.State(null, null, null, null, ProjectScreen.Run.Idle, emptySet(), null, services.driver.name, "Not connected.") {}
     var project by remember { mutableStateOf<Project?>(null) }
-    var colorway by remember { mutableStateOf<String?>(null) }
+    // The run starts as it was last left for this project, in this sitting.
+    val left = remember { services.runChoices[screen.projectId] ?: RunChoices() }
+    var colorway by remember { mutableStateOf(left.colorway) }
+    // Counts every change to what would be sliced, so that a slice still running for the old choices is not shown as the new ones'.
+    var asked by remember { mutableIntStateOf(0) }
     var resolution by remember { mutableStateOf<Resolution?>(null) }
     var picture by remember { mutableStateOf<Picture?>(null) }
     var run by remember { mutableStateOf<ProjectScreen.Run>(ProjectScreen.Run.Idle) }
@@ -190,8 +195,9 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     var refusal by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf<Map<String, String>?>(null) }
-    var picks by remember { mutableStateOf(emptyMap<String, String>()) }
-    var printers by remember { mutableStateOf(emptyMap<String, String>()) }
+    var picks by remember { mutableStateOf(left.picks) }
+    var printers by remember { mutableStateOf(left.printers) }
+    LaunchedEffect(colorway, picks, printers) { services.runChoices[screen.projectId] = RunChoices(colorway, picks, printers) }
     var model by remember { mutableStateOf(false) }
     var modelJob by remember { mutableStateOf<String?>(null) }
     var solid by remember { mutableStateOf<Solid?>(null) }
@@ -269,6 +275,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       val current = project ?: return@LaunchedEffect
       run = ProjectScreen.Run.Idle
       sent = emptySet()
+      asked++
       // An answer for an option the project no longer has is dropped.
       val own = picks.filterKeys { name -> current.options.any { it.name == name } }
       if (own != picks) { picks = own; return@LaunchedEffect }
@@ -355,11 +362,12 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
             sent = emptySet()
             // The printer app takes a while to be ready for a file; let it start while the slicer works.
             scope.launch { withContext(services.io) { runCatching { services.driver.prepare() } } }
+            val mine = asked
             scope.launch {
-              run = try {
+              val result = try {
                 val own = picks
                 val on = printers
-                val jobs = withContext(services.io) { services.dispatcher(session, event.fresh).prepare(current, chosen, choices = own, printers = on) { run = ProjectScreen.Run.Slicing(it) } }
+                val jobs = withContext(services.io) { services.dispatcher(session, event.fresh).prepare(current, chosen, choices = own, printers = on) { if (asked == mine) run = ProjectScreen.Run.Slicing(it) } }
                 // The queue says what was asked for: the colorway, then this run's own answers.
                 val asked = listOfNotNull(chosen?.name) + own.map { (option, value) -> setup?.colors?.firstOrNull { it.id == value && current.options.any { o -> o.name == option && o.kind == OptionKind.COLOR } }?.name ?: value }
                 services.enqueue(current, asked.joinToString(" · ").ifEmpty { null }, jobs)
@@ -369,6 +377,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
               } catch (e: Exception) {
                 ProjectScreen.Run.Failed(listOf(e.message ?: "Slicing failed."))
               }
+              // Shown only if nothing was changed meanwhile; what was sliced is in the queue either way.
+              if (asked == mine) run = result
             }
           }
         }
@@ -516,7 +526,17 @@ private fun JobsTable(state: ProjectScreen.State) {
             }
           }
         } else {
-          Text(job.printer?.name ?: "none yet", Modifier.width(PRINTER_WIDTH), style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
+          Box(Modifier.width(PRINTER_WIDTH)) {
+            if (known.size > 1) {
+              // Still to be changed after slicing: another printer puts the slice aside and asks for a new one.
+              Select(
+                "Printer for ${job.name}", listOf<Pair<String?, String>>(null to "Let the server pick") + known.map { it.id to it.name },
+                state.printers[job.name] ?: job.printer?.id, { state.eventSink(ProjectScreen.Event.Printer(job.name, it)) }, labelled = false,
+              )
+            } else {
+              Text(job.printer?.name ?: "none yet", style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
+            }
+          }
           Text(made?.let { duration(it.printSeconds) } ?: "—", Modifier.width(64.dp), style = Type.mono, maxLines = 1)
           Text(made?.let { "%.1f g".format(java.util.Locale.ROOT, it.grams.sum()) } ?: "—", Modifier.width(72.dp), style = Type.mono, maxLines = 1)
           Box(Modifier.width(ACTION_WIDTH), contentAlignment = Alignment.CenterEnd) {
@@ -545,7 +565,7 @@ private fun JobsTable(state: ProjectScreen.State) {
 }
 
 private val ACTION_WIDTH = 176.dp
-private val PRINTER_WIDTH = 110.dp
+private val PRINTER_WIDTH = 132.dp
 
 /** The right-hand pane: the choices, and what follows from them. */
 @Composable
