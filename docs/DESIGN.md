@@ -978,3 +978,10 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     backups, synced folders and files that get shared. Any program running
     as the same user can still ask the Keychain for it, without a prompt.
     Tying it to the app's own signature is a later option.
+- **D92. The desktop app has its own icon** (2026-12-31, owner's choice from
+  drawn options).
+  - A fan of four colorway swatches on the app's dark ground.
+  - `desktop/app/icons/printdesk.icns` is what the Mac app is built with. Its
+    source art, `printdesk.svg`, is beside it, with a note on remaking one
+    from the other.
+  - The web app's favicon is unchanged.
