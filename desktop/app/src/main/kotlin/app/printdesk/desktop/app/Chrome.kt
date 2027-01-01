@@ -1,5 +1,6 @@
 package app.printdesk.desktop.app
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,8 +19,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -38,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.printdesk.desktop.app.screens.MachinesScreen
 import app.printdesk.desktop.app.screens.MaterialsScreen
 import app.printdesk.desktop.app.screens.PresetsScreen
@@ -46,7 +53,9 @@ import app.printdesk.desktop.app.screens.ProjectsScreen
 import app.printdesk.desktop.app.screens.QueueScreen
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
+import app.printdesk.desktop.app.ui.Icons
 import app.printdesk.desktop.app.ui.Ink
+import app.printdesk.desktop.app.ui.Logo
 import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Type
@@ -96,14 +105,16 @@ val WINDOW_BUTTONS: Dp = 78.dp
 /** The height of the strip the window's own buttons sit in: the system's title bar, which they are centred in. */
 val WINDOW_STRIP: Dp = 28.dp
 
-/**
- * The top of the sidebar, where the window's close, minimise and zoom buttons are: the app's name
- * beside them, on their line. Drag it to move the window.
- */
+/** The top of the sidebar, where the window's close, minimise and zoom buttons are. Nothing else is on their line. Drag it to move the window. */
 @Composable
-fun WindowStrip(modifier: Modifier = Modifier) {
-  Row(modifier.fillMaxWidth().height(WINDOW_STRIP).padding(start = WINDOW_BUTTONS), verticalAlignment = Alignment.CenterVertically) {
-    Text("Printdesk", style = Type.label.copy(color = Ink.subtle), maxLines = 1)
+fun WindowStrip(modifier: Modifier = Modifier) = Spacer(modifier.fillMaxWidth().height(WINDOW_STRIP))
+
+/** The app's mark and name, under the window's buttons and in line with the places below. */
+@Composable
+fun Brand(modifier: Modifier = Modifier) {
+  Row(modifier.fillMaxWidth().padding(start = Space.s + PLACE_INSET, end = Space.s, top = 6.dp, bottom = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Image(Logo, null, Modifier.testTag("logo"))
+    Text("Printdesk", style = Type.heading.copy(fontSize = 18.sp), maxLines = 1)
   }
 }
 
@@ -141,27 +152,29 @@ fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Mod
 @Composable
 fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier: Modifier = Modifier) {
   Column(modifier.width(216.dp).fillMaxHeight().background(Ink.sunken).padding(start = Space.s, end = Space.s, top = Space.s, bottom = Space.m), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      val waiting = services.queue.count { !it.sent }
-      Place("Projects", null, current == ProjectsScreen) { navigator.resetRoot(ProjectsScreen) }
-      Place("Queue", if (services.queue.isEmpty()) null else if (waiting > 0) "$waiting waiting" else "all sent", current == QueueScreen) { navigator.resetRoot(QueueScreen) }
-      Place("Materials", null, current == MaterialsScreen) { navigator.resetRoot(MaterialsScreen) }
-      Place("Presets", null, current == PresetsScreen) { navigator.resetRoot(PresetsScreen) }
-      Place("Machines", null, current == MachinesScreen) { navigator.resetRoot(MachinesScreen) }
-    }
-    if (services.recent.isNotEmpty()) {
+    // In a short window the places scroll, and the connection stays in view.
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.l)) {
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("PROJECTS", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = Type.label)
-        for (project in services.recent.take(12)) {
-          val open = (current as? ProjectScreen)?.projectId == project.id
-          Place(project.name, null, open, description = "Open ${project.name}") {
-            navigator.resetRoot(ProjectsScreen)
-            navigator.goTo(ProjectScreen(project.id))
+        val waiting = services.queue.count { !it.sent }
+        Place("Projects", null, current == ProjectsScreen, icon = Icons.projects) { navigator.resetRoot(ProjectsScreen) }
+        Place("Queue", if (services.queue.isEmpty()) null else if (waiting > 0) "$waiting waiting" else "all sent", current == QueueScreen, icon = Icons.queue) { navigator.resetRoot(QueueScreen) }
+        Place("Materials", null, current == MaterialsScreen, icon = Icons.materials) { navigator.resetRoot(MaterialsScreen) }
+        Place("Presets", null, current == PresetsScreen, icon = Icons.presets) { navigator.resetRoot(PresetsScreen) }
+        Place("Machines", null, current == MachinesScreen, icon = Icons.machines) { navigator.resetRoot(MachinesScreen) }
+      }
+      if (services.recent.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text("PROJECTS", Modifier.padding(horizontal = PLACE_INSET, vertical = 4.dp), style = Type.label)
+          for (project in services.recent.take(12)) {
+            val open = (current as? ProjectScreen)?.projectId == project.id
+            Place(project.name, null, open, description = "Open ${project.name}") {
+              navigator.resetRoot(ProjectsScreen)
+              navigator.goTo(ProjectScreen(project.id))
+            }
           }
         }
       }
     }
-    Spacer(Modifier.weight(1f))
     services.session?.let { session ->
       // The connection, as a card in the "all is well" color: where the app is talking to, and the way out.
       val shape = RoundedCornerShape(10.dp)
@@ -180,8 +193,11 @@ fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier
   }
 }
 
+/** How far a place's icon or name is from the edge of its row. */
+private val PLACE_INSET = 10.dp
+
 @Composable
-private fun Place(label: String, badge: String?, selected: Boolean, description: String = label, onClick: () -> Unit) {
+private fun Place(label: String, badge: String?, selected: Boolean, description: String = label, icon: ImageVector? = null, onClick: () -> Unit) {
   val interaction = remember(label) { MutableInteractionSource() }
   val hovered by interaction.collectIsHoveredAsState()
   Row(
@@ -190,9 +206,10 @@ private fun Place(label: String, badge: String?, selected: Boolean, description:
       .hoverable(interaction)
       .clickable(role = Role.Tab, onClick = onClick)
       .semantics { this.selected = selected; contentDescription = description }
-      .padding(horizontal = 10.dp, vertical = 6.dp),
-    verticalAlignment = Alignment.CenterVertically,
+      .padding(horizontal = PLACE_INSET, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
+    icon?.let { Image(it, null, colorFilter = ColorFilter.tint(if (selected) Ink.accentText else Ink.muted)) }
     Text(label, Modifier.weight(1f), style = Type.body.copy(color = if (selected) Ink.accentText else Ink.text, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal), maxLines = 1)
     badge?.let { Text(it, style = Type.muted) }
   }
