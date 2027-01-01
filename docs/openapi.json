@@ -1308,6 +1308,72 @@
         }
       }
     },
+    "/api/v1/jobs/{id}/prints/{print}/package": {
+      "get": {
+        "operationId": "getJobsByIdPrintsByPrintPackage",
+        "summary": "Build the job file of a print and name the presets to slice it with: from the version and colors its job was made with, for its printer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "print",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobPackage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Something it was made with is gone, or its settings are incomplete; the error says what",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/{id}/prints/{print}/reslice": {
       "post": {
         "operationId": "postJobsByIdPrintsByPrintReslice",

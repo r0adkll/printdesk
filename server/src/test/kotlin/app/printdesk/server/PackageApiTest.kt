@@ -1,14 +1,20 @@
 package app.printdesk.server
 
+import app.printdesk.model.AddVersion
+import app.printdesk.model.AddedVersion
 import app.printdesk.model.ApiError
 import app.printdesk.model.Color
 import app.printdesk.model.ConfirmImport
+import app.printdesk.model.CopiesOn
+import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.ImportDraft
 import app.printdesk.model.JobChoice
 import app.printdesk.model.JobPackage
 import app.printdesk.model.Material
 import app.printdesk.model.OptionKind
+import app.printdesk.model.PlateCopies
 import app.printdesk.model.PresetKind
+import app.printdesk.model.PrintJob
 import app.printdesk.model.Printer
 import app.printdesk.model.Project
 import app.printdesk.model.ProjectOption
@@ -27,6 +33,7 @@ import app.printdesk.model.SlotChoice
 import app.printdesk.threemf.PurgeVolumes
 import app.printdesk.threemf.ThreeMfArchive
 import app.printdesk.threemf.ZipIo
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.put
@@ -87,7 +94,7 @@ class PackageApiTest {
     client.put(path) { contentType(ContentType.Application.Json); setBody(Json.encodeToString(serializer, body)) }
   private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
-  private class Scene(val server: TestServer, val project: Project, val recipe: Recipe, val white: Color) {
+  private class Scene(val server: TestServer, val project: Project, val recipe: Recipe, val white: Color, val printer: Printer) {
     val path get() = "/api/v1/projects/${project.id}"
     fun job(name: String) = project.versions.single().jobs.first { it.name == name }
   }
@@ -117,7 +124,7 @@ class PackageApiTest {
       ProjectOption("Inserts", OptionKind.SHAPE, choices = listOf(ShapeChoice("With", listOf("Inserts")), ShapeChoice("Without", emptyList())), defaultChoice = "With"),
     )
     put("/api/v1/projects/${project.id}/options", SaveOptions.serializer(), SaveOptions(options))
-    Scene(this, project, recipe, white).block()
+    Scene(this, project, recipe, white, printer).block()
   }
 
   private suspend fun Scene.assignRecipes() =
@@ -220,5 +227,72 @@ class PackageApiTest {
     assertEquals(HttpStatusCode.UnprocessableEntity, leftOut.status)
     assertEquals("these choices leave plate 'Inserts' out", leftOut.read(ApiError.serializer()).error)
     assertEquals(HttpStatusCode.NotFound, unknown.status)
+  }
+
+  // A print of a job (D107)
+
+  private suspend fun Scene.makeJob(vararg plates: String, choices: Map<String, String> = emptyMap()): PrintJob = server.post(
+    "/api/v1/jobs", CreatePrintJob.serializer(),
+    CreatePrintJob(project.id, "For the shop", 1, plates.map { PlateCopies(it, listOf(CopiesOn(1, printerId = printer.id))) }, choices = choices),
+  ).also { assertEquals(HttpStatusCode.Created, it.status, it.bodyAsText()) }.read(PrintJob.serializer())
+  private suspend fun Scene.packageOf(job: PrintJob, at: Int = 0) = server.client.get("/api/v1/jobs/${job.id}/prints/${job.prints[at].id}/package")
+  private suspend fun HttpResponse.refusal() = also { assertEquals(HttpStatusCode.UnprocessableEntity, status, bodyAsText()) }.read(ApiError.serializer()).error
+
+  @Test
+  fun `a print's package is the one its plate and choices give`() = scene {
+    assignRecipes()
+    val choices = mapOf("Case color" to white.id)
+    val job = makeJob("Case", "Inserts", choices = choices)
+
+    val response = packageOf(job)
+    assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+    assertEquals(request("Case", ResolveRequest(choices = choices)).read(JobPackage.serializer()), response.read(JobPackage.serializer()))
+    assertEquals(request("Inserts").read(JobPackage.serializer()), packageOf(job, 1).read(JobPackage.serializer()))
+    assertEquals(HttpStatusCode.NotFound, server.client.get("/api/v1/jobs/${job.id}/prints/nope/package").status)
+    assertEquals(HttpStatusCode.NotFound, server.client.get("/api/v1/jobs/nope/prints/${job.prints[0].id}/package").status)
+  }
+
+  @Test
+  fun `a print keeps its version, colors and plates, whatever becomes of the project's`() = scene {
+    assignRecipes()
+    val job = makeJob("Case", "Inserts", choices = mapOf("Case color" to white.id))
+    val before = listOf(packageOf(job), packageOf(job, 1)).map { it.read(JobPackage.serializer()) }
+
+    // A newer version, and options that offer neither the color nor the plate any longer. The color has another name and shade.
+    val draft = server.client.post("/api/v1/imports?name=case.3mf") { setBody(upload) }.read(ImportDraft.serializer())
+    val added = server.post(
+      "$path/versions", AddVersion.serializer(),
+      AddVersion(draft.id, listOf(SlotChoice(2, "Body"), SlotChoice(4, "Logo"), SlotChoice(5, "Insert")), listOf(JobChoice(1, "Case"), JobChoice(2, "Inserts"))),
+    )
+    assertEquals(2, added.read(AddedVersion.serializer()).project.versions.size)
+    val options = server.client.get(path).read(Project.serializer()).options
+    val other = options.first { it.name == "Case color" }.let { it.copy(name = "Shell", allowedColors = it.allowedColors - white.id) }
+    val fewer = options.first { it.name == "Inserts" }.copy(defaultChoice = "Without")
+    val saved = server.put("$path/options", SaveOptions.serializer(), SaveOptions(listOf(other, fewer) + options.filter { it.slot == "Logo" || it.slot == "Insert" }))
+    assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+    server.put("/api/v1/colors/${white.id}", SaveColor.serializer(), SaveColor("Off white", "#EEEEEE", white.materialId))
+
+    val after = listOf(packageOf(job), packageOf(job, 1)).map { it.read(JobPackage.serializer()) }
+    assertEquals(before, after)
+    assertEquals("White" to "#FFFFFF", after[0].filaments[0].color.let { it.name to it.hex })
+  }
+
+  @Test
+  fun `a print whose color or settings are gone is refused, saying what`() = scene {
+    val job = makeJob("Case", choices = mapOf("Case color" to white.id))
+    assertEquals("plate 'Case' is not ready: plate 'Case' has no recipe", packageOf(job).refusal())
+    assignRecipes()
+    assertEquals(HttpStatusCode.OK, packageOf(job).status)
+
+    val options = server.client.get(path).read(Project.serializer()).options
+    server.put("$path/options", SaveOptions.serializer(), SaveOptions(options.map { if (it.name == "Case color") it.copy(allowedColors = it.allowedColors - white.id) else it }))
+    assertEquals(HttpStatusCode.NoContent, server.client.delete("/api/v1/colors/${white.id}").status)
+    assertEquals("color 'White', which slot 'Body' of this job is printed in, no longer exists", packageOf(job).refusal())
+
+    val black = makeJob("Case")
+    server.put("/api/v1/recipes/${recipe.id}", SaveRecipe.serializer(), SaveRecipe("Case", emptyMap()))
+    assertEquals("plate 'Case' is not ready: recipe 'Case' has no process preset for P2S", packageOf(black).refusal())
+    assertEquals(HttpStatusCode.NoContent, server.client.delete("/api/v1/printers/${printer.id}").status)
+    assertEquals("printer 'P2S' no longer exists: choose another machine for ${black.prints[0].code}", packageOf(black).refusal())
   }
 }

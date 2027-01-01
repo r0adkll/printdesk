@@ -189,6 +189,7 @@ object OpenApi {
     Operation("GET", "$P/jobs/{id}", "One job with its prints", response = PrintJob.serializer()),
     Operation("PUT", "$P/jobs/{id}", "Change a job's name, note and order reference; nothing else of it can be changed", SavePrintJob.serializer(), PrintJob.serializer()),
     Operation("DELETE", "$P/jobs/{id}", "Delete a job and its prints", status = 204),
+    Operation("GET", "$PRINT/package", "Build the job file of a print and name the presets to slice it with: from the version and colors its job was made with, for its printer", response = JobPackage.serializer(), alsoAnswers = mapOf(422 to "Something it was made with is gone, or its settings are incomplete; the error says what")),
     Operation("PUT", "$PRINT/machine", "Give a print another machine or printer before it is sent; for another printer it is sliced again", SavePrintMachine.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
     Operation("PUT", "$PRINT/slice", "Report that a print was sliced, which makes it ready", ReportSlice.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to "$NOT_NOW, or it is now for another printer")),
     Operation("PUT", "$PRINT/slice-failure", "Report that a print could not be sliced", ReportSliceFailure.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to "$NOT_NOW, or it is now for another printer")),
