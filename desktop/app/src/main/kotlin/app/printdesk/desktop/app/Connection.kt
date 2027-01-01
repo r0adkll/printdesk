@@ -9,8 +9,8 @@ import kotlinx.serialization.json.Json
 /** Where the server is and the API token for it. */
 data class Connection(val server: String, val token: String)
 
-/** The vault would not delete the token, so it is still in there. [reason] is what the vault said, if anything. */
-class TokenLeft(val reason: String?)
+/** The vault would not delete [server]'s token, so it is still in there. [reason] is what the vault said, if anything. */
+class TokenLeft(val server: String, val reason: String?)
 
 /**
  * Remembers the connection between launches (D62, D91). The server's address is in [file] and the
@@ -42,14 +42,22 @@ class ConnectionStore(private val file: File, private val vault: TokenVault?) {
     return token?.let { Connection(kept.server, it) }
   }
 
-  /** Throws when the token cannot be put in the vault; it is never written to the file instead. */
-  fun save(connection: Connection) {
-    val vault = vault ?: return write(Kept(connection.server, connection.token))
+  /**
+   * Throws when the token cannot be put in the vault; it is never written to the file instead.
+   * Returns null unless the server has changed and the vault refused to delete the last one's token,
+   * which is then left behind. The connection is saved either way.
+   */
+  fun save(connection: Connection): TokenLeft? {
+    val vault = vault ?: run {
+      write(Kept(connection.server, connection.token))
+      return null
+    }
     val before = server()
     vault.write(connection.server, connection.token)
     write(Kept(connection.server))
     // Nothing points at the last server's token any more, so it would never be deleted.
-    if (before != null && before != connection.server) runCatching { vault.delete(before) }
+    if (before == null || before == connection.server) return null
+    return runCatching { vault.delete(before) }.exceptionOrNull()?.let { TokenLeft(before, it.message) }
   }
 
   /**
@@ -57,9 +65,9 @@ class ConnectionStore(private val file: File, private val vault: TokenVault?) {
    * unless the vault refused, leaving the token behind.
    */
   fun forget(): TokenLeft? {
-    val refusal = server()?.let { server -> runCatching { vault?.delete(server) }.exceptionOrNull() }
+    val left = server()?.let { server -> runCatching { vault?.delete(server) }.exceptionOrNull()?.let { TokenLeft(server, it.message) } }
     file.delete()
-    return refusal?.let { TokenLeft(it.message) }
+    return left
   }
 
   /** Moves a token out of the file. The file is left as it is, to try again next launch, unless the vault is seen to have the token. */

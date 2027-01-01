@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.app.Connection
 import app.printdesk.desktop.app.Services
+import app.printdesk.desktop.app.TokenLeft
 import app.printdesk.desktop.app.Toolbar
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
@@ -83,9 +84,10 @@ class ConnectPresenter(private val navigator: Navigator, private val services: S
                   }
                 }
                 // A connection that cannot be kept is not used either: the token has nowhere safe to be.
+                var left: TokenLeft? = null
                 val unsaved = problem ?: withContext(services.io) {
                   try {
-                    services.store.save(connection)
+                    left = services.store.save(connection)
                     null
                   } catch (e: Exception) {
                     "The connection could not be saved: ${e.message ?: e::class.simpleName}"
@@ -95,8 +97,7 @@ class ConnectPresenter(private val navigator: Navigator, private val services: S
                 if (unsaved != null) {
                   error = unsaved
                 } else {
-                  services.disconnectWarning = null
-                  services.session = opened
+                  services.connected(opened, left)
                   navigator.resetRoot(ProjectsScreen)
                 }
               }

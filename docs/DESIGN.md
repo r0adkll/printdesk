@@ -985,6 +985,10 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - 2026-12-31: a delete the Keychain refuses is now reported. The app still
     disconnects and removes the file, and the Connect screen warns that the
     token is left and how to remove it.
+  - 2027-01-01: the same when connecting to another server cannot delete the
+    last server's token. The new connection is saved and used, and a warning
+    naming the old server is shown over the screens until it is dismissed or
+    the app disconnects.
 - **D92. The desktop app has its own icon** (2026-12-31, owner's choice from
   drawn options).
   - A fan of four colorway swatches on the app's dark ground.

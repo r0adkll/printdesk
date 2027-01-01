@@ -1,11 +1,13 @@
 package app.printdesk.desktop.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.CompositionLocalProvider
@@ -28,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
@@ -57,7 +60,11 @@ import app.printdesk.desktop.app.screens.ProjectUi
 import app.printdesk.desktop.app.screens.ProjectsPresenter
 import app.printdesk.desktop.app.screens.ProjectsScreen
 import app.printdesk.desktop.app.screens.ProjectsUi
+import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.Ink
+import app.printdesk.desktop.app.ui.Notice
+import app.printdesk.desktop.app.ui.Space
+import app.printdesk.desktop.app.ui.Tone
 import com.slack.circuit.backstack.rememberSaveableBackStack
 import com.slack.circuit.foundation.Circuit
 import com.slack.circuit.foundation.CircuitCompositionLocals
@@ -208,6 +215,7 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
           Column(Modifier.weight(1f).fillMaxHeight()) {
             titleBar { TitleBar(services, navigator, beside = connected) }
             Divider()
+            ConnectWarning(services)
             Box(Modifier.weight(1f).fillMaxWidth()) { NavigableCircuitContent(navigator, backStack) }
           }
         }
@@ -215,6 +223,20 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
         StatusBar(services)
       }
     }
+  }
+}
+
+/** What went wrong while connecting that did not stop it. Over whatever screen is in front, until dismissed. */
+@Composable
+private fun ConnectWarning(services: Services) {
+  val warning = services.connectWarning ?: return
+  Row(
+    Modifier.fillMaxWidth().padding(start = Space.l, end = Space.l, top = Space.s),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(Space.s),
+  ) {
+    Notice(listOf(warning), Tone.Warning, Modifier.weight(1f))
+    Button("Dismiss", { services.connectWarning = null })
   }
 }
 
