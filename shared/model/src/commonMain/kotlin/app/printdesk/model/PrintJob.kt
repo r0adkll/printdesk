@@ -1,0 +1,183 @@
+package app.printdesk.model
+
+import kotlinx.serialization.Serializable
+
+/**
+ * One request to print a project with chosen options: what the glossary calls a job (D105). Not
+ * [Job], which is the older name in code for a plate of a project's version.
+ */
+@Serializable
+data class PrintJob(
+  val id: String,
+  /** Short and unique among all jobs there ever were, such as `PD-7KX2MQ`. */
+  val code: String,
+  val projectId: String,
+  val projectName: String,
+  /** The version it was made from, which stays the same when the project gets a newer one. */
+  val versionId: String,
+  val versionNumber: Int,
+  val name: String,
+  val note: String?,
+  /** An order number or the like, from wherever the job was asked for. */
+  val orderRef: String?,
+  /** How many of each plate to print. */
+  val quantity: Int,
+  /** The colorway the choices started from. It may have been changed or deleted since. */
+  val colorwayId: String?,
+  /** Its name when the job was made. */
+  val colorwayName: String?,
+  /**
+   * What was chosen for every option, defaults and the colorway's choices included, so that it still
+   * means the same when those change. Resolve with these and without the colorway.
+   */
+  val choices: Map<String, String>,
+  /** The colors as they were when the job was made, for the slots its plates print with. */
+  val slots: List<PrintJobSlot>,
+  /** In the project's order of plates, then by copy. Never empty. */
+  val prints: List<JobPrint>,
+  val createdAtEpochMillis: Long,
+  /** When the job or any of its prints last changed. */
+  val updatedAtEpochMillis: Long,
+  /** See [overallStatus]. Sent, so every client reads the same answer. */
+  val status: PrintStatus = overallStatus(prints.map { it.status }),
+  /** How many prints have each status, those no print has included. */
+  val counts: Map<PrintStatus, Int> = PrintStatus.entries.associateWith { status -> prints.count { it.status == status } },
+)
+
+/** What a slot was printed in, by name and shade, so that it can be read after the color is changed or deleted. */
+@Serializable
+data class PrintJobSlot(val slot: String, val colorId: String, val colorName: String, val materialName: String?, val hex: String)
+
+/** One copy of one plate on one machine. */
+@Serializable
+data class JobPrint(
+  val id: String,
+  /** The job's code and a number, such as `PD-7KX2MQ-3`. It goes at the end of the sliced file's name. */
+  val code: String,
+  /** The plate's id and name in the job's version: a [Job] there. */
+  val plateId: String,
+  val plateName: String,
+  /** From 1 to the job's quantity. */
+  val copy: Int,
+  /** What it is sliced for. The printer may have been deleted since; its name is kept. */
+  val printerId: String,
+  val printerName: String,
+  /** Null when no machine was chosen. Like the printer, it may have been deleted since. */
+  val machineId: String?,
+  val machineName: String?,
+  val status: PrintStatus,
+  /** Who the status comes from. */
+  val statusSource: StatusSource,
+  /** Percent printed, when the machine says. */
+  val progress: Int?,
+  /** Why it failed or stopped. */
+  val message: String?,
+  /** What slicing came to, once it has been sliced. */
+  val slice: PrintSlice?,
+  /** The last time it was sent. */
+  val sentAtEpochMillis: Long?,
+  val startedAtEpochMillis: Long?,
+  /** When it was done, stopped or cancelled. */
+  val finishedAtEpochMillis: Long?,
+)
+
+enum class PrintStatus {
+  /** Waiting for a desktop to slice it, or being sliced. */
+  SLICING,
+
+  /** Sliced, and can be sent. */
+  READY,
+
+  /** Handed over, and not yet seen printing. */
+  SENT,
+  PRINTING,
+  DONE,
+
+  /** It could not be sliced. */
+  FAILED,
+
+  /** It stopped or was cancelled at the machine. */
+  ATTENTION,
+  CANCELLED,
+}
+
+enum class StatusSource { DESKTOP, MACHINE, MANUAL }
+
+/** A sliced file's numbers. The file itself stays on the computer that sliced it. */
+@Serializable
+data class PrintSlice(
+  val seconds: Long,
+  val grams: Double,
+  /** Grams of each filament, in the order of the job package's filaments. */
+  val filamentGrams: List<Double>,
+  /** SHA-256 of the sliced file, as lowercase hex. */
+  val fingerprint: String,
+  /** The computer that has the file, as it calls itself. */
+  val slicedOn: String,
+)
+
+/** The order in which a status speaks for a whole job: what needs a person first, then the least far along. */
+private val precedence = listOf(
+  PrintStatus.ATTENTION, PrintStatus.FAILED, PrintStatus.READY, PrintStatus.SLICING,
+  PrintStatus.PRINTING, PrintStatus.SENT, PrintStatus.DONE,
+)
+
+/** One status for a job with prints of these [statuses]. Cancelled only when every print is. */
+fun overallStatus(statuses: Collection<PrintStatus>): PrintStatus =
+  precedence.firstOrNull { it in statuses } ?: PrintStatus.CANCELLED
+
+/** Whether there is still something to do or to wait for. */
+val PrintStatus.isActive: Boolean get() = this != PrintStatus.DONE && this != PrintStatus.CANCELLED
+
+/** A new job. Its choices are as in [ResolveRequest], and are for the project's latest version. */
+@Serializable
+data class CreatePrintJob(
+  val projectId: String,
+  val name: String,
+  val quantity: Int,
+  /** The plates to print. Those not listed are left out. */
+  val plates: List<PlateCopies>,
+  val colorway: String? = null,
+  val choices: Map<String, String> = emptyMap(),
+  val note: String? = null,
+  val orderRef: String? = null,
+)
+
+/** Where the copies of one plate are printed. They add up to the job's quantity. */
+@Serializable
+data class PlateCopies(val plate: String, val copies: List<CopiesOn>)
+
+/** So many copies on one machine, or for a printer when no machine is chosen. */
+@Serializable
+data class CopiesOn(
+  val count: Int,
+  val machineId: String? = null,
+  /** Needed without a machine. With one it can be left out, and must otherwise be the machine's own. */
+  val printerId: String? = null,
+)
+
+/** The details of a job that can be changed after it was made. All three are replaced. */
+@Serializable
+data class SavePrintJob(val name: String, val note: String? = null, val orderRef: String? = null)
+
+/** Another machine for a print, or only a printer; as in [CopiesOn]. */
+@Serializable
+data class SavePrintMachine(val machineId: String? = null, val printerId: String? = null)
+
+@Serializable
+data class ReportSlice(
+  /** The printer it was sliced for. Refused when the print has been given another one meanwhile. */
+  val printerId: String,
+  val slice: PrintSlice,
+)
+
+@Serializable
+data class ReportSliceFailure(
+  /** As in [ReportSlice]. */
+  val printerId: String,
+  val message: String,
+)
+
+/** A status a person gives a print, whatever it was. */
+@Serializable
+data class SavePrintStatus(val status: PrintStatus, val message: String? = null)

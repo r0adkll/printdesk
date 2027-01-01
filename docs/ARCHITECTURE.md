@@ -46,12 +46,15 @@ Recipe 1─* Preset (process, per printer)   Job ─ Recipe
 Job 1─* object ─ seam corner (by job and object name) [D103]
 Printer ─ machine Preset, dispatch driver, plate type
 Printer 1─* Machine (address, serial, pinned certificate, whether its issuer was verified, encrypted access code) [D96, D101]
-Run (project version, option choices, quantity) 1─* RunJob
-RunJob ─ resolved presets (exact versions), colors, printer, SlicedFile, outcome
+PrintJob (project version, every option choice, colors as they were, quantity, code) 1─* JobPrint
+JobPrint ─ plate (a Job of the version), copy, code, printer, machine, status, slice numbers [D105]
 Preset: slicer flavor, system base version, document, version history [D4, D29]
 ```
 
 - A project version freezes when a run first uses it [D30].
+- `PrintJob` is the glossary's job, and `Job` a plate, until the older name is
+  changed in code [D105]. Names of a deleted printer, machine or colorway stay
+  on the jobs that used them.
 - Files (plate templates, sliced files, preview layers, imported originals) are
   stored once by content hash [D17].
 - A sliced file's cache key is the hash of plate template + flattened presets
@@ -69,6 +72,9 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
    original file is kept by hash for reference.
 
 ## Flow: a run
+
+What the desktop app does today. The server already keeps jobs [D105]; the
+desktop moves over to them, and its local queue goes, in a later change.
 
 1. In the desktop app the user picks a project, option choices (or a
    colorway) and a quantity.

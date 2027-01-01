@@ -1,11 +1,19 @@
 package app.printdesk.server
 
 import app.printdesk.model.ConfirmImport
+import app.printdesk.model.CopiesOn
+import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobChoice
 import app.printdesk.model.JobSeam
+import app.printdesk.model.OptionKind
+import app.printdesk.model.PlateCopies
+import app.printdesk.model.PrintSlice
+import app.printdesk.model.ProjectOption
+import app.printdesk.model.ReportSlice
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveMaterial
+import app.printdesk.model.SaveOptions
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SeamCorner
 import app.printdesk.model.SlotChoice
@@ -14,6 +22,7 @@ import app.printdesk.status.TestMachine
 import java.io.File
 import java.nio.file.Files
 import java.sql.DriverManager
+import java.sql.Statement
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -34,9 +43,15 @@ class MigrationTest {
         statement.executeUpdate("DROP TABLE job_seam")
         statement.executeUpdate("ALTER TABLE project DROP COLUMN position")
         statement.executeUpdate("DROP TABLE template_shapes")
+        statement.dropJobs()
         statement.executeUpdate("PRAGMA user_version = 1")
       }
     }
+  }
+
+  /** The tables of jobs, which every database older than them lacks. */
+  private fun Statement.dropJobs() {
+    for (table in listOf("print_job_print", "print_job", "print_job_code")) executeUpdate("DROP TABLE $table")
   }
 
   @Test
@@ -81,6 +96,7 @@ class MigrationTest {
           it.executeUpdate("DROP TABLE job_seam")
           it.executeUpdate("ALTER TABLE project DROP COLUMN position")
           it.executeUpdate("DROP TABLE template_shapes")
+          it.dropJobs()
           it.executeUpdate("PRAGMA user_version = 2")
         }
       }
@@ -123,6 +139,7 @@ class MigrationTest {
             it.executeUpdate("DROP TABLE job_seam")
             it.executeUpdate("ALTER TABLE project DROP COLUMN position")
             it.executeUpdate("DROP TABLE template_shapes")
+            it.dropJobs()
             it.executeUpdate("PRAGMA user_version = 3")
           }
         }
@@ -155,6 +172,7 @@ class MigrationTest {
           it.executeUpdate("DROP TABLE job_seam")
           it.executeUpdate("ALTER TABLE project DROP COLUMN position")
           it.executeUpdate("DROP TABLE template_shapes")
+          it.dropJobs()
           it.executeUpdate("PRAGMA user_version = 4")
         }
       }
@@ -191,6 +209,7 @@ class MigrationTest {
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
           it.executeUpdate("ALTER TABLE project DROP COLUMN position")
+          it.dropJobs()
           it.executeUpdate("PRAGMA user_version = 5")
         }
       }
@@ -200,6 +219,40 @@ class MigrationTest {
         assertEquals(added.sortedWith(compareBy({ it.name.lowercase() }, { it.id })), upgraded.projects.list())
         upgraded.add("aardvark")
         assertEquals(listOf("apple", "banana", "pocket", "pocket", "zebra", "aardvark"), upgraded.projects.list().map { it.name.lowercase() })
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `a database from before jobs keeps its projects, and then takes jobs`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val project = before.projects.confirm(before.imports.create("a.3mf", BareMeshUpload.bytes).id, ConfirmImport("Thing", listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
+      val color = before.options.createColor(SaveColor("Black", "#000000"))
+      before.options.saveOptions(project, SaveOptions(listOf(ProjectOption("Main", OptionKind.COLOR, slot = "Main", allowedColors = listOf(color.id), defaultColor = color.id))))
+      val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.dropJobs()
+          it.executeUpdate("PRAGMA user_version = 6")
+        }
+      }
+
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        assertEquals(listOf(project.id), upgraded.projects.list().map { it.id })
+        assertEquals(emptyList(), upgraded.printJobs.list())
+        val job = upgraded.printJobs.create(CreatePrintJob(project.id, "First", 2, listOf(PlateCopies("Plate", listOf(CopiesOn(2, printerId = p1s.id))))))
+        val print = job.prints.first()
+        upgraded.printJobs.reportSlice(job.id, print.id, ReportSlice(p1s.id, PrintSlice(60, 1.5, listOf(1.5), "a".repeat(64), "desk")))
+        val sent = upgraded.printJobs.markSent(job.id, print.id)!!
+        assertEquals(listOf(sent), upgraded.printJobs.list(project.id, active = true))
       } finally {
         upgraded.close()
       }
