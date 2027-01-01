@@ -283,6 +283,7 @@ private fun JobPane(name: String, project: Project, version: ProjectVersion, sta
     Select("RECIPE", listOf<Pair<String?, String>>(null to "None") + setup.recipes.map { it.id to it.name }, project.jobRecipes[name], { sink(Event.Recipe(name, it)) })
     Text(if (setup.recipes.isEmpty()) "There are no recipes yet. Make one in the web app, under Recipes." else "its print settings on each printer", Modifier.padding(bottom = 7.dp), style = Type.muted)
   }
+  SeamSection(job, project.seams) { sink(Event.Seam(it)) }
   Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
     Text("PRINTED", style = Type.label)
     if (deciding != null) {

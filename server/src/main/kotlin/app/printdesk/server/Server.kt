@@ -15,6 +15,7 @@ import app.printdesk.model.SaveColor
 import app.printdesk.model.SignInOptions
 import app.printdesk.model.SaveColorway
 import app.printdesk.model.SaveJobRecipes
+import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveMaterial
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
@@ -142,7 +143,8 @@ class ServerGraph(
   val settings = Settings(db, clock).also { projects.settings = it }
   val options = Options(db, clock, settings).also { projects.options = it; settings.materialUse = it::materialUse }
   val machines = Machines(db, clock, printerStatus, config.secrets)
-  val packages = Packages(db, files, options, settings)
+  val seams = Seams(db, files).also { projects.seams = it }
+  val packages = Packages(db, files, options, settings, seams)
   val previews = Previews(files, options)
   val snapshots = Snapshots(driver, config.dataDir, clock)
   val catalog = Catalog(File(config.dataDir, "catalog"), clock, catalogFetch ?: config.catalogUrl?.let(Catalog::fetcher), settings, options)
@@ -505,6 +507,13 @@ fun Application.printdesk(graph: ServerGraph) {
         put("/projects/{id}/recipes") {
           val project = call.project(graph) ?: return@put
           graph.settings.saveJobRecipes(project, call.receive<SaveJobRecipes>())
+          call.respond(graph.projects.get(project.id)!!)
+        }
+
+        // One object at a time, so that a choice left from an earlier version is never in the way of another.
+        put("/projects/{id}/seams") {
+          val project = call.project(graph) ?: return@put
+          graph.seams.save(project, call.receive<SaveJobSeam>())
           call.respond(graph.projects.get(project.id)!!)
         }
 

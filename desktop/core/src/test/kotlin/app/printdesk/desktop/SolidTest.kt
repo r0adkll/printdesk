@@ -1,7 +1,14 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.CornerSpot
+import app.printdesk.model.FlatPoint
+import app.printdesk.model.Job
+import app.printdesk.model.JobObject
+import app.printdesk.model.JobSeam
 import app.printdesk.model.MeshPack
 import app.printdesk.model.MeshPart
+import app.printdesk.model.ObjectShape
+import app.printdesk.model.SeamCorner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -70,5 +77,31 @@ class SolidTest {
     val each = (System.nanoTime() - started) / 5_000_000
     println("SOLID ${solid.triangles} triangles at 900x700: $each ms a frame")
     assertTrue(each < 400, "took $each ms a frame")
+  }
+
+  @Test
+  fun `a mark is drawn with the model, and does not count as part of it or move it`() {
+    val plain = Solid(parts)
+    val marked = Solid(parts, listOf(box(SEAM_MARK, 60f, 60f, -30f, 61f, 61f, 30f)))
+
+    assertEquals(listOf("body", "logo", SEAM_MARK), marked.slots)
+    assertEquals(plain.triangles to plain.radius, marked.triangles to marked.radius)
+    val red = { solid: Solid -> solid.render(200, 200, 0.4f, 0.5f, 0.5f, intArrayOf(0xFF0000, 0xFF0000, 0x00FF00), 0).withIndex().filter { it.value.isRed() }.map { it.index }.toSet() }
+    assertEquals(emptySet(), red(marked) - red(plain))
+    assertTrue(marked.render(200, 200, 0.4f, 0.5f, 0.5f, intArrayOf(0xFF0000, 0xFF0000, 0x00FF00), 0).any { it.isGreen() })
+  }
+
+  @Test
+  fun `a seam's post stands at the chosen corner of the object, as the plate turns it`() {
+    val spots = SeamCorner.entries.map { CornerSpot(it, FlatPoint(it.x * 30.0, it.y * 20.0)) }
+    // A quarter turn, then moved to (100, 50): the object's (30, -20) is at (120, 80).
+    val shape = ObjectShape(emptyList(), spots, listOf(-30.0, -20.0, 0.0), listOf(30.0, 20.0, 8.0), listOf(0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 100.0, 50.0, 0.0), true)
+    val job = Job("j", 1, "Case", emptyMap(), emptyList(), listOf(JobObject("1", "Clip", 1, shape), JobObject("2", "Clip", 2, shape), JobObject("3", "Flat", 1, shape.copy(upright = false)), JobObject("4", "Bare", 1)))
+    val seams = listOf(JobSeam("Case", "Clip", 2, SeamCorner.HIGH_X_LOW_Y), JobSeam("Case", "Flat", 1, SeamCorner.LOW_X_LOW_Y), JobSeam("Case", "Bare", 1, SeamCorner.LOW_X_LOW_Y), JobSeam("Other", "Clip", 1, SeamCorner.LOW_X_LOW_Y))
+
+    val post = seamMarks(job, seams).single()
+    val points = post.vertices.toList().chunked(3)
+    assertTrue(points.all { (x, y, _) -> x in 119.9f..121.7f && y in 79.9f..81.7f }, "$points")
+    assertTrue(points.minOf { it[2] } < 0 && points.maxOf { it[2] } > 8)
   }
 }

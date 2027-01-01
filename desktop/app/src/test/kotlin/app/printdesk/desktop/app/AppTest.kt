@@ -89,6 +89,13 @@ import app.printdesk.model.Recipe
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.OptionKind
 import app.printdesk.model.SaveColorway
+import app.printdesk.model.SaveJobSeam
+import app.printdesk.model.SeamCorner
+import app.printdesk.model.JobSeam
+import app.printdesk.model.JobObject
+import app.printdesk.model.ObjectShape
+import app.printdesk.model.FlatPoint
+import app.printdesk.model.CornerSpot
 import app.printdesk.model.ShapeChoice
 import app.printdesk.model.offered
 import androidx.compose.ui.test.assertIsDisplayed
@@ -148,6 +155,15 @@ class AppTest {
       return project.copy(options = options).also { project = it }
     }
     override fun saveJobRecipes(projectId: String, jobs: Map<String, String>) = project.copy(jobRecipes = jobs).also { project = it }
+    /** Every seam choice sent, in order. */
+    val seamsSent = mutableListOf<SaveJobSeam>()
+    override fun saveSeam(projectId: String, seam: SaveJobSeam): Project {
+      seamsSent += seam
+      val kept = project.seams.filterNot { it.job == seam.job && it.objectName == seam.objectName && it.occurrence == seam.occurrence }
+      if (seam.corner == SeamCorner.HIGH_X_HIGH_Y && refuseSeam != null) throw ServerRefusal(422, refuseSeam!!)
+      return project.copy(seams = kept + listOfNotNull(seam.corner?.let { JobSeam(seam.job, seam.objectName, seam.occurrence, it) })).also { project = it }
+    }
+    var refuseSeam: String? = null
     override fun saveColorway(projectId: String, id: String?, colorway: SaveColorway): Colorway {
       if (project.colorways.any { it.name == colorway.name && it.id != id }) throw ServerRefusal(409, "a colorway named '${colorway.name}' already exists")
       val saved = Colorway(id ?: "cw${project.colorways.size + 1}", colorway.name, colorway.choices)
@@ -1496,6 +1512,95 @@ class AppTest {
     onNodeWithText("Really delete Variant?").performClick()
     waitForIdle()
     assertEquals(emptyList(), server.project.options)
+  }
+
+  /** A rounded slab 60 by 40 with a hinge block on its +y side, placed on the plate by [placement]. */
+  private fun hinged(placement: List<Double>, upright: Boolean = true): ObjectShape {
+    fun arc(cx: Double, cy: Double, from: Int) = (0..4).map { k -> ((from + k / 4.0) * Math.PI / 2).let { FlatPoint(cx + 6 * kotlin.math.cos(it), cy + 6 * kotlin.math.sin(it)) } }
+    val outline = arc(24.0, 14.0, 0) + listOf(FlatPoint(14.0, 20.0), FlatPoint(14.0, 26.0), FlatPoint(-14.0, 26.0), FlatPoint(-14.0, 20.0)) + arc(-24.0, 14.0, 1) + arc(-24.0, -14.0, 2) + arc(24.0, -14.0, 3)
+    val tip = 6 * kotlin.math.sqrt(0.5)
+    return ObjectShape(outline, SeamCorner.entries.map { CornerSpot(it, FlatPoint(it.x * (24 + tip), it.y * (14 + tip))) }, listOf(-30.0, -20.0, 0.0), listOf(30.0, 26.0, 8.0), placement, upright)
+  }
+
+  /** The case job with a body as designed, two clips of one name, the first a quarter turned, and one lying on its side. */
+  private fun FakeServer.withObjects() {
+    val straight = listOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 30.0, 20.0, 0.0)
+    val turned = listOf(0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 120.0, 40.0, 0.0)
+    val objects = listOf(JobObject("1", "Case body", 1, hinged(straight)), JobObject("2", "Clip", 1, hinged(turned)), JobObject("3", "Clip", 2, hinged(straight, upright = false)))
+    val version = project.versions.last()
+    project = project.copy(versions = listOf(version.copy(jobs = version.jobs.map { if (it.id == "j1") it.copy(objects = objects) else it })))
+  }
+
+  @Test
+  fun `set up, an object's seam is hidden at a corner pressed on its outline, and cleared again`() = runDesktopComposeUiTest(width = 1280, height = 860) {
+    val server = FakeServer().apply { withObjects() }
+    setUp(server)
+    onNodeWithContentDescription("Job Case and lid").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("No corner for Case body").assertIsSelected()
+    assertEquals(3, onAllNodesWithTextCompat("As the file has it").fetchSemanticsNodes().size)
+    // One that lies on its side has no corner to press.
+    onNodeWithText("It lies on its side on the plate, so none of its corners prints upright.").assertExists()
+    onNodeWithContentDescription("Seam at back left of Clip (2)").assertDoesNotExist()
+
+    onNodeWithContentDescription("Seam at back right of Case body").performClick()
+    waitForIdle()
+    // The clip is a quarter turned, so what is at the back right of the plate is another corner of its own.
+    onNodeWithContentDescription("Seam at back right of Clip (1)").performClick()
+    waitForIdle()
+    assertEquals(listOf(SaveJobSeam("Case and lid", "Case body", 1, SeamCorner.HIGH_X_HIGH_Y), SaveJobSeam("Case and lid", "Clip", 1, SeamCorner.HIGH_X_LOW_Y)), server.seamsSent)
+    onNodeWithContentDescription("Seam at back right of Case body").assertIsSelected()
+    onNodeWithContentDescription("Seam at back right of Clip (1)").assertIsSelected()
+    assertEquals(2, onAllNodesWithTextCompat("Back right").fetchSemanticsNodes().size)
+    shot("33-seam-corner")
+
+    onNodeWithContentDescription("No corner for Case body").performClick()
+    waitForIdle()
+    assertEquals(SaveJobSeam("Case and lid", "Case body", 1, null), server.seamsSent.last())
+    onNodeWithContentDescription("No corner for Case body").assertIsSelected()
+    assertEquals(listOf("Clip"), server.project.seams.map { it.objectName })
+
+    // A refusal is shown, and nothing changes.
+    server.refuseSeam = "job 'Case and lid' has no object named 'Case body'"
+    onNodeWithContentDescription("Seam at back right of Case body").performClick()
+    waitForIdle()
+    onNodeWithText("job 'Case and lid' has no object named 'Case body'").assertExists()
+    onNodeWithContentDescription("No corner for Case body").assertIsSelected()
+  }
+
+  @Test
+  fun `set up, a corner for an object this version lacks can be cleared, and a job with no objects has no seam to set`() = runComposeUiTest {
+    val server = FakeServer().apply { withObjects() }
+    server.project = server.project.copy(seams = listOf(JobSeam("Case and lid", "Tray", 1, SeamCorner.LOW_X_LOW_Y)))
+    setUp(server)
+    onNodeWithContentDescription("Job Inserts").performClick()
+    waitForIdle()
+    onNodeWithText("SEAM").assertDoesNotExist()
+    onNodeWithContentDescription("Job Case and lid").performClick()
+    waitForIdle()
+    onNodeWithText("A corner is chosen for Tray, which this version does not have.").assertExists()
+    onNodeWithText("Clear it").performScrollTo().performClick()
+    waitForIdle()
+    assertEquals(emptyList(), server.project.seams)
+    onNodeWithText("Clear it").assertDoesNotExist()
+  }
+
+  @Test
+  fun `the model shows where the seam is hidden, and a seam that could not be moved is a warning once sliced`() = runDesktopComposeUiTest(width = 1280, height = 860) {
+    val warning = "The seam of Case body was not moved to the chosen corner: no surface there faces out of the corner."
+    val server = FakeServer().apply { withObjects() }
+    server.project = server.project.copy(seams = listOf(JobSeam("Case and lid", "Case body", 1, SeamCorner.LOW_X_LOW_Y)))
+    val services = services(server, warnings = listOf(warning))
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText("$turning · the green post is where the seam is hidden").assertExists()
+    shot("33-seam-model")
+
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+    assertEquals(2, onAllNodesWithTextCompat(warning).fetchSemanticsNodes().size)
   }
 
   @Test

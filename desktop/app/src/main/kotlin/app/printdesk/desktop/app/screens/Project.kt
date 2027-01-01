@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -43,6 +44,8 @@ import app.printdesk.desktop.NotReady
 import app.printdesk.desktop.SliceChanged
 import app.printdesk.desktop.requireIntact
 import app.printdesk.desktop.Solid
+import app.printdesk.desktop.SEAM_MARK
+import app.printdesk.desktop.seamMarks
 import app.printdesk.model.MeshPack
 import app.printdesk.desktop.OptionEdit
 import app.printdesk.desktop.withChoice
@@ -72,6 +75,7 @@ import app.printdesk.model.Project
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.Recipe
 import app.printdesk.model.SaveColorway
+import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import com.slack.circuit.runtime.CircuitUiEvent
@@ -192,6 +196,8 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class SaveChoice(val replacing: String?, val choice: ProjectOption) : Event
     data class DeleteChoice(val name: String) : Event
     data class Recipe(val job: String, val recipeId: String?) : Event
+    /** Hide an object's seam at a corner, or leave it as the file has it. */
+    data class Seam(val seam: SaveJobSeam) : Event
     /** Show the picture, and what would print, for choices that are not saved yet; null goes back to the chosen colorway. */
     data class Try(val choices: Map<String, String>?) : Event
     data class SaveColorway(val id: String?, val name: String, val choices: Map<String, String>) : Event
@@ -292,7 +298,9 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     val wanted = looking?.let { Triple(it.jobId, project?.versions?.lastOrNull()?.id, load) }
     val nothing = if (wanted == null) resolution != null || error != null else wanted == without
     val model = view ?: !nothing
-    LaunchedEffect(model, looking?.jobId, project?.versions?.lastOrNull()?.id) {
+    // Where its seams were put, for the model to show.
+    val marked = project?.let { current -> current.seams.filter { it.job == looking?.name } }
+    LaunchedEffect(model, looking?.jobId, project?.versions?.lastOrNull()?.id, marked) {
       solid = null
       modelNote = null
       val current = project
@@ -303,7 +311,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
           modelNote = "The server sent no model for this job. If it has not been updated since models were added, update it."
           without = wanted
         } else {
-          val found = withContext(services.io) { Solid(MeshPack.decode(pack)) }
+          val found = withContext(services.io) { Solid(MeshPack.decode(pack), current.versions.last().jobs.firstOrNull { it.id == looking.jobId }?.let { seamMarks(it, current.seams) }.orEmpty()) }
           solid = found
           if (found.triangles == 0) without = wanted
         }
@@ -450,6 +458,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         is ProjectScreen.Event.Recipe -> change { current ->
           session.editor.saveJobRecipes(current.id, if (event.recipeId == null) current.jobRecipes - event.job else current.jobRecipes + (event.job to event.recipeId))
         }
+        is ProjectScreen.Event.Seam -> change { current -> session.editor.saveSeam(current.id, event.seam) }
         is ProjectScreen.Event.SaveColorway -> change { current ->
           val saved = session.editor.saveColorway(current.id, event.id, SaveColorway(event.name.trim(), event.choices))
           // Once it is there, it is the one in hand and the one being shown.
@@ -601,7 +610,7 @@ private fun ModelStage(state: ProjectScreen.State) {
   Box(Modifier.fillMaxSize().background(Color(0xFF24272D))) {
     if (solid != null) {
       val shades = state.resolution?.slots.orEmpty().associate { it.slotId to it.color?.hex }
-      val colors = solid.slots.map { slot -> shades[slot]?.removePrefix("#")?.toIntOrNull(16) ?: 0x8A8F98 }
+      val colors = solid.slots.map { slot -> if (slot == SEAM_MARK) Ink.accent.toArgb() and 0xFFFFFF else shades[slot]?.removePrefix("#")?.toIntOrNull(16) ?: 0x8A8F98 }
       ModelView(solid, colors, "Model of ${jobs.firstOrNull { it.jobId == state.modelJob }?.name ?: "the job"}, drag to turn", reset, Modifier.fillMaxSize())
     } else {
       Text(state.modelNote ?: if (jobs.isEmpty() && (state.resolution != null || state.error != null)) "Nothing prints with these choices." else "Loading the model…", Modifier.align(Alignment.Center).padding(Space.xl), style = Type.muted)
@@ -610,7 +619,7 @@ private fun ModelStage(state: ProjectScreen.State) {
       if (jobs.size > 1) for (job in jobs) Chip(job.name, on = job.jobId == state.modelJob) { state.eventSink(ProjectScreen.Event.ModelJob(job.jobId)) }
       if (solid != null) Button("Reset view", { reset++ })
     }
-    if (solid != null) Text("Drag to turn · scroll to zoom · ${"%,d".format(java.util.Locale.ROOT, solid.triangles)} triangles", Modifier.align(Alignment.BottomStart).padding(Space.m), style = Type.label)
+    if (solid != null) Text("Drag to turn · scroll to zoom · ${"%,d".format(java.util.Locale.ROOT, solid.triangles)} triangles" + if (SEAM_MARK in solid.slots) " · the green post is where the seam is hidden" else "", Modifier.align(Alignment.BottomStart).padding(Space.m), style = Type.label)
   }
 }
 

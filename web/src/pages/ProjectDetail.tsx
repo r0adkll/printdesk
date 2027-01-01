@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Check, CircleCheck, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, offeredBy } from "@/lib/api";
-import type { Color, Colorway, Job, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution } from "@/lib/api";
+import type { Color, Colorway, Job, JobObject, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution, SeamCorner } from "@/lib/api";
 import { ModelView } from "@/components/ModelView";
 import { ColorPick, MaterialPickerDialog, matchesColor } from "@/components/ColorPicker";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Preview, Select, Swatch } from "@/components/ui";
@@ -397,6 +397,16 @@ function SlotPane({ slot, options, colors, materials, onEdit }: { slot: string; 
   );
 }
 
+const DIRECTIONS = ["right", "back right", "back", "back left", "left", "front left", "front", "front right"];
+/** Which corner it is to someone looking down at the plate from its front, as the desktop app says it (D103). */
+function cornerWords({ shape }: JobObject, corner: SeamCorner): string {
+  if (!shape) return "chosen";
+  const x = corner.startsWith("HIGH_X") ? 1 : -1;
+  const y = corner.endsWith("HIGH_Y") ? 1 : -1;
+  const angle = Math.atan2(x * shape.placement[1] + y * shape.placement[4], x * shape.placement[0] + y * shape.placement[3]);
+  return DIRECTIONS[Math.floor((angle + 2 * Math.PI) / (Math.PI / 4) + 0.5) % 8];
+}
+
 /** A job: the recipe it prints with, and whether it prints every time. */
 function JobPane({ job, project, version, recipes, resolution, stamp, viewing, onRecipe, onOpenChoice }: {
   job: Job; project: Project; version: ProjectVersion; recipes: Recipe[]; resolution?: Resolution; stamp: string; viewing: string;
@@ -405,6 +415,10 @@ function JobPane({ job, project, version, recipes, resolution, stamp, viewing, o
   const slotName = new Map(version.slots.map((slot) => [slot.id, slot.name]));
   const governing = shapeOf(project.options, job.name);
   const would = resolution?.jobs.find((each) => each.name === job.name);
+  const seams = job.objects.flatMap((object) => {
+    const seam = project.seams.find((each) => each.job === job.name && each.objectName === object.name && each.occurrence === object.occurrence);
+    return seam ? [{ object, corner: seam.corner }] : [];
+  });
   return (
     <>
       <div className="flex flex-wrap gap-5">
@@ -440,6 +454,15 @@ function JobPane({ job, project, version, recipes, resolution, stamp, viewing, o
             "In every run. To print it only for some variants, add a choice between jobs."
           )}
         </span>
+        {seams.length > 0 && (
+          <>
+            <span className="font-medium">Seam</span>
+            <span className="text-muted">
+              {seams.map(({ object, corner }) => <span key={object.objectId} className="block">{object.name}{job.objects.filter((each) => each.name === object.name).length > 1 && ` (${object.occurrence})`}: hidden at the {cornerWords(object, corner)} corner</span>)}
+              <span className="text-subtle">Corners are chosen in the desktop app.</span>
+            </span>
+          </>
+        )}
         <span className="font-medium">Would print on</span>
         <span>{would ? would.printer?.name ?? <span className="text-warn">no printer has everything it needs yet</span> : <span className="text-muted">not printed with the choices being checked</span>}</span>
       </div>

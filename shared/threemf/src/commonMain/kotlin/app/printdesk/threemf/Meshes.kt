@@ -13,7 +13,7 @@ class PartMesh(val objectId: String, val partId: String, val vertices: FloatArra
  * item; a component's id is the part id the model settings use.
  */
 object ThreeMfMeshes {
-  private const val ROOT_MODEL = "3D/3dmodel.model"
+  internal const val ROOT_MODEL = "3D/3dmodel.model"
 
   /** Meshes of every part of the given objects. Objects and parts without geometry are left out. */
   fun read(archive: ThreeMfArchive, objectIds: Set<String>): List<PartMesh> {
@@ -52,15 +52,15 @@ object ThreeMfMeshes {
     return out
   }
 
-  private val IDENTITY = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f)
+  internal val IDENTITY = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f)
 
   /** A 3mf transform: three rows of rotation and scale, then the translation. */
-  private fun transformOf(text: String?): FloatArray {
+  internal fun transformOf(text: String?): FloatArray {
     val numbers = text?.trim()?.split(Regex("\\s+"))?.mapNotNull { it.toFloatOrNull() } ?: return IDENTITY
     return if (numbers.size == 12) numbers.toFloatArray() else IDENTITY
   }
 
-  private fun apply(t: FloatArray, p: FloatArray) = floatArrayOf(
+  internal fun apply(t: FloatArray, p: FloatArray) = floatArrayOf(
     p[0] * t[0] + p[1] * t[3] + p[2] * t[6] + t[9],
     p[0] * t[1] + p[1] * t[4] + p[2] * t[7] + t[10],
     p[0] * t[2] + p[1] * t[5] + p[2] * t[8] + t[11],

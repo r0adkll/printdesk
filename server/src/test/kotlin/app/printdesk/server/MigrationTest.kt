@@ -1,8 +1,14 @@
 package app.printdesk.server
 
+import app.printdesk.model.ConfirmImport
+import app.printdesk.model.JobChoice
+import app.printdesk.model.JobSeam
 import app.printdesk.model.SaveColor
+import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveMaterial
 import app.printdesk.model.SavePrinter
+import app.printdesk.model.SeamCorner
+import app.printdesk.model.SlotChoice
 import app.printdesk.status.SaveMachine
 import app.printdesk.status.TestMachine
 import java.io.File
@@ -11,6 +17,7 @@ import java.sql.DriverManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.runBlocking
 
@@ -24,6 +31,8 @@ class MigrationTest {
         statement.executeUpdate("INSERT INTO color SELECT id, name, hex, material_id, created_at FROM color_now")
         statement.executeUpdate("DROP TABLE color_now")
         statement.executeUpdate("DROP TABLE machine")
+        statement.executeUpdate("DROP TABLE job_seam")
+        statement.executeUpdate("DROP TABLE template_shapes")
         statement.executeUpdate("PRAGMA user_version = 1")
       }
     }
@@ -68,6 +77,8 @@ class MigrationTest {
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
           it.executeUpdate("DROP TABLE machine")
+          it.executeUpdate("DROP TABLE job_seam")
+          it.executeUpdate("DROP TABLE template_shapes")
           it.executeUpdate("PRAGMA user_version = 2")
         }
       }
@@ -107,6 +118,8 @@ class MigrationTest {
         DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
           connection.createStatement().use {
             it.executeUpdate("ALTER TABLE machine DROP COLUMN issuer_verified")
+            it.executeUpdate("DROP TABLE job_seam")
+            it.executeUpdate("DROP TABLE template_shapes")
             it.executeUpdate("PRAGMA user_version = 3")
           }
         }
@@ -124,5 +137,45 @@ class MigrationTest {
       dir.deleteRecursively()
     }
     Unit
+  }
+
+  @Test
+  fun `a database from before seam corners keeps its projects, and then takes corners`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val draft = before.imports.create("a.3mf", BareMeshUpload.bytes)
+      val project = before.projects.confirm(draft.id, ConfirmImport("Thing", listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.executeUpdate("DROP TABLE job_seam")
+          it.executeUpdate("DROP TABLE template_shapes")
+          it.executeUpdate("PRAGMA user_version = 4")
+        }
+      }
+
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        // Outlines are worked out again for what was imported before there were any.
+        assertEquals(project, upgraded.projects.get(project.id))
+        val name = project.versions.single().jobs.single().objects.single().also { assertNotNull(it.shape) }.name
+        upgraded.seams.save(project, SaveJobSeam("Plate", name, corner = SeamCorner.LOW_X_LOW_Y))
+        assertEquals(listOf(JobSeam("Plate", name, 1, SeamCorner.LOW_X_LOW_Y)), upgraded.projects.get(project.id)!!.seams)
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  /** An STL of one tetrahedron, which the server wraps as a slicer file. */
+  private object BareMeshUpload {
+    val bytes: ByteArray = run {
+      val corners = listOf("0 0 0", "20 0 0", "0 20 0", "0 0 20")
+      val faces = listOf(listOf(0, 2, 1), listOf(0, 1, 3), listOf(1, 2, 3), listOf(2, 0, 3))
+      ("solid a\n" + faces.joinToString("") { face -> "facet normal 0 0 0\nouter loop\n" + face.joinToString("") { "vertex ${corners[it]}\n" } + "endloop\nendfacet\n" } + "endsolid a\n").encodeToByteArray()
+    }
   }
 }

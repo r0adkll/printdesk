@@ -25,6 +25,7 @@ class Packages(
   private val files: FileStore,
   private val options: Options,
   private val settings: Settings,
+  private val seams: Seams,
 ) {
 
   /** Null when the project's latest version has no job with that id. Refused when the job is not ready. */
@@ -75,7 +76,9 @@ class Packages(
     val (withSlots, unmatched) = JobFile.withPartSlots(archive, job.parts.associate { PartRef(it.objectId, it.partId) to position.getValue(it.slotId) })
     check(unmatched.isEmpty()) { "the template no longer has parts $unmatched of job '${job.name}'" }
 
-    return JobPackage(job.id, job.name, files.put(ZipIo.write(withSlots)), job.plateIndex, printer, machine, process, filaments, emptyList())
+    val (painted, warnings) = seams.paint(withSlots, project, job)
+
+    return JobPackage(job.id, job.name, files.put(ZipIo.write(painted)), job.plateIndex, printer, machine, process, filaments, warnings)
   }
 
   private fun flattened(ref: PresetRef): JsonObject =

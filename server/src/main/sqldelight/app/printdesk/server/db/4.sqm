@@ -1,0 +1,16 @@
+-- The corner an object's seam is hidden at (D103). By names, so it outlives a version, as a recipe does.
+CREATE TABLE job_seam (
+  project_id TEXT NOT NULL REFERENCES project(id),
+  job_name TEXT NOT NULL,
+  object_name TEXT NOT NULL,
+  -- Which of the job's objects of that name, from 1 in the file's order.
+  occurrence INTEGER NOT NULL,
+  corner TEXT NOT NULL,
+  PRIMARY KEY (project_id, job_name, object_name, occurrence)
+);
+
+-- What a template's objects look like from above, worked out once: a template never changes.
+CREATE TABLE template_shapes (
+  template_file TEXT NOT NULL PRIMARY KEY REFERENCES stored_file(hash),
+  shapes_json TEXT NOT NULL
+);
