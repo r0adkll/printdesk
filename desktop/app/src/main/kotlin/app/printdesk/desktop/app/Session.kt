@@ -29,7 +29,11 @@ import kotlinx.coroutines.withContext
 data class QueuedJob(val projectId: String, val project: String, val colorway: String?, val sliced: SlicedJob, val sent: Boolean)
 
 /** What was last chosen for a project's run: kept while the app runs, so that leaving the project and coming back loses nothing. */
-data class RunChoices(val colorway: String? = null, val picks: Map<String, String> = emptyMap(), val printers: Map<String, String> = emptyMap())
+data class RunChoices(
+  val colorway: String? = null, val picks: Map<String, String> = emptyMap(), val printers: Map<String, String> = emptyMap(),
+  /** True when the picture was chosen over the model the page opens on. */
+  val picture: Boolean = false,
+)
 
 /** A menu command, with the shortcut shown beside it. */
 enum class Command { Reload, Back, Disconnect, Presets, Machines, Primary }

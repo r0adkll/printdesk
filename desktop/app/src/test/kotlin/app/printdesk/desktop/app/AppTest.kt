@@ -211,8 +211,10 @@ class AppTest {
     /** A slab in the Body slot with a small block of the Logo slot on it; asked for per job. */
     val meshed = mutableListOf<String>()
     var models = true
+    var meshFails: String? = null
     override fun mesh(projectId: String, jobId: String): ByteArray? {
       meshed += jobId
+      meshFails?.let { throw ServerRefusal(500, it) }
       if (!models) return null
       fun box(slot: String, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) = app.printdesk.model.MeshPart(
         slot, floatArrayOf(x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1),
@@ -623,6 +625,9 @@ class AppTest {
     assertEquals(ResolveRequest(colorway = "cw1", printers = mapOf("Inserts" to p2s.id)), server.resolved)
   }
 
+  /** A job's name in the tray: the same words are also on the model's tab for that job, which can be pressed. */
+  private fun ComposeUiTest.jobName(job: String) = onNode(androidx.compose.ui.test.hasText(job) and !androidx.compose.ui.test.hasClickAction())
+
   /** Which chip of a job is chosen, and whether it says that the server chose it. */
   private fun ComposeUiTest.assertChosen(job: String, printer: String, auto: Boolean) {
     val chosen = onAllNodes(hasContentDescription("Print $job on ", substring = true) and androidx.compose.ui.test.isSelected()).fetchSemanticsNodes().single()
@@ -630,20 +635,33 @@ class AppTest {
     assertEquals(listOfNotNull(printer, "AUTO".takeIf { auto }), chosen.config[androidx.compose.ui.semantics.SemanticsProperties.Text].map { it.text })
   }
 
-  @Test
-  fun `the stage shows a job as a model to turn, a job at a time, and says so when the server has none`() = runComposeUiTest {
-    val server = FakeServer()
-    val services = services(server)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    assertEquals(emptyList(), server.meshed) // nothing is fetched until it is asked for
+  private fun ComposeUiTest.awaitText(text: String) = waitUntil(timeoutMillis = 5_000) { onAllNodesWithTextCompat(text).fetchSemanticsNodes().isNotEmpty() }
 
-    onNodeWithText("3D").performClick()
-    waitUntil(timeoutMillis = 5_000) { onAllNodesWithTextCompat("Drag to turn · scroll to zoom · 24 triangles").fetchSemanticsNodes().isNotEmpty() }
+  private val noModel = "The server sent no model for this job. If it has not been updated since models were added, update it."
+  private val turning = "Drag to turn · scroll to zoom · 24 triangles"
+
+  /** That the stage is on the flat picture, with nothing said about a model. */
+  private fun ComposeUiTest.assertOnPicture() {
+    onNodeWithText("Picture").assertIsSelected()
+    onNodeWithContentDescription("Pocket Case in the chosen colors").assertExists()
+    onNodeWithText("Reset view").assertDoesNotExist()
+    onNodeWithText(noModel).assertDoesNotExist()
+    onNodeWithText("Loading the model…").assertDoesNotExist()
+  }
+
+  @Test
+  fun `the project page opens on a job's model, asked for once, and another job's is a press away`() = runComposeUiTest {
+    val server = FakeServer()
+    openProject(services(server))
+
+    awaitText(turning)
+    onNodeWithText("3D").assertIsSelected()
     onNodeWithContentDescription("Model of Case and lid, drag to turn").assertExists()
     assertEquals(listOf("j1"), server.meshed)
+    // The drawing is made off this thread.
+    Thread.sleep(300)
+    waitForIdle()
+    shot("31-project-3d-default")
     // Turning it by hand, then putting it back.
     onNodeWithContentDescription("Model of Case and lid, drag to turn").performMouseInput { moveTo(center); press(); moveBy(Offset(60f, -30f)); release() }
     waitForIdle()
@@ -656,13 +674,70 @@ class AppTest {
     onAllNodesWithTextCompat("Inserts")[0].performClick()
     waitUntil(timeoutMillis = 5_000) { onAllNodes(hasContentDescription("Model of Inserts, drag to turn")).fetchSemanticsNodes().isNotEmpty() }
     assertEquals(listOf("j1", "j2"), server.meshed)
+  }
+
+  @Test
+  fun `choosing the picture holds for the project, until the model is chosen again`() = runComposeUiTest {
+    val server = FakeServer()
+    val services = services(server)
+    openProject(services)
+    awaitText(turning)
 
     onNodeWithText("Picture").performClick()
     waitForIdle()
-    onNodeWithContentDescription("Model of Inserts, drag to turn").assertDoesNotExist()
+    assertOnPicture()
+    onNodeWithContentDescription("Queue").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    assertOnPicture()
+    assertEquals(listOf("j1"), server.meshed)
+    assertEquals(RunChoices(picture = true), services.runChoices["p1"])
+    // And at the next launch.
+    services.keep()
+    assertEquals(RunChoices(picture = true), services.runs.load("https://printdesk.test")?.second?.get("p1"))
+
+    onNodeWithText("3D").performClick()
+    awaitText(turning)
+    assertEquals(RunChoices(), services.runChoices["p1"])
+
+    // Chosen by hand, it stays and says why there is nothing on it.
+    onNodeWithText("Picture").performClick()
     server.models = false
     onNodeWithText("3D").performClick()
-    waitUntil(timeoutMillis = 5_000) { onAllNodesWithTextCompat("The server sent no model for this job. If it has not been updated since models were added, update it.").fetchSemanticsNodes().isNotEmpty() }
+    awaitText(noModel)
+    onNodeWithText("3D").assertIsSelected()
+  }
+
+  @Test
+  fun `with no model from the server the page shows the picture, and asks again on reload`() = runComposeUiTest {
+    val server = FakeServer()
+    server.models = false
+    val services = services(server)
+    openProject(services)
+
+    assertOnPicture()
+    assertEquals(listOf("j1"), server.meshed)
+    assertEquals(RunChoices(), services.runChoices["p1"])
+
+    server.models = true
+    services.commands.tryEmit(Command.Reload)
+    awaitText(turning)
+    assertEquals(listOf("j1", "j1"), server.meshed)
+  }
+
+  @Test
+  fun `a model that cannot be fetched leaves the picture, with no error`() = runComposeUiTest {
+    val server = FakeServer()
+    server.meshFails = "the mesh broke"
+    openProject(services(server))
+
+    assertOnPicture()
+    onNodeWithText("the mesh broke").assertDoesNotExist()
+    assertEquals(listOf("j1"), server.meshed)
+    // Asked for by hand, it says what went wrong.
+    onNodeWithText("3D").performClick()
+    awaitText("the mesh broke")
   }
 
   @Test
@@ -1002,7 +1077,7 @@ class AppTest {
         onNodeWithText("Slice 2 jobs").performClick()
         waitForIdle()
         shot("22-sliced-$width")
-        val name = onNodeWithText("Case and lid").fetchSemanticsNode().boundsInRoot
+        val name = jobName("Case and lid").fetchSemanticsNode().boundsInRoot
         assertTrue(name.width >= 140, "the name has ${name.width} at $width")
         assertEquals(2, onAllNodesWithTextCompat(label).fetchSemanticsNodes().size, "at $width")
         assertEquals(2, handOffs().fetchSemanticsNodes().size)
@@ -1809,7 +1884,7 @@ class AppTest {
       // Only the printer with machines was asked about, and only once.
       assertEquals(listOf("p1s"), server.lookedAt)
       shot(if (width == 1024) "27-project-machines" else "27-project-machines-$width")
-      val name = onNodeWithText("Case and lid").fetchSemanticsNode().boundsInRoot
+      val name = jobName("Case and lid").fetchSemanticsNode().boundsInRoot
       assertTrue(name.width >= 140, "the name has ${name.width} at $width")
 
       press("Print Inserts on P2S")
@@ -1824,7 +1899,7 @@ class AppTest {
       waitForIdle()
       assertEquals(listOf("p1s"), server.lookedAt)
       assertEquals(2, handOffs().fetchSemanticsNodes().size)
-      assertTrue(onNodeWithText("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
+      assertTrue(jobName("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
       shot("27-project-machines-sliced-$width")
 
       press("Refresh machines")
@@ -2178,7 +2253,7 @@ class AppTest {
         onNodeWithText("JOBS · 2").assertExists()
         onNodeWithText("machines read at ${timeOf(readAt)}").assertExists()
         for (job in listOf("Case and lid", "Inserts")) for (printer in listOf("P2S", "P1S", "A1")) whole("Print $job on $printer")
-        assertTrue(onNodeWithText("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
+        assertTrue(jobName("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
         assertMachine("Bench P2S", "idle")
         assertEquals("no machine set up", mark("Inserts", "A1"))
       }
@@ -2225,7 +2300,7 @@ class AppTest {
       onNodeWithText("Slice 2 jobs").performClick()
       waitForIdle()
       assertEquals(2, handOffs().fetchSemanticsNodes().size)
-      assertTrue(onNodeWithText("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
+      assertTrue(jobName("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
       shot("29-tray-many-printers-$width")
       press("Printer for Inserts")
       onNodeWithText("Let the server pick").performClick()
