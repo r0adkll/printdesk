@@ -45,7 +45,7 @@ test("importing a slicer file: review, name what matters, create the project", a
   // Gaps are pointed out only once a submit is tried, and the message goes away with the fix.
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByRole("button", { name: "Create project" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Give every kept plate a job name.");
+  await expect(page.getByRole("alert")).toHaveText("Give every kept plate a name.");
   await slots.first().fill("");
   await jobs.nth(1).fill("Inserts");
   await expect(page.getByRole("alert")).toHaveText("Name every slot the kept plates print with.");
@@ -57,7 +57,7 @@ test("importing a slicer file: review, name what matters, create the project", a
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("heading", { name: "Pocket Case" })).toBeVisible();
   await expect(page.getByText("slot 'Body' has no color: choose the material it is printed in")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Job Case and lid", exact: true })).toContainText("needs a recipe");
+  await expect(page.getByRole("button", { name: "Plate Case and lid", exact: true })).toContainText("needs a recipe");
 
   // The draft is used up: it no longer waits for review.
   await page.getByRole("navigation").getByRole("link", { name: "Import" }).click();
@@ -110,7 +110,7 @@ test("materials for the colors: made by hand, and each color given one", async (
   await expect(page.getByRole("region", { name: "Colors of PLA" }).getByRole("button", { name: /^Edit / })).toHaveCount(3);
 });
 
-test("the project editor: slots take materials, a choice between jobs is a grid, a colorway is saved", async ({ page }) => {
+test("the project editor: slots take materials, a choice between plates is a grid, a colorway is saved", async ({ page }) => {
   await signedIn(page, "/projects");
   await page.getByRole("link", { name: /Pocket Case/ }).click();
   const part = (name: string) => page.getByRole("button", { name, exact: true });
@@ -154,8 +154,8 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
   await expect(line(ready, "Logo", "Gold")).toBeVisible();
   await expect(line(ready, "Insert", "Hot Pink")).toBeVisible();
 
-  // A choice between jobs, as a grid: with the inserts, or the case alone.
-  await page.getByRole("button", { name: "+ Choice between jobs" }).click();
+  // A choice between plates, as a grid: with the inserts, or the case alone.
+  await page.getByRole("button", { name: "+ Choice between plates" }).click();
   await expect(page.getByRole("button", { name: "Add choice" })).toBeDisabled();
   await page.getByLabel("Name of the choice").fill("Inserts");
   await page.getByLabel("Name of the alternative").nth(0).fill("With Inserts");
@@ -165,7 +165,7 @@ test("the project editor: slots take materials, a choice between jobs is a grid,
   await page.getByRole("button", { name: "Add choice" }).click();
   await expect(part("Choice Inserts")).toContainText("With Inserts or Without Inserts");
   await expect(line(ready, "Inserts")).toBeVisible(); // still printed by default
-  await part("Job Inserts").click();
+  await part("Plate Inserts").click();
   await expect(page.getByText("Only for With Inserts, of the choice")).toBeVisible();
 
   // The project as a model to turn: drawn in the slots' colors, a job at a time.
@@ -324,11 +324,11 @@ test("setup: printers, materials and recipes take the project to ready", async (
   await page.getByRole("link", { name: /Pocket Case/ }).click();
   const ready = page.locator("section[aria-labelledby=ready]");
   // Each job is where its recipe is chosen.
-  await page.getByRole("button", { name: "Job Case and lid", exact: true }).click();
+  await page.getByRole("button", { name: "Plate Case and lid", exact: true }).click();
   await page.getByLabel("Recipe for Case and lid").selectOption({ label: "Case" });
-  await page.getByRole("button", { name: "Job Inserts", exact: true }).click();
+  await page.getByRole("button", { name: "Plate Inserts", exact: true }).click();
   await page.getByLabel("Recipe for Inserts").selectOption({ label: "TPU insert" });
-  await expect(page.getByRole("button", { name: "Job Inserts", exact: true })).toContainText("TPU insert");
+  await expect(page.getByRole("button", { name: "Plate Inserts", exact: true })).toContainText("TPU insert");
   await expect(ready.getByText("Everything this needs is set up.")).toBeVisible();
   // Each job lands on the one printer that has all of its settings.
   await expect(line(ready, "Case and lid", "on P2S")).toBeVisible();
@@ -339,9 +339,9 @@ test("setup: printers, materials and recipes take the project to ready", async (
   const chosen = await request.put(`/api/v1/projects/${id}/seams`, { data: { job: "Case and lid", objectName: "Case", corner: "HIGH_X_LOW_Y" }, headers: { Authorization: `Bearer ${token()}` } });
   expect(chosen.ok()).toBeTruthy();
   await page.reload();
-  await page.getByRole("button", { name: "Job Inserts", exact: true }).click();
+  await page.getByRole("button", { name: "Plate Inserts", exact: true }).click();
   await expect(page.getByText(/hidden at the/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Job Case and lid", exact: true }).click();
+  await page.getByRole("button", { name: "Plate Case and lid", exact: true }).click();
   await expect(page.getByText("Case: hidden at the front right corner")).toBeVisible();
 });
 
@@ -522,7 +522,7 @@ test("deleting: refused while something depends on it, with the reason; done onc
 
   await nav("Recipes");
   await remove("Case");
-  await expect(page.getByRole("alert")).toHaveText("job 'Case and lid' of Pocket Case prints with 'Case'; give it another recipe first");
+  await expect(page.getByRole("alert")).toHaveText("plate 'Case and lid' of Pocket Case prints with 'Case'; give it another recipe first");
 
   // Deleting a printer takes its presets off materials and recipes, so the project is no longer ready.
   await nav("Printers");

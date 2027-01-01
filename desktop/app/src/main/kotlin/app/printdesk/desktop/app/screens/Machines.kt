@@ -312,7 +312,7 @@ fun MachinesUi(state: MachinesScreen.State, modifier: Modifier = Modifier) {
   state.form?.let { form -> key(form.opening) { MachineForm(form, state.printers, state.eventSink) } }
   Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
     Text(
-      "A machine is one physical printer on your network. A printer, made under Presets, is what jobs are sliced for, and several machines can be the same one. Adding machines lets Printdesk read what each has loaded.",
+      "A machine is one physical printer on your network. A printer, made under Presets, is what plates are sliced for, and several machines can be the same one. Adding machines lets Printdesk read what each has loaded.",
       Modifier.widthIn(max = 720.dp), style = Type.muted,
     )
     state.error?.let { Notice(listOf(it), Tone.Bad) }

@@ -382,7 +382,7 @@ fun Application.printdesk(graph: ServerGraph) {
         get("/projects/{id}/jobs/{job}/thumbnail") {
           val project = call.project(graph) ?: return@get
           val png = graph.projects.thumbnail(project, call.parameters["job"].orEmpty(), graph.files)
-            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no picture of that job"))
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no picture of that plate"))
           call.respondBytes(png, ContentType.Image.PNG)
         }
 
@@ -576,7 +576,7 @@ fun Application.printdesk(graph: ServerGraph) {
             else -> return@post call.respond(HttpStatusCode.UnprocessableEntity, ApiError("face must be 'top' or 'bottom'"))
           }
           val png = graph.previews.render(project, call.parameters["job"].orEmpty(), face, ResolveRequest(request.colorway, request.choices))
-            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("there is nothing to draw for that job"))
+            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("there is nothing to draw for that plate"))
           call.respondBytes(png, ContentType.Image.PNG)
         }
 
@@ -584,7 +584,7 @@ fun Application.printdesk(graph: ServerGraph) {
         get("/projects/{id}/jobs/{job}/mesh") {
           val project = call.project(graph) ?: return@get
           val pack = graph.previews.mesh(project, call.parameters["job"].orEmpty())
-            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("there is no geometry for that job"))
+            ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("there is no geometry for that plate"))
           call.respondBytes(pack, ContentType.Application.OctetStream)
         }
 
@@ -592,7 +592,7 @@ fun Application.printdesk(graph: ServerGraph) {
         post("/projects/{id}/jobs/{job}/package") {
           val project = call.project(graph) ?: return@post
           val built = graph.packages.build(project, call.parameters["job"].orEmpty(), call.receive<ResolveRequest>())
-            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such job"))
+            ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such plate"))
           call.respond(built)
         }
 

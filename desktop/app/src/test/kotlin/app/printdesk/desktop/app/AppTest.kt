@@ -205,7 +205,7 @@ class AppTest {
       return Resolution(
         "v1", listOf(ResolvedJob("j1", "Case and lid", p2s), ResolvedJob("j2", "Inserts", p2s)),
         listOf(ResolvedSlot("s1", "Body", body), ResolvedSlot("s2", "Logo", gold)),
-        emptyList(), if (ready) emptyList() else listOf("job 'Inserts' has no recipe"), ready,
+        emptyList(), if (ready) emptyList() else listOf("plate 'Inserts' has no recipe"), ready,
       )
     }
     override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage {
@@ -587,14 +587,14 @@ class AppTest {
     waitForIdle()
 
     onNodeWithText("Black").assertExists()
-    onNodeWithText("Slice 2 jobs").assertIsEnabled()
+    onNodeWithText("Slice 2 plates").assertIsEnabled()
     shot("4-project")
 
     onNodeWithContentDescription("Colorway: Royal").performClick()
     waitForIdle()
     onNodeWithText("Royal Purple").assertExists()
 
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     onNodeWithText("3h 53m").assertExists()
     // The inspector turns to what to load, per job.
@@ -612,7 +612,7 @@ class AppTest {
     waitForIdle()
     onNodeWithContentDescription("Colorway: Royal").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     onNodeWithText("Parts were placed again to fit this printer.").assertExists()
     assertEquals(emptyList(), sent.jobs)
@@ -653,7 +653,7 @@ class AppTest {
     shot("18-print-choices")
 
     // Slicing asks for the same, and the queue says what it was.
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     assertEquals(listOf(asked, asked), server.packaged)
     onNodeWithContentDescription("Queue").performClick()
@@ -688,7 +688,7 @@ class AppTest {
     assertChosen("Inserts", "P1S", auto = false)
     assertChosen("Case and lid", "P2S", auto = true)
     shot("19-pick-printer")
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     assertEquals(mapOf("Inserts" to "p1s"), server.packaged.last().printers)
 
@@ -701,14 +701,14 @@ class AppTest {
     assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s")), server.resolved)
 
     // Sliced, the printer can still be changed: that puts the slice aside and the job is sliced for the other.
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     assertEquals(2, handOffs().fetchSemanticsNodes().size)
     onNodeWithContentDescription("Print Case and lid on P1S").performClick()
     waitForIdle()
     assertEquals(0, handOffs().fetchSemanticsNodes().size)
     assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s", "Case and lid" to "p1s")), server.resolved)
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     assertEquals(mapOf("Inserts" to "p1s", "Case and lid" to "p1s"), server.packaged.last().printers)
     onAllNodes(hasContentDescription("Let the server pick"))[0].performClick()
@@ -742,7 +742,7 @@ class AppTest {
 
   private fun ComposeUiTest.awaitText(text: String) = waitUntil(timeoutMillis = 5_000) { onAllNodesWithTextCompat(text).fetchSemanticsNodes().isNotEmpty() }
 
-  private val noModel = "The server sent no model for this job. If it has not been updated since models were added, update it."
+  private val noModel = "The server sent no model for this plate. If it has not been updated since models were added, update it."
   private val turning = "Drag to turn · scroll to zoom · 24 triangles"
 
   /** That the stage is on the flat picture, with nothing said about a model. */
@@ -854,7 +854,7 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
 
     sendThroughCheck(0)
@@ -884,7 +884,7 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
 
     // The second job's parts were placed again, so its check has every kind of line.
@@ -970,7 +970,7 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     handOffs()[0].performClick()
     waitForIdle()
@@ -1152,8 +1152,8 @@ class AppTest {
     start(services)
     waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("Open Pocket Case")).fetchSemanticsNodes().isNotEmpty() }
     onNodeWithContentDescription("Open Pocket Case").performClick()
-    appears("Slice 2 jobs")
-    onNodeWithText("Slice 2 jobs").performClick()
+    appears("Slice 2 plates")
+    onNodeWithText("Slice 2 plates").performClick()
     waitUntil(timeoutMillis = 10_000) { handOffs().fetchSemanticsNodes().size == 2 }
     handOffs()[0].performClick()
     appears("Reading what is loaded…")
@@ -1179,7 +1179,7 @@ class AppTest {
         start(services)
         onNodeWithContentDescription("Open Pocket Case").performClick()
         waitForIdle()
-        onNodeWithText("Slice 2 jobs").performClick()
+        onNodeWithText("Slice 2 plates").performClick()
         waitForIdle()
         shot("22-sliced-$width")
         val name = jobName("Case and lid").fetchSemanticsNode().boundsInRoot
@@ -1210,7 +1210,7 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     assertEquals(listOf("140.2 g", "140.2 g"), gramsBeside("Gold"))
     assertEquals(listOf("3.1 g", "3.1 g"), gramsBeside("Black"))
@@ -1238,18 +1238,18 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
-    onNodeWithText("Nothing sliced yet. Open a project and slice it; its jobs wait here until you send them.").assertExists()
-    onNodeWithText("No jobs queued").assertExists()
+    onNodeWithText("Nothing sliced yet. Open a project and slice it; its plates wait here until you send them.").assertExists()
+    onNodeWithText("No plates queued").assertExists()
 
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
     // One run, with what it comes to, and what to load for each job.
-    onNodeWithText("2 jobs · 4h 18m · 286.5 g").assertExists()
-    onNodeWithText("2 jobs · 4h 18m of printing · 286.5 g").assertExists()
+    onNodeWithText("2 plates · 4h 18m · 286.5 g").assertExists()
+    onNodeWithText("2 plates · 4h 18m of printing · 286.5 g").assertExists()
     assertEquals(2, onAllNodesWithTextCompat("PLA Basic · Body").fetchSemanticsNodes().size)
     sendThroughCheck(1)
     assertEquals(listOf("Case and lid"), sent.jobs)
@@ -1259,7 +1259,7 @@ class AppTest {
 
     onNodeWithContentDescription("Show the file of Inserts").performClick()
     assertEquals(listOf("Inserts.gcode.3mf"), shown)
-    onNodeWithText("Clear 1 sent job").performClick()
+    onNodeWithText("Clear 1 sent plate").performClick()
     waitForIdle()
     assertEquals(listOf("Inserts"), services.queue.map { it.sliced.job.jobName })
     onNodeWithText("Open again").assertDoesNotExist()
@@ -1267,13 +1267,13 @@ class AppTest {
     // A job is taken out on its own; and the run's project is a press away.
     onNodeWithContentDescription("Open project Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").assertExists()
+    onNodeWithText("Slice 2 plates").assertExists()
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
     onNodeWithContentDescription("Remove Inserts").performClick()
     waitForIdle()
     assertEquals(0, services.queue.size)
-    onNodeWithText("No jobs queued").assertExists()
+    onNodeWithText("No plates queued").assertExists()
   }
 
   @Test
@@ -1290,7 +1290,7 @@ class AppTest {
     waitForIdle()
     onNodeWithContentDescription("Print Inserts on P1S").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     onNodeWithContentDescription("Queue").performClick()
     waitForIdle()
@@ -1332,7 +1332,7 @@ class AppTest {
     // Slicing puts jobs in the queue; their folders are not old.
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     val before = server.packaged.size
     onNodeWithText("Slice again").performClick()
@@ -1362,7 +1362,7 @@ class AppTest {
     val server = FakeServer()
     val services = services(server)
     openProject(services)
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
 
     shot("32-project-rename-pencil")
@@ -1452,7 +1452,7 @@ class AppTest {
     // The first slot is in hand, and says what it needs. Slicing belongs to the other mode.
     onNodeWithContentDescription("Slot Body").assertIsSelected()
     assertEquals(2, onAllNodesWithTextCompat("needs a material").fetchSemanticsNodes().size)
-    onNodeWithText("Slice 2 jobs").assertDoesNotExist()
+    onNodeWithText("Slice 2 plates").assertDoesNotExist()
     shot("14-setup-empty")
 
     // A material with no colors cannot be what a slot is printed in.
@@ -1518,10 +1518,10 @@ class AppTest {
   }
 
   @Test
-  fun `set up, a job is given its recipe, and a choice between jobs is a grid of ticks`() = runComposeUiTest {
+  fun `set up, a job is given its recipe, and a choice between plates is a grid of ticks`() = runComposeUiTest {
     val server = FakeServer()
     setUp(server)
-    onNodeWithContentDescription("Job Inserts").performClick()
+    onNodeWithContentDescription("Plate Inserts").performClick()
     waitForIdle()
     assertEquals(2, onAllNodesWithTextCompat("needs a recipe").fetchSemanticsNodes().size)
     onNodeWithContentDescription("RECIPE").performClick()
@@ -1529,7 +1529,7 @@ class AppTest {
     onNodeWithText("TPU insert").performClick()
     waitForIdle()
     assertEquals(mapOf("Inserts" to "r2"), server.project.jobRecipes)
-    onNodeWithText("In every run. To print it only for some variants, add a choice between jobs.").assertExists()
+    onNodeWithText("In every run. To print it only for some variants, add a choice between plates.").assertExists()
 
     // A choice: two alternatives to name, and a tick where a job prints.
     onNodeWithText("New choice").performClick()
@@ -1563,7 +1563,7 @@ class AppTest {
     onNodeWithText("Save choice").performClick()
     waitForIdle()
     assertEquals(variant.copy(choices = variant.choices + ShapeChoice("Deep Logo", listOf("Inserts")), defaultChoice = "Deep Logo"), server.project.options.single())
-    onNodeWithContentDescription("Job Inserts").performClick()
+    onNodeWithContentDescription("Plate Inserts").performClick()
     waitForIdle()
     onNodeWithText("Only for Carts or Deep Logo, of the choice “Variant”.").assertExists()
 
@@ -1598,7 +1598,7 @@ class AppTest {
   fun `set up, an object's seam is hidden at a corner pressed on its outline, and cleared again`() = runDesktopComposeUiTest(width = 1280, height = 860) {
     val server = FakeServer().apply { withObjects() }
     setUp(server)
-    onNodeWithContentDescription("Job Case and lid").performClick()
+    onNodeWithContentDescription("Plate Case and lid").performClick()
     waitForIdle()
     onNodeWithContentDescription("No corner for Case body").assertIsSelected()
     assertEquals(3, onAllNodesWithTextCompat("As the file has it").fetchSemanticsNodes().size)
@@ -1624,10 +1624,10 @@ class AppTest {
     assertEquals(listOf("Clip"), server.project.seams.map { it.objectName })
 
     // A refusal is shown, and nothing changes.
-    server.refuseSeam = "job 'Case and lid' has no object named 'Case body'"
+    server.refuseSeam = "plate 'Case and lid' has no object named 'Case body'"
     onNodeWithContentDescription("Seam at back right of Case body").performClick()
     waitForIdle()
-    onNodeWithText("job 'Case and lid' has no object named 'Case body'").assertExists()
+    onNodeWithText("plate 'Case and lid' has no object named 'Case body'").assertExists()
     onNodeWithContentDescription("No corner for Case body").assertIsSelected()
   }
 
@@ -1636,10 +1636,10 @@ class AppTest {
     val server = FakeServer().apply { withObjects() }
     server.project = server.project.copy(seams = listOf(JobSeam("Case and lid", "Tray", 1, SeamCorner.LOW_X_LOW_Y)))
     setUp(server)
-    onNodeWithContentDescription("Job Inserts").performClick()
+    onNodeWithContentDescription("Plate Inserts").performClick()
     waitForIdle()
     onNodeWithText("SEAM").assertDoesNotExist()
-    onNodeWithContentDescription("Job Case and lid").performClick()
+    onNodeWithContentDescription("Plate Case and lid").performClick()
     waitForIdle()
     onNodeWithText("A corner is chosen for Tray, which this version does not have.").assertExists()
     onNodeWithText("Clear it").performScrollTo().performClick()
@@ -1661,7 +1661,7 @@ class AppTest {
     onNodeWithText("$turning · the green post is where the seam is hidden").assertExists()
     shot("33-seam-model")
 
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
     assertEquals(2, onAllNodesWithTextCompat(warning).fetchSemanticsNodes().size)
   }
@@ -1739,8 +1739,8 @@ class AppTest {
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
 
-    onNodeWithText("• job 'Inserts' has no recipe").assertExists()
-    onNodeWithText("Slice 2 jobs").assertIsNotEnabled()
+    onNodeWithText("• plate 'Inserts' has no recipe").assertExists()
+    onNodeWithText("Slice 2 plates").assertIsNotEnabled()
     shot("8-not-ready")
   }
 
@@ -1751,7 +1751,7 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     waitForIdle()
 
     onNodeWithText("Case and lid could not be sliced for P2S: it does not fit").assertExists()
@@ -2174,7 +2174,7 @@ class AppTest {
       press("Print Inserts on P1S")
       assertMachine("Left P1S", "printing 43%")
 
-      onNodeWithText("Slice 2 jobs").performClick()
+      onNodeWithText("Slice 2 plates").performClick()
       waitForIdle()
       assertEquals(listOf("p1s"), server.lookedAt)
       assertEquals(2, handOffs().fetchSemanticsNodes().size)
@@ -2224,7 +2224,7 @@ class AppTest {
     pick("P2S")
     pick("P1S")
     // Slicing does not wait for the reading.
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     until { handOffs().fetchSemanticsNodes().size == 2 }
     assertEquals(listOf("p1s"), server.lookedAt)
     answer.countDown()
@@ -2250,7 +2250,7 @@ class AppTest {
       onNodeWithText("no machine set up", substring = true).assertDoesNotExist()
       onNodeWithText("Open Machines").assertDoesNotExist()
       onNodeWithText("something broke").assertDoesNotExist()
-      onNodeWithText("Slice 2 jobs").assertIsEnabled()
+      onNodeWithText("Slice 2 plates").assertIsEnabled()
       assertEquals(emptyList(), server.lookedAt)
     }
     asBefore()
@@ -2276,7 +2276,7 @@ class AppTest {
     // The names are there without a state.
     onNodeWithText("Left P1S").assertExists()
     onNodeWithText("could not be read").assertDoesNotExist()
-    onNodeWithText("Slice 2 jobs").performClick()
+    onNodeWithText("Slice 2 plates").performClick()
     until { handOffs().fetchSemanticsNodes().size == 2 }
     onNodeWithText("reading machines…").assertExists()
 
@@ -2565,7 +2565,7 @@ class AppTest {
     press("Refresh machines")
     assertEquals("no machine could be read", mark("Inserts", "P1S"))
     onNodeWithText("P1S: the gateway gave up").assertExists()
-    onNodeWithText("Slice 2 jobs").assertIsEnabled()
+    onNodeWithText("Slice 2 plates").assertIsEnabled()
   }
 
   @Test
@@ -2581,7 +2581,7 @@ class AppTest {
         assertTrue(node.boundsInRoot.width >= 64 && node.boundsInRoot.right < width - 281, "$description is cut at $width")
       }
       fun check() {
-        onNodeWithText("JOBS · 2").assertExists()
+        onNodeWithText("PLATES · 2").assertExists()
         onNodeWithText("machines read at ${timeOf(readAt)}").assertExists()
         for (job in listOf("Case and lid", "Inserts")) for (printer in listOf("P2S", "P1S", "A1")) whole("Print $job on $printer")
         assertTrue(jobName("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
@@ -2590,7 +2590,7 @@ class AppTest {
       }
       shot(if (width == 1024) "28-tray-chips-before" else "28-tray-chips-before-$width")
       check()
-      onNodeWithText("Slice 2 jobs").performClick()
+      onNodeWithText("Slice 2 plates").performClick()
       waitForIdle()
       check()
       assertEquals(2, handOffs().fetchSemanticsNodes().size)
@@ -2601,7 +2601,7 @@ class AppTest {
       press("Print Case and lid on A1")
       assertEquals(0, handOffs().fetchSemanticsNodes().size)
       onNodeWithText("No machine set up").assertExists()
-      onNodeWithText("Slice 2 jobs").performClick()
+      onNodeWithText("Slice 2 plates").performClick()
       waitForIdle()
       assertEquals(mapOf("Inserts" to "p1s", "Case and lid" to "a1"), server.packaged.last().printers)
       assertEquals(2, handOffs().fetchSemanticsNodes().size)
@@ -2628,7 +2628,7 @@ class AppTest {
       assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s")), server.resolved)
       onNodeWithText("your pick").assertExists()
       assertMachine("Left P1S", "printing 43%")
-      onNodeWithText("Slice 2 jobs").performClick()
+      onNodeWithText("Slice 2 plates").performClick()
       waitForIdle()
       assertEquals(2, handOffs().fetchSemanticsNodes().size)
       assertTrue(jobName("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
@@ -2933,8 +2933,8 @@ class AppTest {
 
       assertAtEdge("Reload") // the projects screen
       press("Open $name")
-      assertAtEdge("Slice 2 jobs")
-      assertEquals(onNodeWithText("Slice 2 jobs").fetchSemanticsNode().boundsInRoot.left - 8f, right("Reload"), 1f)
+      assertAtEdge("Slice 2 plates")
+      assertEquals(onNodeWithText("Slice 2 plates").fetchSemanticsNode().boundsInRoot.left - 8f, right("Reload"), 1f)
       onNodeWithText("Configure").performClick()
       waitForIdle()
       assertAtEdge("Reload")
@@ -2956,7 +2956,7 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 jobs").assertExists()
+    onNodeWithText("Slice 2 plates").assertExists()
 
     // The toolbar's main action is also a menu command with a shortcut.
     services.commands.tryEmit(Command.Primary)
@@ -2966,7 +2966,7 @@ class AppTest {
     services.commands.tryEmit(Command.Back)
     waitForIdle()
     onNodeWithText("NAME").assertExists()
-    onNodeWithText("Slice 2 jobs").assertDoesNotExist()
+    onNodeWithText("Slice 2 plates").assertDoesNotExist()
 
     services.commands.tryEmit(Command.Disconnect)
     waitForIdle()

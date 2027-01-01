@@ -160,5 +160,5 @@ class BambuStudioCli(
     null
   }
 
-  private fun safeName(name: String) = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "job" }
+  private fun safeName(name: String) = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "plate" }
 }

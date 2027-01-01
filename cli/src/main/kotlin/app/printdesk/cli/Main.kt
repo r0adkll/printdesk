@@ -22,13 +22,14 @@ import kotlin.system.exitProcess
 
 private const val USAGE = """printdesk-cli: works with a Printdesk server from the computer that has the slicer.
 
-  printdesk-cli print --server URL --project NAME [--colorway NAME] [--job NAME]... [--send] [--fresh]
+  printdesk-cli print --server URL --project NAME [--colorway NAME] [--job PLATE]... [--send] [--fresh]
       Slice what a project needs, in the colors of a saved colorway (its defaults when none is
-      named), and say how long each job takes and what it uses. With --send, each sliced file is
+      named), and say how long each plate takes and what it uses. With --send, each sliced file is
       then opened in Bambu Connect, where you pick the printer and start it.
+      --job PLATE     slice only the plate of this name; may be given more than once
       --slicer PATH   Bambu Studio's program; default: inside /Applications/BambuStudio.app
       --out DIR       where sliced files are kept; default: ~/Library/Caches/Printdesk
-      --fresh         slice again even when an earlier slice of the same job is there
+      --fresh         slice again even when an earlier slice of the same plate is there
 
   printdesk-cli presets list
       Show your own presets in Bambu Studio.

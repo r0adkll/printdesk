@@ -143,7 +143,7 @@ class Dispatcher(
     } else {
       request.jobs.map { name ->
         resolution.jobs.firstOrNull { it.name.equals(name, ignoreCase = true) }
-          ?: throw NoSuch("these choices print no job named '$name'; they print: ${resolution.jobs.joinToString(", ") { it.name }}")
+          ?: throw NoSuch("these choices print no plate named '$name'; they print: ${resolution.jobs.joinToString(", ") { it.name }}")
       }
     }
     if (!resolution.ready) throw NotReady(resolution.problems + resolution.settingsProblems)

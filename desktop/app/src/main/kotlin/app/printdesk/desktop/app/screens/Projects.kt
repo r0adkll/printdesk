@@ -133,7 +133,7 @@ fun ProjectsUi(state: ProjectsScreen.State, modifier: Modifier = Modifier) {
       else -> {
         Row(Modifier.fillMaxWidth().background(Ink.sunken).padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
           Text("NAME", Modifier.weight(1f).padding(start = 56.dp), style = Type.label)
-          Text("JOBS", Modifier.width(70.dp), style = Type.label)
+          Text("PLATES", Modifier.width(70.dp), style = Type.label)
           Text("SLOTS", Modifier.width(70.dp), style = Type.label)
           Text("COLORWAYS", Modifier.width(100.dp), style = Type.label)
           Text("VERSION", Modifier.width(70.dp), style = Type.label)

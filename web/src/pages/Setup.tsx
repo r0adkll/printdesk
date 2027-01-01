@@ -204,7 +204,7 @@ export function Recipes() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["recipes"] });
   return (
     <>
-      <PageHeader title="Recipes" detail="How a kind of job is printed: one process preset per printer. A project's jobs each use one." />
+      <PageHeader title="Recipes" detail="How a kind of plate is printed: one process preset per printer. A project's plates each use one." />
       {(error ?? recipes.error) && <Notice tone="danger">{(error ?? recipes.error)!.message}</Notice>}
       {presets && printers && recipes.data && (
         <>

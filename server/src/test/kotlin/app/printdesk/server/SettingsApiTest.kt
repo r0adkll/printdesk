@@ -292,7 +292,7 @@ class SettingsApiTest {
     assertEquals("X1C", resolution.jobs[0].printer?.name)
     assertEquals("PLA @X1C", resolution.jobs[0].filaments.first().preset?.name)
     assertEquals(null, resolution.jobs[1].printer)
-    assertEquals(listOf("no printer can print job 'Inserts': P1S has no machine preset; recipe 'TPU insert' has no process preset for X1C"), resolution.settingsProblems)
+    assertEquals(listOf("no printer can print plate 'Inserts': P1S has no machine preset; recipe 'TPU insert' has no process preset for X1C"), resolution.settingsProblems)
     assertFalse(resolution.ready)
   }
 
@@ -320,7 +320,7 @@ class SettingsApiTest {
 
     assertEquals(emptyList(), resolution.problems)
     assertEquals(
-      listOf("job 'Inserts' has no recipe", "color 'Pink' has no material, so slot 'Insert' cannot be printed"),
+      listOf("plate 'Inserts' has no recipe", "color 'Pink' has no material, so slot 'Insert' cannot be printed"),
       resolution.settingsProblems,
     )
     assertEquals(null, resolution.jobs[1].printer)
@@ -342,10 +342,10 @@ class SettingsApiTest {
     val unknownPrinterJob = server.post("$path/resolve", ResolveRequest.serializer(), ResolveRequest(printers = mapOf("Lid" to p1s.id)))
     val unknownPrinter = resolve(ResolveRequest(printers = mapOf("Case" to "nope")))
 
-    assertEquals("this project has no job named 'Lid'", unknownJob.error())
-    assertEquals("job 'Case' is given a recipe that does not exist", unknownRecipe.error())
-    assertEquals("this project has no job named 'Lid'", unknownPrinterJob.error())
-    assertTrue("job 'Case' was given a printer that does not exist" in unknownPrinter.settingsProblems)
+    assertEquals("this project has no plate named 'Lid'", unknownJob.error())
+    assertEquals("plate 'Case' is given a recipe that does not exist", unknownRecipe.error())
+    assertEquals("this project has no plate named 'Lid'", unknownPrinterJob.error())
+    assertTrue("plate 'Case' was given a printer that does not exist" in unknownPrinter.settingsProblems)
     assertEquals(HttpStatusCode.NotFound, server.put("/api/v1/projects/nope/recipes", SaveJobRecipes.serializer(), SaveJobRecipes(emptyMap())).status)
   }
 
@@ -359,6 +359,6 @@ class SettingsApiTest {
 
     val resolution = post("/api/v1/projects/${project.id}/resolve", ResolveRequest.serializer(), ResolveRequest()).read(Resolution.serializer())
 
-    assertEquals(listOf("job 'Case' has no recipe", "there are no printers yet", "job 'Inserts' has no recipe"), resolution.settingsProblems)
+    assertEquals(listOf("plate 'Case' has no recipe", "there are no printers yet", "plate 'Inserts' has no recipe"), resolution.settingsProblems)
   }
 }

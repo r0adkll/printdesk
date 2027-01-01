@@ -182,7 +182,7 @@ class ConfirmApiTest {
       goodAnswers.copy(jobs = listOf(JobChoice(9, "Ghost"))) to "the file has no plate 9",
       goodAnswers.copy(jobs = listOf(JobChoice(3, "Empty"))) to "plate 3 has nothing on it",
       goodAnswers.copy(jobs = listOf(JobChoice(1, "A"), JobChoice(1, "B"))) to "plate 1 is listed more than once",
-      goodAnswers.copy(jobs = listOf(JobChoice(1, "Same"), JobChoice(2, "same "))) to "two jobs are both named 'same'",
+      goodAnswers.copy(jobs = listOf(JobChoice(1, "Same"), JobChoice(2, "same "))) to "two plates are both named 'same'",
       goodAnswers.copy(slots = goodAnswers.slots + SlotChoice(4, "Extra")) to "the file has no filament 4",
       goodAnswers.copy(slots = listOf(SlotChoice(1, "X"), SlotChoice(2, "x"), SlotChoice(3, "Insert"))) to "two slots are both named 'x'",
       goodAnswers.copy(slots = listOf(SlotChoice(1, ""), SlotChoice(2, "Logo"), SlotChoice(3, "Insert"))) to "every slot needs a name",

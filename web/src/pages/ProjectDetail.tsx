@@ -123,22 +123,22 @@ export function ProjectDetail() {
               />
             );
           })}
-          <Heading>Jobs</Heading>
+          <Heading>Plates</Heading>
           {version.jobs.map((job) => {
             const recipe = recipes.data.find((each) => each.id === data.jobRecipes[job.name]);
             return (
               <Entry
-                key={job.id} label={`Job ${job.name}`} selected={on("job", job.name)} onClick={() => pick({ kind: "job", key: job.name })} title={job.name}
+                key={job.id} label={`Plate ${job.name}`} selected={on("job", job.name)} onClick={() => pick({ kind: "job", key: job.name })} title={job.name}
                 detail={`Plate ${job.plateIndex}${shapeOf(data.options, job.name) ? " · not always printed" : ""}`}
                 note={recipe ? recipe.name : "needs a recipe"} warn={!recipe}
               />
             );
           })}
-          {shapes.length > 0 && <Heading>Choices between jobs</Heading>}
+          {shapes.length > 0 && <Heading>Choices between plates</Heading>}
           {shapes.map((option) => (
             <Entry key={option.name} label={`Choice ${option.name}`} selected={on("choice", option.name)} onClick={() => pick({ kind: "choice", key: option.name })} title={option.name} detail={option.choices.map((choice) => choice.name).join(" or ")} />
           ))}
-          <button type="button" onClick={() => pick({ kind: "new-choice" })} className={clsx("rounded-lg px-3 py-1.5 text-left text-sm", on("new-choice") ? "text-accent" : "text-muted hover:text-fg")}>+ Choice between jobs</button>
+          <button type="button" onClick={() => pick({ kind: "new-choice" })} className={clsx("rounded-lg px-3 py-1.5 text-left text-sm", on("new-choice") ? "text-accent" : "text-muted hover:text-fg")}>+ Choice between plates</button>
           <Heading>Colorways</Heading>
           {data.colorways.map((colorway) => (
             <Entry
@@ -250,7 +250,7 @@ function Readiness({ resolution }: { resolution: Resolution }) {
   return (
     <>
       <div>
-        <div className="mb-1 text-xs font-medium text-subtle">Jobs that print</div>
+        <div className="mb-1 text-xs font-medium text-subtle">Plates that print</div>
         <ul className="space-y-1 text-sm">
           {resolution.jobs.map((job) => (
             <li key={job.jobId}>
@@ -424,7 +424,7 @@ function JobPane({ job, project, version, recipes, resolution, stamp, viewing, o
       <div className="flex flex-wrap gap-5">
         <Preview projectId={project.id} jobId={job.id} colorway={viewing === DEFAULTS ? null : viewing} stamp={stamp} alt={job.name} className="size-36 shrink-0" />
         <div className="min-w-0">
-          <div className="text-xs font-medium text-subtle">Job</div>
+          <div className="text-xs font-medium text-subtle">Plate</div>
           <h2 className="font-display text-xl font-semibold">{job.name}</h2>
           <p className="text-sm text-muted">Plate {job.plateIndex}</p>
           <ul className="mt-2 space-y-0.5 text-sm">
@@ -451,7 +451,7 @@ function JobPane({ job, project, version, recipes, resolution, stamp, viewing, o
           {governing ? (
             <>Only for {governing.choices.filter((choice) => choice.jobs.includes(job.name)).map((choice) => choice.name).join(" or ")}, of the choice <button type="button" className="text-fg underline" onClick={() => onOpenChoice(governing.name)}>{governing.name}</button>.</>
           ) : (
-            "In every run. To print it only for some variants, add a choice between jobs."
+            "In every run. To print it only for some variants, add a choice between plates."
           )}
         </span>
         {seams.length > 0 && (
@@ -488,16 +488,16 @@ function ChoicePane({ option, version, options, onSave, onDelete }: { option?: P
   return (
     <>
       <div>
-        <div className="text-xs font-medium text-subtle">Choice between jobs</div>
+        <div className="text-xs font-medium text-subtle">Choice between plates</div>
         <h2 className="font-display text-xl font-semibold">{option?.name ?? "New choice"}</h2>
-        <p className="max-w-2xl text-sm text-muted">For variants of the project that print different jobs. Name each alternative, then tick the jobs it prints. A job ticked nowhere prints every time; an alternative with nothing ticked prints none of them.</p>
+        <p className="max-w-2xl text-sm text-muted">For variants of the project that print different plates. Name each alternative, then tick the plates it prints. A plate ticked nowhere prints every time; an alternative with nothing ticked prints none of them.</p>
       </div>
       <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="What is being chosen, such as Variant" aria-label="Name of the choice" className="max-w-sm" />
       <div className="overflow-x-auto rounded-xl border border-border">
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="border-b border-border bg-raised align-top">
-              <th className="px-3 py-2 text-left text-xs font-medium text-subtle">Job</th>
+              <th className="px-3 py-2 text-left text-xs font-medium text-subtle">Plate</th>
               {draft.choices.map((choice, index) => (
                 <th key={index} className="w-44 px-2 py-2 text-left font-normal">
                   <Input value={choice.name} onChange={(e) => setChoice(index, { ...choice, name: e.target.value })} placeholder="Such as Slim" aria-label="Name of the alternative" />

@@ -113,7 +113,7 @@ class Projects(
     if (jobs.isEmpty()) throw InvalidConfirmationException("choose at least one plate to keep")
 
     requireDistinct(jobs.map { it.plateIndex }, "plate")
-    requireDistinctNames(jobs.map { it.name }, "job")
+    requireDistinctNames(jobs.map { it.name }, "plate")
     requireDistinct(slots.map { it.filamentSlot }, "filament slot")
     requireDistinctNames(slots.map { it.name }, "slot")
 

@@ -36,10 +36,10 @@ class Seams(private val db: PrintdeskDb, private val files: FileStore) {
     val corner = request.corner
     val stored = of(project.id).any { it.job == request.job && it.objectName == request.objectName && it.occurrence == request.occurrence }
     if (corner != null || !stored) {
-      val job = project.versions.last().jobs.firstOrNull { it.name == request.job } ?: throw InvalidException("this project has no job named '${request.job}'")
+      val job = project.versions.last().jobs.firstOrNull { it.name == request.job } ?: throw InvalidException("this project has no plate named '${request.job}'")
       if (job.objects.none { it.name == request.objectName && it.occurrence == request.occurrence }) {
         val which = if (request.occurrence == 1) "" else " number ${request.occurrence}"
-        throw InvalidException("job '${job.name}' has no object$which named '${request.objectName}'")
+        throw InvalidException("plate '${job.name}' has no object$which named '${request.objectName}'")
       }
     }
     if (corner == null) {

@@ -94,17 +94,17 @@ internal fun SetupUi(state: ProjectScreen.State, project: Project, modifier: Mod
           selected = part == Part.Slot(slot.name),
         ) { sink(Event.Pick(Part.Slot(slot.name))) }
       }
-      Text("JOBS", Modifier.padding(start = Space.s, top = Space.m, bottom = 2.dp), style = Type.label)
+      Text("PLATES", Modifier.padding(start = Space.s, top = Space.m, bottom = 2.dp), style = Type.label)
       for (job in version.jobs) {
         val recipe = setup.recipes.firstOrNull { it.id == project.jobRecipes[job.name] }
         Entry(
-          "Job ${job.name}", job.name,
+          "Plate ${job.name}", job.name,
           detail = "Plate ${job.plateIndex}" + if (project.options.deciding(job.name) != null) " · not always printed" else "",
           note = recipe?.name ?: "needs a recipe", warn = recipe == null,
           selected = part == Part.Job(job.name),
         ) { sink(Event.Pick(Part.Job(job.name))) }
       }
-      Text("CHOICES BETWEEN JOBS", Modifier.padding(start = Space.s, top = Space.m, bottom = 2.dp), style = Type.label)
+      Text("CHOICES BETWEEN PLATES", Modifier.padding(start = Space.s, top = Space.m, bottom = 2.dp), style = Type.label)
       for (choice in project.options.filter { it.kind == OptionKind.SHAPE }) {
         Entry("Choice ${choice.name}", choice.name, detail = choice.choices.joinToString(" or ") { it.name }, note = null, warn = false, selected = part == Part.Choice(choice.name)) { sink(Event.Pick(Part.Choice(choice.name))) }
       }
@@ -128,7 +128,7 @@ internal fun SetupUi(state: ProjectScreen.State, project: Project, modifier: Mod
         Part.NewColorway -> key("new") { ColorwayPane(null, project, state, setup, sink) }
         is Part.Choice -> key(part.name) { ChoicePane(project.options.first { it.name == part.name }, project, version, state, sink) }
         Part.NewChoice -> key("new choice") { ChoicePane(null, project, version, state, sink) }
-        null -> Text("This project has no slots or jobs.", style = Type.muted)
+        null -> Text("This project has no slots or plates.", style = Type.muted)
       }
     }
     // The grid of a choice needs the room, and the picture says nothing about it.
@@ -151,7 +151,7 @@ internal fun SetupUi(state: ProjectScreen.State, project: Project, modifier: Mod
         Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
           Text("BEFORE IT CAN PRINT", style = Type.label)
           if (resolution.ready) {
-            Notice(listOf("Nothing: it is ready to print", "Every job has a printer, a recipe and a material for each color."), Tone.Good)
+            Notice(listOf("Nothing: it is ready to print", "Every plate has a printer, a recipe and a material for each color."), Tone.Good)
           } else {
             Notice((resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
           }
@@ -264,7 +264,7 @@ private fun JobPane(name: String, project: Project, version: ProjectVersion, sta
   val job = version.jobs.first { it.name == name }
   val deciding = project.options.deciding(name)
   Column {
-    Text("JOB", style = Type.label)
+    Text("PLATE", style = Type.label)
     Text(job.name, style = Type.title)
     Text("Plate ${job.plateIndex}", style = Type.muted)
   }
@@ -290,7 +290,7 @@ private fun JobPane(name: String, project: Project, version: ProjectVersion, sta
       Text("Only for ${deciding.choices.filter { name in it.jobs }.joinToString(" or ") { it.name }}, of the choice “${deciding.name}”.", style = Type.muted)
       Button("Open ${deciding.name}", { sink(Event.Pick(Part.Choice(deciding.name))) })
     } else {
-      Text("In every run. To print it only for some variants, add a choice between jobs.", style = Type.muted)
+      Text("In every run. To print it only for some variants, add a choice between plates.", style = Type.muted)
     }
   }
   Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -366,15 +366,15 @@ private fun ChoicePane(choice: ProjectOption?, project: Project, version: Projec
   val others = project.options.filter { it.kind == OptionKind.SHAPE && it.name != choice?.name }
 
   Column {
-    Text("CHOICE BETWEEN JOBS", style = Type.label)
+    Text("CHOICE BETWEEN PLATES", style = Type.label)
     Text(choice?.name ?: "New choice", style = Type.title)
-    Text("For variants of the project that print different jobs. Name each alternative, then tick the jobs it prints. A job ticked nowhere prints every time; an alternative with nothing ticked prints none of them.", style = Type.muted)
+    Text("For variants of the project that print different plates. Name each alternative, then tick the plates it prints. A plate ticked nowhere prints every time; an alternative with nothing ticked prints none of them.", style = Type.muted)
   }
   Field("NAME", draft.name, { draft = draft.copy(name = it) }, Modifier.width(320.dp), placeholder = "What is being chosen, such as Variant", description = "Name of the choice")
   // The jobs stay put at the left; only the alternatives scroll sideways when there are many.
   Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
     Column(Modifier.width(200.dp)) {
-      Box(Modifier.height(GRID_HEAD), contentAlignment = Alignment.BottomStart) { Text("JOB", Modifier.padding(bottom = Space.s), style = Type.label) }
+      Box(Modifier.height(GRID_HEAD), contentAlignment = Alignment.BottomStart) { Text("PLATE", Modifier.padding(bottom = Space.s), style = Type.label) }
       for (job in version.jobs) {
         val other = others.deciding(job.name)
         val ticks = draft.choices.count { job.name in it.jobs }
