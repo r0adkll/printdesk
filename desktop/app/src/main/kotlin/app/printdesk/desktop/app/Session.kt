@@ -16,13 +16,17 @@ import app.printdesk.desktop.PresetServer
 import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.requireIntact
 import app.printdesk.desktop.ProjectEditor
+import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.SlicerEngine
 import app.printdesk.model.Project
 import java.io.File
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A sliced job and where it came from. */
@@ -36,7 +40,7 @@ data class RunChoices(
 )
 
 /** A menu command, with the shortcut shown beside it. */
-enum class Command { Reload, Back, Disconnect, Presets, Machines, Primary }
+enum class Command { Reload, Back, Disconnect, Presets, Machines, Primary, MoveProjectUp, MoveProjectDown }
 
 /** Everything a screen needs once connected. */
 class Session(val connection: Connection, val api: PrintdeskApi, val presets: PresetServer, val materials: MaterialServer, val editor: ProjectEditor, val machines: MachineServer)
@@ -92,7 +96,7 @@ class Services(
     session?.let { runs.save(it.connection.server, queue.toList(), runChoices.toMap()) }
   }
 
-  /** The projects last listed, for the sidebar. */
+  /** The projects last listed, in the server's order: for the sidebar and the projects screen. */
   var recent: List<Project> by mutableStateOf(emptyList())
 
   /**
@@ -100,11 +104,95 @@ class Services(
    * sidebar and the queued jobs take its name; both know it by its id.
    */
   fun learned(project: Project) {
-    // In the server's order, which is by name.
-    recent = recent.map { if (it.id == project.id) project else it }.sortedBy { it.name.lowercase() }
+    recent = recent.map { if (it.id == project.id) project else it }
     for (i in queue.indices) {
       if (queue[i].projectId == project.id && queue[i].project != project.name) queue[i] = queue[i].copy(project = project.name)
     }
+  }
+
+  /** The projects as the server has just listed them. An order that is still being saved stands over the one they came in. */
+  fun listed(found: List<Project>) {
+    recent = if (unsavedOrders > 0) found.inOrder(recent.map { it.id }) else found
+    found.forEach(::learned)
+  }
+
+  /** Why the last change of the projects' order was not kept, for a short while. */
+  var orderProblem: String? by mutableStateOf(null)
+
+  /** The sidebar's project with the keyboard's focus, and the one whose page is in front. */
+  var focusedProject: String? by mutableStateOf(null)
+  var openProject: String? by mutableStateOf(null)
+
+  /** The project the menu's move commands are for: the focused one, or else the open one. */
+  val movable: String? get() = (focusedProject ?: openProject)?.takeIf { id -> recent.any { it.id == id } }
+
+  /** Whether [movable] has somewhere to go, [by] places down. */
+  fun canMove(by: Int): Boolean = movable?.let { id -> recent.indexOfFirst { it.id == id } + by in recent.indices } ?: false
+
+  private val ordering = Mutex()
+  private var orders = 0
+  private var unsavedOrders by mutableStateOf(0)
+  /** The order the server is known to have, to go back to. */
+  private var settledOrder = emptyList<String>()
+
+  /**
+   * Puts project [id] at place [to] in the list, and has the server keep that order for everyone
+   * (D104). The list changes at once. When the server refuses, it goes back and [orderProblem] says why.
+   */
+  suspend fun moveProject(id: String, to: Int) {
+    val session = session ?: return
+    val before = recent.map { it.id }
+    if (id !in before) return
+    val ids = (before - id).toMutableList().apply { add(to.coerceIn(0, size), id) }
+    if (ids == before) return
+    if (unsavedOrders == 0) settledOrder = before
+    unsavedOrders++
+    val mine = ++orders
+    recent = recent.inOrder(ids)
+    orderProblem = null
+    try {
+      // One at a time. Of several made while one is on its way only the last is sent, as it has the others in it.
+      ordering.withLock {
+        if (mine != orders || this.session !== session) return
+        try {
+          val saved = withContext(io) { session.editor.orderProjects(ids) }
+          if (this.session !== session) return
+          settledOrder = ids
+          listed(saved)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          if (mine != orders || this.session !== session) return
+          recent = recent.inOrder(settledOrder)
+          orderProblem = when {
+            e is ServerRefusal && e.status == 404 -> "This server is too old to keep an order for the projects."
+            else -> e.message ?: "The new order could not be saved."
+          }
+          // Most likely a project was added or deleted elsewhere, so the list is read again.
+          if (e is ServerRefusal && e.status == 409) readAgain(session, mine)
+        }
+      }
+    } finally {
+      unsavedOrders--
+    }
+  }
+
+  private suspend fun readAgain(session: Session, mine: Int) {
+    val found = try {
+      withContext(io) { session.api.projects() }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      return // The refusal is already on screen, and the next load says what is wrong.
+    }
+    if (mine != orders || this.session !== session) return
+    recent = found
+    found.forEach(::learned)
+  }
+
+  private fun List<Project>.inOrder(ids: List<String>): List<Project> {
+    val places = ids.withIndex().associate { (at, id) -> id to at }
+    return sortedBy { places[it.id] ?: ids.size }
   }
 
   /** Puts freshly sliced jobs in the queue, replacing an older slice of the same job for the same printer. */

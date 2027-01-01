@@ -1,6 +1,10 @@
 package app.printdesk.desktop.app
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +26,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,26 +35,44 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.printdesk.desktop.app.screens.MachinesScreen
 import app.printdesk.desktop.app.screens.MaterialsScreen
 import app.printdesk.desktop.app.screens.PresetsScreen
@@ -71,11 +96,20 @@ import app.printdesk.desktop.app.ui.IconButton
 import app.printdesk.desktop.app.ui.Icons
 import app.printdesk.desktop.app.ui.Ink
 import app.printdesk.desktop.app.ui.Logo
+import app.printdesk.desktop.app.ui.Notice
 import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Text
+import app.printdesk.desktop.app.ui.Tone
 import app.printdesk.desktop.app.ui.Type
+import app.printdesk.model.Project
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.screen.Screen
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Changing the name of what is in front, which is the toolbar's last crumb: a pencil beside it, and
@@ -155,21 +189,23 @@ fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Mod
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(Space.s),
   ) {
-    chrome.crumbs.forEachIndexed { index, crumb ->
-      val last = index == chrome.crumbs.lastIndex
-      if (index > 0) Text("›", style = Type.toolbar.copy(color = Ink.subtle))
-      val rename = chrome.rename.takeIf { last }
-      if (rename?.editing == true) {
-        NameEditor(crumb, rename)
-      } else if (last) {
-        Text(crumb, Modifier.weight(1f, fill = false), style = Type.toolbar.copy(color = Ink.text, fontWeight = FontWeight.SemiBold), maxLines = 1)
-        rename?.let { IconButton(Icons.pencil, "Rename $crumb", it.start) }
-      } else {
-        // An earlier part of the path goes back to it.
-        Text(crumb, Modifier.clip(RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClickLabel = "Back to $crumb") { navigator?.pop() }, style = Type.toolbar, maxLines = 1)
+    // The path has all the room the rest leaves, whether its name fills it or not, which keeps the rest at the right edge.
+    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+      chrome.crumbs.forEachIndexed { index, crumb ->
+        val last = index == chrome.crumbs.lastIndex
+        if (index > 0) Text("›", style = Type.toolbar.copy(color = Ink.subtle))
+        val rename = chrome.rename.takeIf { last }
+        if (rename?.editing == true) {
+          NameEditor(crumb, rename)
+        } else if (last) {
+          Text(crumb, Modifier.weight(1f, fill = false), style = Type.toolbar.copy(color = Ink.text, fontWeight = FontWeight.SemiBold), maxLines = 1)
+          rename?.let { IconButton(Icons.pencil, "Rename $crumb", it.start) }
+        } else {
+          // An earlier part of the path goes back to it.
+          Text(crumb, Modifier.clip(RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClickLabel = "Back to $crumb") { navigator?.pop() }, style = Type.toolbar, maxLines = 1)
+        }
       }
     }
-    Spacer(Modifier.weight(1f))
     chrome.note?.let { Text(it, style = Type.muted, maxLines = 1) }
     // While the name is a field the bar is its, so that Save, Cancel and a refusal have room.
     if (chrome.rename?.editing != true) {
@@ -214,7 +250,9 @@ private fun NameEditor(name: String, rename: Rename) {
 fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier: Modifier = Modifier) {
   Column(modifier.width(216.dp).fillMaxHeight().background(Ink.sunken).padding(start = Space.s, end = Space.s, top = Space.s, bottom = Space.m), verticalArrangement = Arrangement.spacedBy(Space.l)) {
     // In a short window the places scroll, and the connection stays in view.
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.l)) {
+    val scroll = rememberScrollState()
+    var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Column(Modifier.weight(1f).onGloballyPositioned { viewport = it }.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(Space.l)) {
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val waiting = services.queue.count { !it.sent }
         Place("Projects", null, current == ProjectsScreen, icon = Icons.projects) { navigator.resetRoot(ProjectsScreen) }
@@ -226,12 +264,16 @@ fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier
       if (services.recent.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text("PROJECTS", Modifier.padding(horizontal = PLACE_INSET, vertical = 4.dp), style = Type.label)
-          for (project in services.recent.take(12)) {
-            val open = (current as? ProjectScreen)?.projectId == project.id
-            Place(project.name, null, open, description = "Open ${project.name}") {
-              navigator.resetRoot(ProjectsScreen)
-              navigator.goTo(ProjectScreen(project.id))
+          services.orderProblem?.let { problem ->
+            LaunchedEffect(problem) {
+              delay(ORDER_PROBLEM_SHOWN)
+              services.orderProblem = null
             }
+            Notice(listOf(problem), Tone.Bad, Modifier.padding(bottom = Space.s))
+          }
+          ProjectRows(services, (current as? ProjectScreen)?.projectId, scroll, { viewport }) { project ->
+            navigator.resetRoot(ProjectsScreen)
+            navigator.goTo(ProjectScreen(project.id))
           }
         }
       }
@@ -254,15 +296,165 @@ fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier
   }
 }
 
+/** How long a refused order is spoken of in the sidebar. */
+private val ORDER_PROBLEM_SHOWN = 10.seconds
+
+/** How far the mouse goes with its button down before a press on a project is a drag and not a click. */
+private val DRAG_STARTS = 5.dp
+
+/** Space between two projects in the sidebar. */
+private val ROW_GAP = 2.dp
+
+/** The project being dragged: how far the pointer has gone, and how far the list was scrolled at the time. */
+private class Dragged(val id: String, scrolled: Int) {
+  var moved by mutableFloatStateOf(0f)
+  var scrolledAt by mutableIntStateOf(scrolled)
+  /** -1 or 1 while the pointer is at the top or bottom of the list, which then scrolls that way. */
+  var edge by mutableIntStateOf(0)
+}
+
+/**
+ * The projects, in the order everyone has them in. A click opens one. Dragged up or down it is
+ * lifted, the others make room, and where it is let go is its place from then on (D104).
+ */
+@Composable
+private fun ProjectRows(services: Services, open: String?, scroll: ScrollState, viewport: () -> LayoutCoordinates?, onOpen: (Project) -> Unit) {
+  val scope = rememberCoroutineScope()
+  val density = LocalDensity.current
+  val projects = services.recent
+  var dragged by remember { mutableStateOf<Dragged?>(null) }
+  var rowHeight by remember { mutableIntStateOf(0) }
+  val step = rowHeight + with(density) { ROW_GAP.toPx() }
+  val from = dragged?.let { drag -> projects.indexOfFirst { it.id == drag.id } } ?: -1
+
+  /** How far the dragged row is from its own place, within the list. What the list scrolled meanwhile counts too. */
+  fun offset(drag: Dragged) = (drag.moved + scroll.value - drag.scrolledAt).coerceIn(-from * step, (projects.lastIndex - from) * step)
+  // Derived, so that the rows are only composed again when the place changes, and not for each move of the mouse.
+  val to by remember(projects, from, step) { derivedStateOf { dragged?.takeIf { from >= 0 }?.let { from + (offset(it) / step).roundToInt() } ?: -1 } }
+
+  dragged?.let { drag ->
+    LaunchedEffect(drag, drag.edge) {
+      val speed = with(density) { 6.dp.toPx() } * drag.edge
+      while (drag.edge != 0) {
+        withFrameNanos {}
+        if (scroll.dispatchRawDelta(speed) == 0f) break
+      }
+    }
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
+    projects.forEachIndexed { index, project ->
+      key(project.id) {
+        val lifted = index == from
+        val room = when {
+          from < 0 || lifted -> 0f
+          index in (from + 1)..to -> -step
+          index in to..<from -> step
+          else -> 0f
+        }
+        // Once it is let go the rows are in their new places already, so nothing is left to animate.
+        val aside by animateFloatAsState(room, if (from < 0) snap() else tween(120))
+        var row by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val intoView = remember { BringIntoViewRequester() }
+        LaunchedEffect(index) { if (dragged == null && project.id == services.movable) intoView.bringIntoView() }
+        Place(
+          project.name, null, project.id == open, description = "Open ${project.name}", lifted = lifted,
+          modifier = Modifier.zIndex(if (lifted) 1f else 0f)
+            .onSizeChanged { rowHeight = it.height }
+            .onGloballyPositioned { row = it }
+            .bringIntoViewRequester(intoView)
+            .onFocusChanged { if (it.hasFocus) services.focusedProject = project.id else if (services.focusedProject == project.id) services.focusedProject = null }
+            // Outside the layer that moves the row, so that the pointer is measured from where the row was.
+            .dragToMove(
+              project.id,
+              onStart = { dragged = Dragged(project.id, scroll.value) },
+              onMove = { moved, at ->
+                dragged?.let { drag ->
+                  drag.moved = moved
+                  drag.scrolledAt = scroll.value
+                  val list = viewport()
+                  val y = row?.takeIf { it.isAttached }?.let { list?.localPositionOf(it, at)?.y }
+                  val near = with(density) { 20.dp.toPx() }
+                  drag.edge = if (list == null || y == null) 0 else if (y < near) -1 else if (y > list.size.height - near) 1 else 0
+                }
+              },
+              onEnd = { kept ->
+                val at = to
+                // At once and not when the scope gets to it, or the row would be seen back in its old place first.
+                if (kept && at >= 0) scope.launch(start = CoroutineStart.UNDISPATCHED) { services.moveProject(project.id, at) }
+                dragged = null
+              },
+            )
+            .graphicsLayer {
+              val drag = dragged
+              if (lifted && drag != null) {
+                translationY = offset(drag)
+                shadowElevation = 10.dp.toPx()
+                shape = RoundedCornerShape(6.dp)
+                alpha = 0.92f
+              } else if (from >= 0) {
+                translationY = aside
+              }
+            },
+        ) { onOpen(project) }
+      }
+    }
+  }
+  // The dragged project was deleted elsewhere and the list read again: there is nothing left to drop.
+  LaunchedEffect(projects) { if (dragged != null && projects.none { it.id == dragged?.id }) dragged = null }
+}
+
+/**
+ * Drags with the mouse's main button once it has gone [DRAG_STARTS] up or down; until then, and
+ * without that, the press stays the click of what is inside. [onEnd] is told false when the drag
+ * was taken away and not let go.
+ */
+private fun Modifier.dragToMove(key: Any, onStart: () -> Unit, onMove: (Float, Offset) -> Unit, onEnd: (Boolean) -> Unit): Modifier = composed {
+  val start by rememberUpdatedState(onStart)
+  val move by rememberUpdatedState(onMove)
+  val end by rememberUpdatedState(onEnd)
+  pointerInput(key) {
+    awaitEachGesture {
+      val down = awaitFirstDown(requireUnconsumed = false)
+      if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+      var dragging = false
+      var kept = false
+      try {
+        while (true) {
+          // Before the row's own click sees it: a move that is used up here is no longer part of a click.
+          val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+          val moved = change.position.y - down.position.y
+          if (!dragging && change.pressed && abs(moved) > DRAG_STARTS.toPx()) {
+            dragging = true
+            start()
+          }
+          if (dragging) {
+            change.consume()
+            if (change.pressed) move(moved, change.position)
+          }
+          if (!change.pressed) {
+            kept = true
+            break
+          }
+        }
+      } finally {
+        if (dragging) end(kept)
+      }
+    }
+  }
+}
+
 /** How far a place's icon or name is from the edge of its row. */
 private val PLACE_INSET = 10.dp
 
 @Composable
-private fun Place(label: String, badge: String?, selected: Boolean, description: String = label, icon: ImageVector? = null, onClick: () -> Unit) {
+private fun Place(label: String, badge: String?, selected: Boolean, description: String = label, icon: ImageVector? = null, modifier: Modifier = Modifier, lifted: Boolean = false, onClick: () -> Unit) {
   val interaction = remember(label) { MutableInteractionSource() }
   val hovered by interaction.collectIsHoveredAsState()
   Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+    modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+      // A lifted row is over others, so it needs a ground of its own.
+      .background(if (lifted) Ink.hover else Color.Transparent)
       .background(if (selected) Ink.accent.copy(alpha = 0.10f) else if (hovered) Ink.hover else Color.Transparent)
       .hoverable(interaction)
       .clickable(role = Role.Tab, onClick = onClick)

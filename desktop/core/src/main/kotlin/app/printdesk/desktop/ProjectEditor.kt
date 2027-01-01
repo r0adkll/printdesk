@@ -20,6 +20,8 @@ interface ProjectEditor {
   fun project(id: String): Project
   /** The project under another name (D102). */
   fun renameProject(projectId: String, name: String): Project
+  /** Puts the projects in another order, for everyone: every project's id, once (D104). Answers them in it. */
+  fun orderProjects(ids: List<String>): List<Project>
   /** Replaces all of the project's options. */
   fun saveOptions(projectId: String, options: List<ProjectOption>): Project
   /** Replaces which recipe each job prints with, by job name. */

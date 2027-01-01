@@ -94,6 +94,8 @@ export const api = {
   signOut: () => json<void>("POST", "/auth/logout"),
 
   projects: () => json<Project[]>("GET", `${v1}/projects`),
+  /** Every project's id, in the order everyone is to have them in (D104). */
+  orderProjects: (ids: string[]) => json<Project[]>("PUT", `${v1}/projects/order`, { ids }),
   project: (id: string) => json<Project>("GET", `${v1}/projects/${id}`),
   resolve: (projectId: string, request: ResolveRequest = {}) => json<Resolution>("POST", `${v1}/projects/${projectId}/resolve`, request),
   saveOptions: (projectId: string, options: ProjectOption[]) => json<Project>("PUT", `${v1}/projects/${projectId}/options`, { options }),

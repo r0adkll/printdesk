@@ -9,6 +9,7 @@ import app.printdesk.model.JobPart
 import app.printdesk.model.Project
 import app.printdesk.model.ProjectVersion
 import app.printdesk.model.SaveProjectName
+import app.printdesk.model.SaveProjectOrder
 import app.printdesk.model.Slot
 import app.printdesk.model.SlotChoice
 import app.printdesk.server.db.Import_draft
@@ -20,6 +21,9 @@ import kotlinx.serialization.json.Json
 
 /** The answers do not fit the draft. The message says which one and why. */
 class InvalidConfirmationException(message: String) : Exception(message)
+
+/** A new order was made from a list of projects that is no longer the one there is. */
+class ProjectsChangedException : Exception("the list of projects has changed since, so the new order was not saved")
 
 class AlreadyConfirmedException : Exception("this import has already been confirmed")
 
@@ -156,6 +160,21 @@ class Projects(
       db.projectQueries.renameProject(name, project.id)
     }
     return get(project.id)!!
+  }
+
+  /**
+   * Puts the projects in another order, the same for everyone (D104). [request] names each project
+   * there is once. One that was added or deleted meanwhile refuses it, so that the list is read again.
+   */
+  fun reorder(request: SaveProjectOrder): List<Project> {
+    db.transaction {
+      val names = db.projectQueries.projects().executeAsList().associate { it.id to it.name }
+      val repeated = request.ids.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.firstOrNull()
+      if (repeated != null) throw InvalidException("project '${names[repeated] ?: repeated}' is listed more than once")
+      if (request.ids.toSet() != names.keys) throw ProjectsChangedException()
+      request.ids.forEachIndexed { at, id -> db.projectQueries.placeProject(at.toLong(), id) }
+    }
+    return list()
   }
 
   /**

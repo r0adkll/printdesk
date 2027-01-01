@@ -35,6 +35,7 @@ import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveMaterial
 import app.printdesk.model.SaveOptions
 import app.printdesk.model.SaveProjectName
+import app.printdesk.model.SaveProjectOrder
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
@@ -112,7 +113,8 @@ object OpenApi {
     Operation("GET", "$P/imports/{id}/plates/{plate}/thumbnail", "The slicer's picture of one plate of the uploaded file (PNG)", binaryResponse = true),
     Operation("POST", "$P/imports/{id}/confirm", "Turn a draft into a new project", ConfirmImport.serializer(), Project.serializer(), 201, mapOf(409 to "The draft was already confirmed")),
 
-    Operation("GET", "$P/projects", "List projects", response = list(Project.serializer())),
+    Operation("GET", "$P/projects", "List projects, in the order they were put in", response = list(Project.serializer())),
+    Operation("PUT", "$P/projects/order", "Put the projects in another order, for everyone; names each project once", SaveProjectOrder.serializer(), list(Project.serializer()), alsoAnswers = mapOf(409 to "A project was added or deleted since the list was read")),
     Operation("GET", "$P/projects/{id}", "One project with its versions, options, colorways and recipes", response = Project.serializer()),
     Operation("POST", "$P/projects/{id}/versions", "Confirm a draft as the project's next version", AddVersion.serializer(), AddedVersion.serializer(), 201, mapOf(409 to "The draft was already confirmed")),
     Operation("PUT", "$P/projects/{id}/name", "Rename a project; no other may have the name, ignoring case", SaveProjectName.serializer(), Project.serializer()),

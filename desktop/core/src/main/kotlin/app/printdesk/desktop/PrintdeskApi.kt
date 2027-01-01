@@ -17,6 +17,7 @@ import app.printdesk.model.SaveJobRecipes
 import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveOptions
 import app.printdesk.model.SaveProjectName
+import app.printdesk.model.SaveProjectOrder
 import app.printdesk.model.Material
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
@@ -155,6 +156,7 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
 
   override fun project(id: String) = get("/projects/$id", Project.serializer())
   override fun renameProject(projectId: String, name: String) = send("/projects/$projectId/name", SaveProjectName.serializer(), SaveProjectName(name), Project.serializer(), put = true)
+  override fun orderProjects(ids: List<String>) = send("/projects/order", SaveProjectOrder.serializer(), SaveProjectOrder(ids), ListSerializer(Project.serializer()), put = true)
   override fun saveOptions(projectId: String, options: List<ProjectOption>) = send("/projects/$projectId/options", SaveOptions.serializer(), SaveOptions(options), Project.serializer(), put = true)
   override fun saveJobRecipes(projectId: String, jobs: Map<String, String>) = send("/projects/$projectId/recipes", SaveJobRecipes.serializer(), SaveJobRecipes(jobs), Project.serializer(), put = true)
   override fun saveSeam(projectId: String, seam: SaveJobSeam) = send("/projects/$projectId/seams", SaveJobSeam.serializer(), seam, Project.serializer(), put = true)

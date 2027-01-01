@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import app.printdesk.desktop.app.screens.MachinesPresenter
 import app.printdesk.desktop.app.screens.MachinesScreen
 import app.printdesk.desktop.app.screens.MachinesUi
@@ -19,6 +20,7 @@ import app.printdesk.desktop.app.screens.MaterialsUi
 import app.printdesk.desktop.app.screens.QueuePresenter
 import app.printdesk.desktop.app.screens.QueueScreen
 import app.printdesk.desktop.app.screens.QueueUi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -178,6 +180,16 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
       }
       val backStack = rememberSaveableBackStack(root = first)
       val navigator = rememberCircuitNavigator(backStack) {}
+      val inFront = backStack.topRecord?.screen
+      SideEffect { services.openProject = (inFront as? ProjectScreen)?.projectId }
+      // The list of projects is the window's, so moving one in it works whatever screen is in front.
+      LaunchedEffect(Unit) {
+        services.commands.collect { command ->
+          val by = when (command) { Command.MoveProjectUp -> -1; Command.MoveProjectDown -> 1; else -> return@collect }
+          val id = services.movable ?: return@collect
+          if (services.canMove(by)) launch { services.moveProject(id, services.recent.indexOfFirst { it.id == id } + by) }
+        }
+      }
       Column(Modifier.fillMaxSize().background(Ink.ground)) {
         Row(Modifier.weight(1f)) {
           val connected = services.session != null
@@ -189,7 +201,7 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
                   Brand()
                 }
               }
-              Sidebar(services, navigator, backStack.topRecord?.screen, Modifier.weight(1f))
+              Sidebar(services, navigator, inFront, Modifier.weight(1f))
             }
             Divider(vertical = true)
           }
@@ -230,6 +242,11 @@ private fun FrameWindowScope.AppMenu(services: Services) {
   MenuBar {
     Menu("File") {
       Item("Disconnect from Server", enabled = connected, onClick = { services.commands.tryEmit(Command.Disconnect) })
+    }
+    Menu("Project") {
+      // With Command, since Option and an arrow alone move the cursor in a text field.
+      Item("Move Project Up", enabled = connected && services.canMove(-1), shortcut = KeyShortcut(Key.DirectionUp, meta = true, alt = true), onClick = { services.commands.tryEmit(Command.MoveProjectUp) })
+      Item("Move Project Down", enabled = connected && services.canMove(1), shortcut = KeyShortcut(Key.DirectionDown, meta = true, alt = true), onClick = { services.commands.tryEmit(Command.MoveProjectDown) })
     }
     Menu("View") {
       Item("Reload", enabled = connected, shortcut = KeyShortcut(Key.R, meta = true), onClick = { services.commands.tryEmit(Command.Reload) })

@@ -22,6 +22,7 @@ import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SaveOptions
 import app.printdesk.model.SaveProjectName
+import app.printdesk.model.SaveProjectOrder
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.status.MachineNotRead
 import app.printdesk.status.SaveMachine
@@ -251,6 +252,9 @@ fun Application.printdesk(graph: ServerGraph) {
     exception<AlreadyConfirmedException> { call, cause ->
       call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "already confirmed"))
     }
+    exception<ProjectsChangedException> { call, cause ->
+      call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "the list of projects has changed"))
+    }
     exception<BadRequestException> { call, _ ->
       call.respond(HttpStatusCode.BadRequest, ApiError("the request body could not be read"))
     }
@@ -389,6 +393,8 @@ fun Application.printdesk(graph: ServerGraph) {
         }
 
         get("/projects") { call.respond(graph.projects.list()) }
+
+        put("/projects/order") { call.respond(graph.projects.reorder(call.receive<SaveProjectOrder>())) }
 
         get("/projects/{id}") {
           val project = graph.projects.get(call.parameters["id"].orEmpty())

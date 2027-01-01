@@ -1,0 +1,9 @@
+-- The order projects are listed in, which is now chosen (D104). Those already here keep the order they
+-- were listed in until now: by name, ignoring case.
+ALTER TABLE project ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+
+UPDATE project SET position = (
+  SELECT COUNT(*) FROM project AS other
+  WHERE other.name < project.name COLLATE NOCASE
+    OR (other.name = project.name COLLATE NOCASE AND other.id < project.id)
+);

@@ -392,6 +392,94 @@ test("a project is renamed in place, and an empty name is refused", async ({ pag
   await expect(page.getByRole("heading", { name: "Pocket Case" })).toBeVisible();
 });
 
+// The order is put back and the projects made for it deleted, since the tests below share the server.
+test("projects are put in order by keyboard and by dragging, for everyone", async ({ page, request }) => {
+  for (const name of ["Travel Case", "Desk Stand"]) {
+    const draft = await (await request.post(`/api/v1/imports?name=${encodeURIComponent(name)}.3mf`, { data: slicerFile(), headers: { Authorization: `Bearer ${token()}` } })).json();
+    const made = await api(request).post(`/imports/${draft.id}/confirm`, {
+      projectName: name,
+      slots: [{ filamentSlot: 1, name: "Body" }, { filamentSlot: 2, name: "Logo" }, { filamentSlot: 3, name: "Insert" }],
+      jobs: [{ plateIndex: 1, name: "Case" }],
+    });
+    expect(made.status()).toBe(201);
+  }
+  await signedIn(page, "/projects");
+  const cards = page.getByRole("main").getByRole("listitem");
+  const shows = (...names: string[]) => expect(cards).toContainText(names);
+  const handle = (name: string) => page.getByRole("button", { name: `Move ${name}` });
+  const saved = () => page.waitForResponse((response) => response.url().endsWith("/projects/order") && response.ok());
+  // New ones are last.
+  await shows("Pocket Case", "Travel Case", "Desk Stand");
+
+  // By keyboard: picked up, moved twice, dropped.
+  await handle("Desk Stand").focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("Desk Stand picked up, 3 of 3.")).toBeAttached();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByText("Desk Stand, 2 of 3.")).toBeAttached();
+  await page.keyboard.press("ArrowUp");
+  await shows("Desk Stand", "Pocket Case", "Travel Case");
+  await expect(handle("Desk Stand")).toBeFocused();
+  const first = saved();
+  await page.keyboard.press("Space");
+  await first;
+  await expect(page.getByText("Desk Stand dropped, 1 of 3.")).toBeAttached();
+  await page.reload();
+  await shows("Desk Stand", "Pocket Case", "Travel Case");
+
+  // Escape puts it back, and so does going elsewhere.
+  await handle("Desk Stand").press("Enter");
+  await page.keyboard.press("ArrowRight");
+  await shows("Pocket Case", "Desk Stand", "Travel Case");
+  await page.keyboard.press("Escape");
+  await shows("Desk Stand", "Pocket Case", "Travel Case");
+  await handle("Desk Stand").press("Enter");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Tab");
+  await shows("Desk Stand", "Pocket Case", "Travel Case");
+
+  // By dragging the handle: the others make room on the way, and it is saved where it is let go.
+  const grab = async (name: string, onto: string) => {
+    const from = (await handle(name).boundingBox())!;
+    const to = (await page.getByRole("link", { name: new RegExp(onto) }).boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  };
+  await grab("Desk Stand", "Travel Case");
+  await shows("Pocket Case", "Travel Case", "Desk Stand");
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/projects-reorder.png` });
+  const second = saved();
+  await page.mouse.up();
+  await second;
+  await expect(page).toHaveURL(/\/projects$/);
+  await page.reload();
+  await shows("Pocket Case", "Travel Case", "Desk Stand");
+  // Given up halfway, it goes back.
+  await grab("Desk Stand", "Pocket Case");
+  await shows("Desk Stand", "Pocket Case", "Travel Case");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await shows("Pocket Case", "Travel Case", "Desk Stand");
+
+  // Somebody deletes one meanwhile: the order is refused with the server's reason, and the list is the one there is.
+  const projects: { id: string; name: string }[] = await (await api(request).get("/projects")).json();
+  const remove = (name: string) => request.delete(`/api/v1/projects/${projects.find((each) => each.name === name)!.id}`, { headers: { Authorization: `Bearer ${token()}` } });
+  await remove("Travel Case");
+  await handle("Desk Stand").press("Space");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("alert")).toHaveText("the list of projects has changed since, so the new order was not saved");
+  await shows("Pocket Case", "Desk Stand");
+  await expect(cards).toHaveCount(2);
+
+  // A project alone has nowhere to go, so it has no handle.
+  await remove("Desk Stand");
+  await page.reload();
+  await shows("Pocket Case");
+  await expect(handle("Pocket Case")).toHaveCount(0);
+});
+
 test("deleting: refused while something depends on it, with the reason; done once nothing does", async ({ page }) => {
   await signedIn(page, "/materials");
   const remove = async (what: string) => {

@@ -104,6 +104,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.hasContentDescription
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.skia.EncodedImageFormat
@@ -135,7 +142,20 @@ class AppTest {
     var pictured: ResolveRequest? = null
 
     // The editor's side: enough of the server's rules to show a refusal.
-    override fun project(id: String) = project
+    override fun project(id: String) = (listOf(project) + others).firstOrNull { it.id == id } ?: project
+    /** More projects than the one, listed after it until they are put in another order. */
+    var others = emptyList<Project>()
+    fun withOthers(vararg names: String) = apply { others = names.mapIndexed { i, name -> Project("o${i + 1}", name, 0, listOf(version)) } }
+    /** Every order the server was asked to put the projects in, and why it will not, if it will not. */
+    val orders = mutableListOf<List<String>>()
+    var refuseOrder: ServerRefusal? = null
+    override fun orderProjects(ids: List<String>): List<Project> {
+      orders += ids
+      refuseOrder?.let { throw it }
+      order = ids
+      return projects()
+    }
+    private var order = emptyList<String>()
     override fun colors() = listOf(black, gold, purple)
     override fun materials() = listOf(Material("mat", "PLA Basic", "PLA", emptyMap()), Material("tpu", "TPU 95A", "TPU", emptyMap()))
     override fun recipes() = listOf(Recipe("r1", "Case"), Recipe("r2", "TPU insert"))
@@ -174,7 +194,7 @@ class AppTest {
 
     override fun projects(): List<Project> {
       if (token != goodToken) throw ServerRefusal(401, "the server did not accept the token")
-      return if (projects) listOf(project) else emptyList()
+      return if (projects) (listOf(project) + others).sortedBy { each -> order.indexOf(each.id).let { if (it < 0) order.size else it } } else emptyList()
     }
     /** What was last asked of the server, to see that a run's own answers reach it. */
     var resolved: ResolveRequest? = null
@@ -2678,12 +2698,212 @@ class AppTest {
     val services = services(FakeServer())
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
-    services.recent = (1..12).map { Project("x$it", "Project number $it", 0, emptyList()) }
+    // The list behind them shows the same projects, so they need a version each. None is left out, however many there are.
+    services.recent = (1..15).map { Project("x$it", "Project number $it", 0, FakeServer().project.versions) }
     waitForIdle()
     shot("30-sidebar-many")
     val out = onNodeWithText("Disconnect").fetchSemanticsNode().boundsInRoot
     assertTrue(out.height >= 28f && out.bottom <= 640 - 27, "Disconnect is cut off")
-    onNodeWithContentDescription("Open Project number 12").performScrollTo().assertIsDisplayed()
+    onNodeWithContentDescription("Open Project number 15").performScrollTo().assertIsDisplayed()
+  }
+
+  /** The sidebar's projects, from the top down as they are drawn. */
+  private fun ComposeUiTest.sidebarProjects(): List<String> =
+    onAllNodes(SemanticsMatcher("is a project in the sidebar") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Open ") } == true && node.boundsInRoot.right < 216f })
+      .fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }.map { it.config[SemanticsProperties.ContentDescription].single().removePrefix("Open ") }
+
+  /** The projects screen's rows, from the top down. */
+  private fun ComposeUiTest.listedProjects(vararg names: String): List<String> =
+    names.sortedBy { name -> onNode(hasClickLabel("Open $name")).fetchSemanticsNode().boundsInRoot.top }
+
+  private fun fourProjects() = FakeServer().withOthers("Travel Case", "Desk Stand", "Wall Mount")
+
+  private fun ComposeUiTest.startConnected(services: Services) {
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+  }
+
+  @Test
+  fun `a project dragged down the sidebar takes its new place there, in the list and on the server`() = runComposeUiTest {
+    val server = fourProjects()
+    val services = services(server)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    var moves = 0
+    setContent {
+      // Stands in for what the window is dragged by: it must never have the button held over it.
+      App(circuitFor(services), services) { bar ->
+        Box(Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Final).type in listOf(PointerEventType.Press, PointerEventType.Move)) moves++ } }) { bar() }
+      }
+    }
+    waitForIdle()
+    assertEquals(listOf("Pocket Case", "Travel Case", "Desk Stand", "Wall Mount"), sidebarProjects())
+    val step = onNodeWithContentDescription("Open Travel Case").fetchSemanticsNode().boundsInRoot.top - onNodeWithContentDescription("Open Pocket Case").fetchSemanticsNode().boundsInRoot.top
+
+    onNodeWithContentDescription("Open Pocket Case").performMouseInput { moveTo(center); press(); moveBy(Offset(0f, 8f)); moveBy(Offset(0f, step * 1.9f - 8f)) }
+    waitForIdle()
+    // Lifted, two places down, with the two it passed moved up; nothing is saved before it is let go.
+    assertEquals(listOf("Travel Case", "Desk Stand", "Pocket Case", "Wall Mount"), sidebarProjects())
+    assertEquals(emptyList(), server.orders)
+    shot("34-sidebar-drag")
+    onNodeWithContentDescription("Open Pocket Case").performMouseInput { release() }
+    waitForIdle()
+
+    assertEquals(listOf(listOf("o1", "o2", "p1", "o3")), server.orders)
+    assertEquals(listOf("Travel Case", "Desk Stand", "Pocket Case", "Wall Mount"), sidebarProjects())
+    assertEquals(sidebarProjects(), listedProjects("Pocket Case", "Travel Case", "Desk Stand", "Wall Mount"))
+    shot("34-sidebar-dragged")
+    // It was a drag and not a click, and it did not take the window along.
+    onNodeWithText("NAME").assertExists()
+    assertEquals(0, moves)
+
+    // Up again, far past the top, which is as far as it goes.
+    onNodeWithContentDescription("Open Wall Mount").performMouseInput { moveTo(center); press(); moveBy(Offset(0f, -20f)); moveBy(Offset(0f, -step * 4)); release() }
+    waitForIdle()
+    assertEquals(listOf("Wall Mount", "Travel Case", "Desk Stand", "Pocket Case"), sidebarProjects())
+
+    // Listed anew, the order is the server's own.
+    services.commands.tryEmit(Command.Reload)
+    waitForIdle()
+    assertEquals(listOf("Wall Mount", "Travel Case", "Desk Stand", "Pocket Case"), sidebarProjects())
+  }
+
+  @Test
+  fun `a click that shakes a little still opens the project, and one dropped where it was changes nothing`() = runComposeUiTest {
+    val server = fourProjects()
+    startConnected(services(server))
+
+    onNodeWithContentDescription("Open Desk Stand").performMouseInput { moveTo(center); press(); moveBy(Offset(0f, 9f)); moveBy(Offset(0f, -7f)); release() }
+    waitForIdle()
+    onNodeWithText("NAME").assertExists()
+    assertEquals(emptyList(), server.orders)
+
+    onNodeWithContentDescription("Open Desk Stand").performMouseInput { moveTo(center); press(); moveBy(Offset(1f, 3f)); release() }
+    waitForIdle()
+    onNodeWithContentDescription("Open Desk Stand").assertIsSelected()
+    onNodeWithContentDescription("Rename Desk Stand").assertExists()
+    assertEquals(emptyList(), server.orders)
+  }
+
+  @Test
+  fun `an order the server refuses goes back, with the reason, and the list is read again`() = runComposeUiTest {
+    val server = fourProjects()
+    val services = services(server)
+    startConnected(services)
+    fun dragFirstDown() {
+      onNodeWithContentDescription("Open Pocket Case").performMouseInput { moveTo(center); press(); moveBy(Offset(0f, 10f)); moveBy(Offset(0f, 20f)); release() }
+      waitForIdle()
+    }
+
+    server.refuseOrder = ServerRefusal(500, "something broke")
+    dragFirstDown()
+    assertEquals(1, server.orders.size)
+    assertEquals(listOf("Pocket Case", "Travel Case", "Desk Stand", "Wall Mount"), sidebarProjects())
+    onNodeWithText("something broke").assertExists()
+    shot("34-sidebar-refused")
+    // For a short while only.
+    mainClock.advanceTimeBy(11_000)
+    waitForIdle()
+    onNodeWithText("something broke").assertDoesNotExist()
+
+    // Somebody else deleted one.
+    server.others = server.others.dropLast(1)
+    server.refuseOrder = ServerRefusal(409, "the list of projects has changed since, so the new order was not saved")
+    dragFirstDown()
+    onNodeWithText("the list of projects has changed since, so the new order was not saved").assertExists()
+    assertEquals(listOf("Pocket Case", "Travel Case", "Desk Stand"), sidebarProjects())
+
+    // The next one that is taken clears what was said.
+    server.refuseOrder = null
+    dragFirstDown()
+    onNodeWithText("the list of projects has changed since, so the new order was not saved").assertDoesNotExist()
+    assertEquals(listOf("Travel Case", "Pocket Case", "Desk Stand"), sidebarProjects())
+  }
+
+  @Test
+  fun `menu commands move the open project, or the one the keyboard is on`() = runComposeUiTest {
+    val server = fourProjects()
+    val services = services(server)
+    startConnected(services)
+    fun command(command: Command) { services.commands.tryEmit(command); waitForIdle() }
+
+    // With no project open or focused there is nothing to move.
+    command(Command.MoveProjectDown)
+    assertEquals(emptyList(), server.orders)
+    assertTrue(!services.canMove(1))
+
+    press("Open Pocket Case")
+    assertTrue(services.canMove(1) && !services.canMove(-1))
+    command(Command.MoveProjectUp)
+    assertEquals(emptyList(), server.orders)
+    command(Command.MoveProjectDown)
+    command(Command.MoveProjectDown)
+    assertEquals(listOf(listOf("o1", "p1", "o2", "o3"), listOf("o1", "o2", "p1", "o3")), server.orders)
+    assertEquals(listOf("Travel Case", "Desk Stand", "Pocket Case", "Wall Mount"), sidebarProjects())
+
+    onNodeWithContentDescription("Open Wall Mount").requestFocus()
+    waitForIdle()
+    command(Command.MoveProjectUp)
+    command(Command.MoveProjectUp)
+    assertEquals(listOf("Travel Case", "Wall Mount", "Desk Stand", "Pocket Case"), sidebarProjects())
+    // The page in front is still the one that was open, and Return still opens the focused one.
+    onNodeWithContentDescription("Open Pocket Case").assertIsSelected()
+    onNodeWithContentDescription("Open Wall Mount").performKeyInput { pressKey(Key.Enter) }
+    waitForIdle()
+    onNodeWithContentDescription("Open Wall Mount").assertIsSelected()
+  }
+
+  @Test
+  fun `orders made while one is being saved are sent as one, and a refusal goes back to the last one saved`() = runComposeUiTest {
+    val gate = CountDownLatch(1)
+    val server = fourProjects()
+    val slow = object : ProjectEditor by server {
+      override fun orderProjects(ids: List<String>): List<Project> {
+        if (server.orders.isEmpty()) gate.await()
+        if (server.orders.size == 1) server.refuseOrder = ServerRefusal(500, "something broke")
+        return server.orderProjects(ids)
+      }
+    }
+    val base = services(server, io = Dispatchers.IO)
+    val services = Services(base.apiFor, base.presetsFor, base.materialsFor, { slow }, base.machinesFor, base.library, base.slicer, base.driver, base.store, base.workRoot, base.io)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    setContent { App(circuitFor(services), services) }
+    waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("Open Wall Mount")).fetchSemanticsNodes().isNotEmpty() }
+    press("Open Pocket Case")
+
+    repeat(3) { services.commands.tryEmit(Command.MoveProjectDown); waitForIdle() }
+    assertEquals(listOf("Travel Case", "Desk Stand", "Wall Mount", "Pocket Case"), sidebarProjects())
+    gate.countDown()
+    waitUntil(timeoutMillis = 10_000) { services.orderProblem != null }
+    waitForIdle()
+
+    assertEquals(listOf(listOf("o1", "p1", "o2", "o3"), listOf("o1", "o2", "o3", "p1")), server.orders)
+    assertEquals(listOf("Travel Case", "Pocket Case", "Desk Stand", "Wall Mount"), sidebarProjects())
+  }
+
+  @Test
+  fun `the toolbar's buttons are at its right edge in every mode, whatever the name's length`() {
+    for (width in listOf(1120, 1280)) for (name in listOf("Case", "A case with a name that is so long that no toolbar could ever have the room to show all of it in one line")) runDesktopComposeUiTest(width, 700) {
+      val server = FakeServer().apply { project = project.copy(name = name) }
+      startConnected(services(server))
+      fun right(text: String) = onNodeWithText(text).fetchSemanticsNode().boundsInRoot.right
+      fun assertAtEdge(text: String) = assertEquals(width - 12f, right(text), 1f, "$text in a window of $width with '${name.take(6)}'")
+
+      assertAtEdge("Reload") // the projects screen
+      press("Open $name")
+      assertAtEdge("Slice 2 jobs")
+      assertEquals(onNodeWithText("Slice 2 jobs").fetchSemanticsNode().boundsInRoot.left - 8f, right("Reload"), 1f)
+      onNodeWithText("Configure").performClick()
+      waitForIdle()
+      assertAtEdge("Reload")
+      if (name == "Case") shot("34-toolbar-configure-$width")
+      // While the name is a field the buttons are put away, and come back where they were.
+      press("Rename $name")
+      assertTrue(right("Cancel") < width - 12f)
+      onNodeWithText("Reload").assertDoesNotExist()
+      onNodeWithText("Cancel").performClick()
+      waitForIdle()
+      assertAtEdge("Reload")
+    }
   }
 
   @Test
