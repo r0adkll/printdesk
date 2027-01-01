@@ -1143,3 +1143,39 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     against stand-ins in the tests.
   - 2026-12-31: a printer first chosen after the page was read has its machines read then, once; Reload and Refresh are the only rereads.
   - 2026-12-31: a machine's serial can be changed in the desktop app, as in the web app, but only together with its access code.
+- **D101. A machine's first certificate must come from a known Bambu Lab
+  authority** (2026-12-31, owner's choice). Adds to D96, and settles what D95
+  left open about who issued a certificate.
+  - On first contact the certificate had to name the serial, and then the
+    access code was sent. Nobody checked who issued it, so a device on the
+    network that knew the serial could pose as the printer and be given the
+    code. Later connections were already held to the remembered certificate.
+  - Bambu Lab's authorities are bundled in `server/src/main/resources/bambu-ca`:
+    the three roots and two cross-signed certificates from Bambu Studio, and
+    four device authorities, one for a series of printer, from the Home
+    Assistant integration ha-bambulab. The README there has the sources,
+    fingerprints and licences. Only the roots are trusted. The device
+    authorities are there because a P2S was seen to send its own certificate
+    and nothing else, which leaves the chain with a gap.
+  - The check is Java's own (PKIX), is part of the TLS handshake, and comes
+    after the one of the serial. The chain must be valid at the time.
+    Revocation is not checked, and nothing but the printer is contacted. When
+    no chain reaches a root the handshake ends, before the access code is sent.
+  - It fails closed. The way past it is to accept one certificate by its
+    SHA-256, which the server has to be sent with the access code. It waives
+    the issuer for that certificate only: it must still name the serial, and
+    any other one is checked as usual. The apps show the issuer and the
+    fingerprint, say what it can mean, and ask twice. The probe takes
+    `--accept-fingerprint` and never goes on by itself.
+  - A machine added that way is marked "Issuer not verified". Entering its
+    code again is a first contact again, and asks again.
+  - Machines from before this are not affected. They are read by their
+    remembered certificate, and whether the issuer was verified is recorded as
+    not known, which the apps do not mention. It is not worked out later: for
+    a remembered certificate the issuer decides nothing, and entering the code
+    again settles it for anyone who wants to know.
+  - The price is upkeep. A new series of printer may need its device authority
+    added and a new release. Until then it can be added by its fingerprint.
+  - Tested with made-up authorities and a stand-in printer, and the bundled
+    certificates against each other. No real printer's certificate has been
+    checked against them yet.

@@ -507,7 +507,7 @@ test("machines: what each has loaded, grouped under its printer", async ({ page,
   const id = (name: string) => printers.find((printer) => printer.name === name)!.id;
 
   const machine = (key: string, name: string, printer: string, host: string) =>
-    ({ id: key, name, printerId: id(printer), host, serial: "01P00A000000000", fingerprint: "00".repeat(32), hasCode: true });
+    ({ id: key, name, printerId: id(printer), host, serial: "01P00A000000000", fingerprint: "00".repeat(32), hasCode: true, issuerVerified: key === "c" ? null : true });
   const machines = [machine("a", "Left P1S", "P1S", "192.0.2.10"), machine("b", "Right P1S", "P1S", "192.0.2.11"), machine("c", "Desk P2S", "P2S", "192.0.2.12")];
   const tray = (unit: number | null, position: number, material?: string, colorHex?: string, remainingPercent: number | null = null) =>
     ({ unit, position, isEmpty: !material, materialType: material?.split(" ")[0] ?? null, subBrand: material ?? null, colorHex: colorHex ?? null, filamentId: null, remainingPercent });
@@ -522,7 +522,7 @@ test("machines: what each has loaded, grouped under its printer", async ({ page,
     updatedAtEpochMillis: Date.now(),
   };
   const problem = { kind: "UNREACHABLE", message: "Could not reach port 8883 of 192.0.2.11. The printer is off, the address is wrong, or the network does not let this machine through to it." };
-  const read = { reachable: true, secure: true, certificateMatches: true, fingerprint: "00".repeat(32), signedIn: true, fullReport: false, state, problem: null };
+  const read = { reachable: true, secure: true, certificateMatches: true, fingerprint: "00".repeat(32), signedIn: true, fullReport: false, state, problem: null, issuer: "CN=Made-up CA", issuerVerified: true, certificateCount: 2 };
   let reads = 0;
   let statusUnavailable: string | null = null;
   const sent: unknown[] = [];
@@ -567,7 +567,7 @@ test("machines: what each has loaded, grouped under its printer", async ({ page,
   await expect(edit).toContainText("The access code must be entered again.");
   await expect(edit.getByLabel("Access code")).toHaveAttribute("required", "");
   await expect(edit.getByRole("button", { name: "Save" })).toBeDisabled();
-  expect(sent).toEqual([{ name: "Right P1S", printerId: id("P1S"), host: "192.0.2.11", serial: "01P00A000000000", code: null }]);
+  expect(sent).toEqual([{ name: "Right P1S", printerId: id("P1S"), host: "192.0.2.11", serial: "01P00A000000000", code: null, acceptFingerprint: null }]);
   await page.keyboard.press("Escape");
   await expect(edit).toHaveCount(0);
 
@@ -582,6 +582,7 @@ test("machines: what each has loaded, grouped under its printer", async ({ page,
   await add.getByRole("button", { name: "Test" }).click();
   const result = add.getByRole("status", { name: "Test result" });
   await expect(result).toContainText("Status received: passed");
+  await expect(result.getByRole("listitem").filter({ hasText: "Issued by a known Bambu authority: passed" })).toContainText("Issued by CN=Made-up CA. 2 certificates presented.");
   await expect(result).toContainText("some spools may be missing");
   await expect(result.getByRole("list", { name: "AMS 2" })).toBeVisible();
   if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/machine-add.png` });
@@ -609,4 +610,71 @@ test("machines: what each has loaded, grouped under its printer", async ({ page,
   await expect(page.getByRole("button", { name: "Edit Left P1S" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Refresh Left P1S" })).toHaveCount(0);
   expect(reads).toBe(readsBefore);
+});
+
+test("machines: a certificate from an unknown issuer is accepted only by saying so twice", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  const printers: { id: string; name: string }[] = await (await api(request).get("/printers")).json();
+  const fingerprint = "ab".repeat(32);
+  const unknown = {
+    reachable: true, secure: false, certificateMatches: true, fingerprint, signedIn: false, fullReport: false, state: null,
+    problem: { kind: "UNKNOWN_ISSUER", message: "This device's certificate was not issued by a Bambu Lab authority this version of Printdesk knows. The access code was not sent." },
+    issuer: "CN=Somebody", issuerVerified: false, certificateCount: 1,
+  };
+  const state = { activity: "IDLE", activityName: "IDLE", progressPercent: null, remainingMinutes: null, layer: null, totalLayers: null, jobName: null, nozzles: [], amsUnits: [], externalSpools: [], updatedAtEpochMillis: Date.now() };
+  const machines: unknown[] = [];
+  const sent: { to: string; acceptFingerprint: string | null }[] = [];
+  await page.route(/\/api\/v1\/machines(\/|$)/, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1/machines", "");
+    if (path.endsWith("/status")) return route.fulfill({ json: { machineId: "n", machineName: "New one", readAtEpochMillis: Date.now(), state, problem: null } });
+    if (route.request().method() === "GET") return route.fulfill({ json: { machines, statusUnavailable: null } });
+    const body = route.request().postDataJSON();
+    sent.push({ to: path || "/", acceptFingerprint: body.acceptFingerprint });
+    const accepted = body.acceptFingerprint === fingerprint;
+    if (path === "/test") return route.fulfill({ json: accepted ? { ...unknown, secure: true, signedIn: true, fullReport: true, state, problem: null } : unknown });
+    if (!accepted) return route.fulfill({ status: 502, json: { error: unknown.problem.message, test: unknown } });
+    const machine = { id: "n", name: body.name, printerId: body.printerId, host: body.host, serial: body.serial, fingerprint, hasCode: true, issuerVerified: false };
+    machines.push(machine);
+    return route.fulfill({ status: 201, json: machine });
+  });
+
+  await signedIn(page, "/machines");
+  await page.getByRole("button", { name: "Add machine" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a machine" });
+  await dialog.getByLabel("Name").fill("New one");
+  await dialog.getByLabel("Printer").selectOption(printers[0].id);
+  await dialog.getByLabel("Address").fill("192.0.2.14");
+  await dialog.getByLabel("Serial number").fill("01P00A000000000");
+  await dialog.getByLabel("Access code").fill("12345678");
+
+  // A test that is let past shows that the issuer was not verified.
+  const result = dialog.getByRole("status", { name: "Test result" });
+  await dialog.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(result.getByRole("listitem").filter({ hasText: "Certificate matches the serial: passed" })).toBeVisible();
+  await expect(result.getByRole("listitem").filter({ hasText: "Issued by a known Bambu authority: failed" })).toContainText("Issued by CN=Somebody. 1 certificate presented.");
+  await expect(result.getByRole("listitem").filter({ hasText: "Signed in: not reached" })).toBeVisible();
+  await result.getByRole("button", { name: "Test anyway" }).click();
+  await result.getByRole("button", { name: "Really send the access code?" }).click();
+  await expect(result).toContainText("Issued by a known Bambu authority: not verified, accepted anyway");
+  await expect(result).toContainText("Status received: passed");
+
+  // Another address is another device, so what was agreed to no longer holds.
+  await dialog.getByLabel("Address").fill("192.0.2.15");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const warning = result.getByRole("group", { name: "Unknown issuer" });
+  await expect(warning).toContainText("pretending to be the printer");
+  await expect(warning).toContainText(fingerprint);
+  await expect(warning).not.toContainText("Your access code will be sent");
+  await warning.getByRole("button", { name: "Add anyway" }).click();
+  await expect(warning).toContainText("Your access code will be sent to this unverified device.");
+  expect(sent).toHaveLength(3);
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/machine-unknown-issuer.png` });
+  await warning.getByRole("button", { name: "Really send the access code?" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("listitem", { name: "New one" })).toContainText("Issuer not verified");
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/machine-not-verified.png` });
+  expect(sent).toEqual([
+    { to: "/test", acceptFingerprint: null }, { to: "/test", acceptFingerprint: fingerprint },
+    { to: "/", acceptFingerprint: null }, { to: "/", acceptFingerprint: fingerprint },
+  ]);
 });

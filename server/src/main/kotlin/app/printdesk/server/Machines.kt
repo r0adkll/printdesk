@@ -49,7 +49,12 @@ class Machines(
   fun list() = MachineList(q.machines().executeAsList().map(::machine), secrets.problem)
 
   suspend fun test(request: TestMachine): MachineTest =
-    read(PrinterTarget(cleanHost(request.host), cleanSerial(request.serial), cleanCode(request.code) ?: throw InvalidException(CODE_MISSING))).toTest()
+    read(
+      PrinterTarget(
+        cleanHost(request.host), cleanSerial(request.serial), cleanCode(request.code) ?: throw InvalidException(CODE_MISSING),
+        acceptedSha256 = cleanFingerprint(request.acceptFingerprint),
+      ),
+    ).toTest()
 
   /**
    * Adds a machine, or changes the one with [id]; null when there is no such machine. A new
@@ -63,22 +68,24 @@ class Machines(
     val host = cleanHost(request.host)
     val serial = cleanSerial(request.serial)
     val newCode = request.code?.let(::cleanCode)
+    val accepted = cleanFingerprint(request.acceptFingerprint)
     val machineId = id ?: newId()
     checkFits(machineId, name, request.printerId, serial)
 
     val access = if (newCode == null) {
       keptAccess(old, host, serial)
     } else {
-      Access(fingerprintSeen(PrinterTarget(host, serial, newCode)), secrets.seal(newCode, machineId))
+      val certificate = certificateSeen(PrinterTarget(host, serial, newCode, acceptedSha256 = accepted))
+      Access(certificate.sha256, secrets.seal(newCode, machineId), if (certificate.isIssuerKnown == true) 1 else 0)
     }
 
     return db.transactionWithResult {
       // Again, because connecting took a while.
       checkFits(machineId, name, request.printerId, serial)
       if (old == null) {
-        q.insertMachine(machineId, name, request.printerId, host, serial, access.fingerprint, access.sealedCode, clock())
+        q.insertMachine(machineId, name, request.printerId, host, serial, access.fingerprint, access.sealedCode, clock(), access.issuerVerified)
       } else {
-        q.updateMachine(name, request.printerId, host, serial, access.fingerprint, access.sealedCode, machineId)
+        q.updateMachine(name, request.printerId, host, serial, access.fingerprint, access.sealedCode, access.issuerVerified, machineId)
       }
       q.machineById(machineId).executeAsOneOrNull()?.let(::machine)
     }
@@ -122,13 +129,13 @@ class Machines(
   private fun connection(serial: String) = connections.computeIfAbsent(serial) { Mutex() }
 
   /** The certificate of a machine whose status was read; anything less is refused. */
-  private suspend fun fingerprintSeen(target: PrinterTarget): String {
+  private suspend fun certificateSeen(target: PrinterTarget): PresentedCertificate {
     val reading = read(target)
     reading.problem?.let { throw MachineNotReadException(it, reading.toTest()) }
-    return checkNotNull(reading.certificate) { "status was read without a certificate" }.sha256
+    return checkNotNull(reading.certificate) { "status was read without a certificate" }
   }
 
-  private class Access(val fingerprint: String, val sealedCode: String)
+  private class Access(val fingerprint: String, val sealedCode: String, val issuerVerified: Long?)
 
   /**
    * For a change that brings no access code. At a new address the stored code is given only to the
@@ -139,9 +146,9 @@ class Machines(
     if (old.serial != serial) throw InvalidException("another serial is another machine, so its access code is needed too")
     if (old.host != host) {
       val code = secrets.open(old.sealed_code, old.id) ?: throw CodeNeededException()
-      fingerprintSeen(PrinterTarget(host, serial, code, pinnedSha256 = old.fingerprint))
+      certificateSeen(PrinterTarget(host, serial, code, pinnedSha256 = old.fingerprint))
     }
-    return Access(old.fingerprint, old.sealed_code)
+    return Access(old.fingerprint, old.sealed_code, old.issuer_verified)
   }
 
   private fun checkFits(id: String, name: String, printerId: String, serial: String) {
@@ -160,6 +167,7 @@ class Machines(
     fingerprint = row.fingerprint,
     // Without a key it cannot be told, and the missing key is the thing to say.
     hasCode = secrets.problem != null || secrets.open(row.sealed_code, row.id) != null,
+    issuerVerified = row.issuer_verified?.let { it != 0L },
   )
 
   private fun StatusReading.toTest() = MachineTest(
@@ -171,6 +179,9 @@ class Machines(
     fullReport = hasFullReport,
     state = state,
     problem = problem,
+    issuer = certificate?.issuer,
+    issuerVerified = certificate?.isIssuerKnown,
+    certificateCount = certificate?.sentCount,
   )
 
   // What was typed is not repeated back in these: it could be an access code in the wrong box.
@@ -181,6 +192,10 @@ class Machines(
   /** Upper case as printers have it, since it is compared exactly with the certificate. */
   private fun cleanSerial(text: String) = text.trim().uppercase().takeIf(PrinterTarget::isSerial)
     ?: throw InvalidException("a serial number has only letters and digits")
+
+  private fun cleanFingerprint(text: String?): String? = text?.let {
+    PrinterTarget.sha256(it) ?: throw InvalidException("the fingerprint to accept is not a SHA-256")
+  }
 
   private fun cleanCode(text: String): String? = text.trim().ifEmpty { null }
 

@@ -180,6 +180,16 @@ class AppTest {
     val statusReads = mutableListOf<String>()
     /** Answers a test, and the reading a save begins with. */
     var tried: () -> MachineTest = { passed(state()) }
+    /** The fingerprint of a certificate nobody vouches for, which has to be accepted; null when its issuer is known. */
+    var unknownIssuer: String? = null
+    /** The fingerprint each test and save with an access code came with. */
+    val accepted = mutableListOf<String?>()
+    private fun met(accept: String?): MachineTest {
+      accepted += accept
+      val fingerprint = unknownIssuer ?: return tried()
+      if (accept == fingerprint) return tried().copy(issuer = "CN=Somebody", issuerVerified = false, certificateCount = 1)
+      return MachineTest(true, false, true, fingerprint, false, false, null, StatusProblem(StatusProblem.Kind.UNKNOWN_ISSUER, "No authority Printdesk knows issued it."), "CN=Somebody", false, 1)
+    }
     /** Whether the stored access codes can still be used. */
     var codesUsable = true
     /** What was saved: the machine's id if it had one, and whether an access code came with it. */
@@ -190,16 +200,16 @@ class AppTest {
       statusReads += id
       return states[id]?.invoke() ?: MachineStatus(id, id, readAt, state(), null)
     }
-    override fun testMachine(machine: TestMachine) = tried()
+    override fun testMachine(machine: TestMachine) = met(machine.acceptFingerprint)
     override fun saveMachine(id: String?, machine: SaveMachine): Machine {
       val all = kept ?: throw ServerRefusal(404, "no such thing")
       val old = all.firstOrNull { it.id == id }
       if (machine.code == null && old?.host != machine.host && !codesUsable) throw ServerRefusal(409, "The access code must be entered again.")
       if (machine.code == null && old != null && old.serial != machine.serial) throw ServerRefusal(422, "another serial is another machine, so its access code is needed too")
       all.firstOrNull { it.id != id && it.serial == machine.serial && machine.serial != old?.serial }?.let { throw ServerRefusal(422, "the machine with that serial is already here, as '${it.name}'") }
-      if (machine.code != null) tried().let { test -> test.problem?.let { throw MachineUnread(it.message, test) } }
+      if (machine.code != null) met(machine.acceptFingerprint).let { test -> test.problem?.let { throw MachineUnread(it.message, test) } }
       saves += id to (machine.code != null)
-      val saved = Machine(id ?: "m${all.size + 1}", machine.name, machine.printerId, machine.host, machine.serial, "ab", true)
+      val saved = Machine(id ?: "m${all.size + 1}", machine.name, machine.printerId, machine.host, machine.serial, "ab", true, issuerVerified = unknownIssuer == null)
       if (old == null) all += saved else all[all.indexOf(old)] = saved
       return saved
     }
@@ -1759,8 +1769,8 @@ class AppTest {
   /** Runs only when pointed at a real home folder: draws the screen with the slicer's real presets, sending nothing anywhere. */
   private val p1s = Printer("p1s", "P1S", "Bambu Lab P1S", "m2")
   private fun machine(id: String, name: String, printer: Printer) = Machine(id, name, printer.id, "192.0.2.10", "01P00A000000000", "ab", true)
-  private fun passed(state: PrinterState) = MachineTest(true, true, true, "ab", signedIn = true, fullReport = true, state = state, problem = null)
-  private val wrongCode = MachineTest(true, true, true, "ab", signedIn = false, fullReport = false, state = null, problem = StatusProblem(StatusProblem.Kind.NOT_AUTHORIZED, "The access code was not accepted."))
+  private fun passed(state: PrinterState) = MachineTest(true, true, true, "ab", signedIn = true, fullReport = true, state = state, problem = null, issuer = "CN=Made-up CA", issuerVerified = true, certificateCount = 2)
+  private val wrongCode = MachineTest(true, true, true, "ab", signedIn = false, fullReport = false, state = null, problem = StatusProblem(StatusProblem.Kind.NOT_AUTHORIZED, "The access code was not accepted."), issuer = "CN=Made-up CA", issuerVerified = true, certificateCount = 2)
   private fun spool(position: Int, brand: String, hex: String, left: Int?, unit: Int? = 0) = Tray(unit, position, false, "PLA", hex, subBrand = brand, remainingPercent = left)
 
   private fun printers() = FakePresets().apply { printers += listOf(p2s, p1s) }
@@ -2020,6 +2030,8 @@ class AppTest {
     onNodeWithText("Test").performClick()
     waitForIdle()
     onNodeWithContentDescription("Certificate matches the serial: passed").assertExists()
+    onNodeWithContentDescription("Issued by a known Bambu authority: passed").assertExists()
+    onNodeWithText("Issued by CN=Made-up CA. 2 certificates presented.").assertExists()
     onNodeWithContentDescription("Signed in: failed").assertExists()
     onNodeWithContentDescription("Status received: not reached").assertExists()
     onNodeWithText("The access code was not accepted.").assertExists()
@@ -2058,6 +2070,56 @@ class AppTest {
     assertNeverShown("87654321")
     onNodeWithText("Leave empty to keep the current one.").assertExists()
     onNodeWithText("Testing needs the access code.").assertExists()
+  }
+
+  @Test
+  fun `a machine with an unknown issuer is added only by saying so twice`() = runComposeUiTest {
+    val fingerprint = "ab".repeat(32)
+    val server = FakeServer().apply { kept = mutableListOf(); unknownIssuer = fingerprint }
+    openMachines(server)
+    onNodeWithText("Add machine").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Machine name").performTextInput("New P1S")
+    onNodeWithContentDescription("Address").performTextInput("192.0.2.10")
+    onNodeWithContentDescription("Serial number").performTextInput("01P00A000000000")
+    onNodeWithContentDescription("Access code").performTextInput("12345678")
+    press("Printer")
+    onNodeWithText("P1S").performClick()
+    waitForIdle()
+
+    // A test that is let past shows that the issuer was not verified.
+    onNodeWithText("Test").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Issued by a known Bambu authority: failed").assertExists()
+    onNodeWithContentDescription("Signed in: not reached").assertExists()
+    onNodeWithText("Test anyway").performScrollTo().performClick()
+    waitForIdle()
+    onNodeWithText("Really send the access code?").performScrollTo().performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Issued by a known Bambu authority: not verified, accepted anyway").assertExists()
+    onNodeWithContentDescription("Status received: passed").assertExists()
+
+    // Another address is another device, so what was agreed to no longer holds.
+    onNodeWithContentDescription("Address").performTextClearance()
+    onNodeWithContentDescription("Address").performTextInput("192.0.2.11")
+    waitForIdle()
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    onNodeWithText("Issued by CN=Somebody. 1 certificate presented.").assertExists()
+    onNodeWithText(fingerprint).assertExists()
+    onNodeWithText("Add anyway").performScrollTo().performClick()
+    waitForIdle()
+    onNodeWithText("Your access code will be sent to this unverified device.", substring = true).performScrollTo().assertExists()
+    assertEquals(listOf(null, fingerprint, null), server.accepted)
+    assertEquals(0, server.kept!!.size)
+    shot("26-machine-unknown-issuer")
+    onNodeWithText("Really send the access code?").performScrollTo().performClick()
+    waitForIdle()
+    assertEquals(listOf(null, fingerprint, null, fingerprint), server.accepted)
+    onNodeWithText("Added New P1S.").assertExists()
+    onNodeWithText("Issuer not verified").assertExists()
+    shot("26-machine-not-verified")
+    assertNeverShown("12345678")
   }
 
   @Test

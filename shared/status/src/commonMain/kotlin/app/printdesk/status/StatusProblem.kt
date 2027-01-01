@@ -20,6 +20,12 @@ data class StatusProblem(val kind: Kind, val message: String) {
 
     /** The certificate is not the one pinned when the machine was added. The access code was not sent. */
     CERTIFICATE_CHANGED,
+
+    /**
+     * On first contact, no known authority issued the certificate (D101). The access code was not
+     * sent. Trying again with the certificate's fingerprint accepted goes past this.
+     */
+    UNKNOWN_ISSUER,
     NOT_AUTHORIZED,
     SIGN_IN_FAILED,
     NOT_ALLOWED_TO_LISTEN,

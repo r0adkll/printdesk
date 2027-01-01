@@ -59,8 +59,8 @@ class MachinesApiTest {
   @AfterTest
   fun closeAll() = opened.forEach { it.close() }
 
-  private fun printer(serial: String = TEST_SERIAL, certificate: String = "first", reports: List<String> = listOf(FULL_REPORT)) =
-    FakePrinter(certificateSerial = serial, certificate = certificate, onRequest = reports).also { opened += it }
+  private fun printer(serial: String = TEST_SERIAL, certificate: String = "first", reports: List<String> = listOf(FULL_REPORT), issued: Issued = Issued.BY_ROOT) =
+    FakePrinter(certificateSerial = serial, certificate = certificate, issued = issued, onRequest = reports).also { opened += it }
 
   /** A server with a key and one printer, "P1S", to have machines of. Every answer is kept, to look for the code in. */
   private inner class Scene(private val server: TestServer) {
@@ -78,9 +78,9 @@ class MachinesApiTest {
 
     suspend fun save(
       id: String? = null, name: String = "Left", printerId: String = this.printerId, host: String = HOST,
-      serial: String = TEST_SERIAL, code: String? = TEST_CODE,
+      serial: String = TEST_SERIAL, code: String? = TEST_CODE, accept: String? = null,
     ): HttpResponse {
-      val body = SaveMachine(name, printerId, host, serial, code)
+      val body = SaveMachine(name, printerId, host, serial, code, accept)
       if (id == null) return post("/machines", SaveMachine.serializer(), body)
       return server.client.put("/api/v1/machines/$id") {
         contentType(ContentType.Application.Json)
@@ -91,8 +91,8 @@ class MachinesApiTest {
     suspend fun added(name: String = "Left", host: String = HOST, serial: String = TEST_SERIAL): Machine =
       save(name = name, host = host, serial = serial).also { assertEquals(HttpStatusCode.Created, it.status, it.bodyAsText()) }.read(Machine.serializer())
 
-    suspend fun test(host: String = HOST, serial: String = TEST_SERIAL, code: String = TEST_CODE) =
-      post("/machines/test", TestMachine.serializer(), TestMachine(host, serial, code)).read(MachineTest.serializer())
+    suspend fun test(host: String = HOST, serial: String = TEST_SERIAL, code: String = TEST_CODE, accept: String? = null) =
+      post("/machines/test", TestMachine.serializer(), TestMachine(host, serial, code, accept)).read(MachineTest.serializer())
 
     suspend fun list() = get("/machines").read(MachineList.serializer())
     suspend fun status(id: String) = get("/machines/$id/status").read(MachineStatus.serializer())
@@ -136,6 +136,7 @@ class MachinesApiTest {
       assertNull(good.problem)
       assertTrue(good.reachable && good.secure && good.signedIn && good.fullReport)
       assertEquals(true, good.certificateMatches)
+      assertEquals(listOf("CN=Test Root", true, 1), listOf(good.issuer, good.issuerVerified, good.certificateCount))
       assertTrue(Regex("[0-9a-f]{64}").matches(good.fingerprint.orEmpty()))
       assertEquals(PrinterActivity.PRINTING, good.state?.activity)
       assertEquals("PLA", good.state?.amsUnits?.first()?.trays?.first()?.materialType)
@@ -153,6 +154,7 @@ class MachinesApiTest {
       assertEquals(Kind.PORT_CLOSED, nothingThere.problem?.kind)
       assertFalse(nothingThere.reachable)
       assertNull(nothingThere.certificateMatches)
+      assertNull(nothingThere.issuerVerified)
 
       assertEquals(emptyList(), list().machines)
       assertEquals(listOf(TEST_CODE, "87654321"), printer.passwords)
@@ -165,7 +167,7 @@ class MachinesApiTest {
     val network = FakeNetwork(HOST to printer)
     scene(network) {
       val machine = added(name = " Left ")
-      assertEquals(Machine(machine.id, "Left", printerId, HOST, TEST_SERIAL, machine.fingerprint, hasCode = true), machine)
+      assertEquals(Machine(machine.id, "Left", printerId, HOST, TEST_SERIAL, machine.fingerprint, hasCode = true, issuerVerified = true), machine)
       assertEquals(MachineList(listOf(machine), null), list())
 
       val renamed = save(machine.id, name = "Right", code = null).read(Machine.serializer())
@@ -249,6 +251,47 @@ class MachinesApiTest {
       val trusted = save(machine.id, host = OTHER_HOST).read(Machine.serializer())
       assertNotEquals(machine.fingerprint, trusted.fingerprint)
       assertNull(status(machine.id).problem)
+    }
+  }
+
+  @Test
+  fun `a certificate from an unknown issuer is refused before the code is sent, unless that one is accepted`() {
+    val printer = printer(issued = Issued.BY_ITSELF)
+    val network = FakeNetwork(HOST to printer)
+    scene(network) {
+      val tested = test()
+      assertEquals(Kind.UNKNOWN_ISSUER, tested.problem?.kind)
+      assertTrue(tested.reachable && !tested.secure && !tested.signedIn)
+      assertEquals(listOf(true, "CN=$TEST_SERIAL", false, 1), listOf(tested.certificateMatches, tested.issuer, tested.issuerVerified, tested.certificateCount))
+      val shown = assertNotNull(tested.fingerprint)
+
+      val refused = save()
+      assertEquals(HttpStatusCode.BadGateway, refused.status)
+      assertEquals(tested, refused.read(MachineNotRead.serializer()).test)
+      assertEquals(HttpStatusCode.BadGateway, save(accept = "0".repeat(64)).status)
+      assertEquals(HttpStatusCode.UnprocessableEntity, save(accept = "yes").status)
+      assertEquals(HttpStatusCode.UnprocessableEntity, save(code = null, accept = shown).status)
+      assertEquals(emptyList(), printer.passwords)
+      assertEquals(emptyList(), list().machines)
+
+      val accepted = test(accept = shown)
+      assertNull(accepted.problem)
+      assertEquals(false, accepted.issuerVerified)
+      val machine = save(accept = shown).read(Machine.serializer())
+      assertEquals(shown to false, machine.fingerprint to machine.issuerVerified)
+      assertEquals(listOf(machine), list().machines)
+      assertNull(status(machine.id).problem)
+      // Neither a new name nor a new address looks at the issuer again.
+      network.move(printer, OTHER_HOST)
+      assertEquals(false, save(machine.id, name = "Right", host = OTHER_HOST, code = null).read(Machine.serializer()).issuerVerified)
+
+      // A code typed again is a first contact again.
+      val before = printer.passwords.size
+      assertEquals(Kind.UNKNOWN_ISSUER, save(machine.id, host = OTHER_HOST).read(MachineNotRead.serializer()).test.problem?.kind)
+      assertEquals(before, printer.passwords.size)
+      network.move(printer(), OTHER_HOST)
+      assertEquals(Kind.CERTIFICATE_CHANGED, status(machine.id).problem?.kind)
+      assertEquals(true, save(machine.id, host = OTHER_HOST).read(Machine.serializer()).issuerVerified)
     }
   }
 

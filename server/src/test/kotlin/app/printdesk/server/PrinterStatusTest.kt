@@ -24,7 +24,7 @@ import kotlinx.coroutines.runBlocking
 
 class PrinterStatusTest {
 
-  private val source = MqttPrinterStatus(stepTimeout = 3.seconds, now = { TEST_NOW })
+  private val source = MqttPrinterStatus(stepTimeout = 3.seconds, now = { TEST_NOW }, authorities = TestCertificates.authorities)
 
   private fun read(target: PrinterTarget, listenFor: Duration = 700.milliseconds, untilFull: Boolean = false) =
     runBlocking { source.read(target, listenFor, untilFull) }
@@ -56,7 +56,7 @@ class PrinterStatusTest {
       val certificate = assertNotNull(read(printer.target()).certificate)
 
       assertEquals(TEST_SERIAL, certificate.commonName)
-      assertEquals("CN=$TEST_SERIAL", certificate.issuer)
+      assertEquals("CN=Test Root", certificate.issuer)
       assertTrue(certificate.isForSerial)
       assertTrue(Regex("[0-9a-f]{64}").matches(certificate.sha256))
       assertTrue(certificate.validFrom < Instant.now() && Instant.now() < certificate.validUntil)
@@ -99,6 +99,83 @@ class PrinterStatusTest {
         assertEquals(Kind.CERTIFICATE_CHANGED, reading.problem?.kind)
         assertEquals(true, reading.certificate?.isForSerial, "only the pin tells them apart")
         assertFalse(reading.isSignedIn)
+        assertEquals(emptyList(), other.passwords)
+      }
+    }
+  }
+
+  @Test
+  fun `a printer met for the first time is accepted when a known authority issued its certificate`() {
+    for ((issued, count) in mapOf(Issued.BY_ROOT to 1, Issued.BY_DEVICE_CA_SENT to 2, Issued.BY_DEVICE_CA_NOT_SENT to 1)) {
+      FakePrinter(issued = issued, onRequest = listOf(FULL_REPORT)).use { printer ->
+        val reading = read(printer.target())
+
+        assertNull(reading.problem?.message, "$issued")
+        assertEquals(true, reading.certificate?.isIssuerKnown, "$issued")
+        assertEquals(count, reading.certificate?.sentCount, "$issued")
+      }
+    }
+  }
+
+  @Test
+  fun `a certificate from anyone else stops everything before the access code is sent`() {
+    val refused = listOf(Issued.BY_ROOT_LONG_AGO, Issued.BY_ITSELF, Issued.BY_STRANGER, Issued.BY_NAMESAKE, Issued.BY_ANOTHER_PRINTER)
+    for (issued in refused) {
+      FakePrinter(issued = issued, onRequest = listOf(FULL_REPORT)).use { printer ->
+        val reading = read(printer.target())
+
+        val problem = assertNotNull(reading.problem)
+        assertEquals(Kind.UNKNOWN_ISSUER, problem.kind, "$issued")
+        val certificate = assertNotNull(reading.certificate)
+        assertEquals(false, certificate.isIssuerKnown)
+        assertTrue(certificate.issuer in problem.message)
+        assertEquals(issued == Issued.BY_ROOT_LONG_AGO, "valid only from" in problem.message, "$issued")
+        assertNull(reading.tlsVersion)
+        assertEquals(emptyList(), printer.passwords, "$issued")
+      }
+    }
+  }
+
+  @Test
+  fun `a device authority that is neither sent nor bundled is not known`() {
+    val rootOnly = MqttPrinterStatus(stepTimeout = 3.seconds, authorities = TestCertificates.rootOnly)
+    fun read(issued: Issued) = FakePrinter(issued = issued, onRequest = listOf(FULL_REPORT)).use { printer ->
+      runBlocking { rootOnly.read(printer.target(), 700.milliseconds, untilFull = true) } to printer.passwords.size
+    }
+    val (sent, _) = read(Issued.BY_DEVICE_CA_SENT)
+    assertNull(sent.problem?.message)
+    val (notSent, passwords) = read(Issued.BY_DEVICE_CA_NOT_SENT)
+    assertEquals(Kind.UNKNOWN_ISSUER, notSent.problem?.kind)
+    assertEquals(0, passwords)
+  }
+
+  @Test
+  fun `a certificate nobody vouches for is accepted only by its own fingerprint, and only for its serial`() {
+    FakePrinter(issued = Issued.BY_ITSELF, onRequest = listOf(FULL_REPORT)).use { printer ->
+      val shown = assertNotNull(read(printer.target()).certificate).sha256
+      assertEquals(Kind.UNKNOWN_ISSUER, read(printer.target(accept = "0".repeat(64))).problem?.kind)
+      assertEquals(Kind.WRONG_PRINTER, read(printer.target(serial = "01P00A000000001", accept = shown)).problem?.kind)
+      assertEquals(emptyList(), printer.passwords)
+
+      val accepted = read(printer.target(accept = shown))
+      assertNull(accepted.problem?.message)
+      assertEquals(false, accepted.certificate?.isIssuerKnown)
+      assertEquals(listOf(TEST_CODE), printer.passwords)
+    }
+  }
+
+  @Test
+  fun `a pinned certificate needs no issuer, and accepting another does not get past the pin`() {
+    FakePrinter(issued = Issued.BY_ITSELF, onRequest = listOf(FULL_REPORT)).use { printer ->
+      val pin = assertNotNull(read(printer.target()).certificate).sha256
+      val reading = read(printer.target(pin = pin))
+      assertNull(reading.problem?.message)
+      assertNull(reading.certificate?.isIssuerKnown)
+
+      FakePrinter(onRequest = listOf(FULL_REPORT)).use { other ->
+        val shown = assertNotNull(read(other.target()).certificate).sha256
+        other.passwords.clear()
+        assertEquals(Kind.CERTIFICATE_CHANGED, read(other.target(pin = pin, accept = shown)).problem?.kind)
         assertEquals(emptyList(), other.passwords)
       }
     }

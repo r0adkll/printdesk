@@ -2,18 +2,13 @@ package app.printdesk.server
 
 import java.io.DataInputStream
 import java.io.EOFException
-import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.security.KeyStore
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
@@ -31,6 +26,7 @@ class FakePrinter(
   private val certificateSerial: String = TEST_SERIAL,
   /** Two fakes of one serial have the same certificate unless this differs. */
   certificate: String = "first",
+  issued: Issued = Issued.BY_ROOT,
   /** Sent to whoever subscribes, whether or not they ask for anything. */
   private val unprompted: List<String> = emptyList(),
   /** Sent when the full state is asked for. */
@@ -51,7 +47,7 @@ class FakePrinter(
   /** The TLS version of each handshake that finished. */
   val tlsVersions: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
-  private val server = (tls(certificateSerial, certificate).serverSocketFactory.createServerSocket(0, 5, InetAddress.getLoopbackAddress()) as SSLServerSocket)
+  private val server = (TestCertificates.tls(certificateSerial, certificate, issued).serverSocketFactory.createServerSocket(0, 5, InetAddress.getLoopbackAddress()) as SSLServerSocket)
     .apply { enabledProtocols = protocols.toTypedArray() }
   val port: Int = server.localPort
 
@@ -72,8 +68,8 @@ class FakePrinter(
     }
   }
 
-  fun target(serial: String = TEST_SERIAL, code: String = TEST_CODE, pin: String? = null) =
-    PrinterTarget("127.0.0.1", serial, code, port, pin)
+  fun target(serial: String = TEST_SERIAL, code: String = TEST_CODE, pin: String? = null, accept: String? = null) =
+    PrinterTarget("127.0.0.1", serial, code, port, pin, accept)
 
   override fun close() {
     server.close()
@@ -176,28 +172,6 @@ class FakePrinter(
     const val SUBSCRIBE = 8
     const val PINGREQ = 12
     const val DISCONNECT = 14
-
-    val contexts = ConcurrentHashMap<String, SSLContext>()
-
-    /** The JDK has no public way to make a certificate, but it ships `keytool`, which does. */
-    fun tls(serial: String, certificate: String): SSLContext = contexts.getOrPut("$serial/$certificate") {
-      val password = "for-the-test"
-      val store = File.createTempFile("fake-printer", ".p12").apply { delete() }
-      try {
-        val keytool = ProcessBuilder(
-          File(System.getProperty("java.home"), "bin/keytool").path,
-          "-genkeypair", "-alias", "printer", "-keyalg", "RSA", "-keysize", "2048", "-dname", "CN=$serial",
-          "-validity", "30", "-storetype", "PKCS12", "-keystore", store.path, "-storepass", password,
-        ).redirectErrorStream(true).start()
-        val output = keytool.inputStream.bufferedReader().readText()
-        check(keytool.waitFor(30, TimeUnit.SECONDS) && keytool.exitValue() == 0) { "keytool failed: $output" }
-        val keys = KeyStore.getInstance("PKCS12").apply { store.inputStream().use { load(it, password.toCharArray()) } }
-        val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, password.toCharArray()) }
-        SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
-      } finally {
-        store.delete()
-      }
-    }
   }
 }
 
@@ -208,7 +182,7 @@ class FakePrinter(
 class FakeNetwork(vararg printers: Pair<String, FakePrinter>) : PrinterStatusSource {
   private val ports = ConcurrentHashMap(printers.associate { (host, printer) -> host to printer.port })
   private val closedPort = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-  private val source = MqttPrinterStatus(stepTimeout = 3.seconds, now = { TEST_NOW })
+  private val source = MqttPrinterStatus(stepTimeout = 3.seconds, now = { TEST_NOW }, authorities = TestCertificates.authorities)
   private val open = AtomicInteger()
 
   val readings = AtomicInteger()
@@ -223,7 +197,7 @@ class FakeNetwork(vararg printers: Pair<String, FakePrinter>) : PrinterStatusSou
     mostAtOnce.accumulateAndGet(open.incrementAndGet(), ::maxOf)
     try {
       val port = ports[target.host] ?: closedPort
-      return source.read(PrinterTarget("127.0.0.1", target.serial, target.accessCode, port, target.pinnedSha256), minOf(listenFor, 2.seconds), untilFull)
+      return source.read(PrinterTarget("127.0.0.1", target.serial, target.accessCode, port, target.pinnedSha256, target.acceptedSha256), minOf(listenFor, 2.seconds), untilFull)
     } finally {
       open.decrementAndGet()
     }

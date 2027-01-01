@@ -5,7 +5,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import clsx from "clsx";
-import { Check, Minus, Pencil, Plus, RefreshCw, X } from "lucide-react";
+import { Check, Minus, Pencil, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import type { Machine, MachineTest, Printer, PrinterState, Tray } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select, Swatch } from "@/components/ui";
@@ -91,6 +91,9 @@ function MachineRow({ machine, readable, onEdit, onDelete }: { machine: Machine;
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate font-medium">{machine.name}</h3>
+          {machine.issuerVerified === false && (
+            <span title="Its certificate is not from a Bambu Lab authority Printdesk knows. It was added anyway." className="mb-0.5 inline-block rounded border border-warn/40 px-1.5 text-xs text-warn">Issuer not verified</span>
+          )}
           <p className="truncate font-mono text-xs text-muted">
             {machine.host} · <span title={machine.serial}>{shortSerial(machine.serial)}</span>
           </p>
@@ -110,37 +113,49 @@ function MachineRow({ machine, readable, onEdit, onDelete }: { machine: Machine;
   );
 }
 
-/** How far a test got. The first stage that did not pass is where it stopped, and says why. */
-function TestResult({ test }: { test: MachineTest }) {
+/**
+ * How far a test got. The first stage that did not pass is where it stopped, and says why.
+ * [onAccept] goes on with a certificate from an unknown issuer, and [verb] says what that does.
+ */
+function TestResult({ test, verb, canAccept, onAccept }: { test: MachineTest; verb: string; canAccept: boolean; onAccept: (fingerprint: string) => void }) {
   const kind = test.problem?.kind;
-  const stages = [
+  const from = test.issuer && `Issued by ${test.issuer}. ${test.certificateCount === 1 ? "1 certificate" : `${test.certificateCount} certificates`} presented.`;
+  const stages: { name: string; passed: boolean; waived?: boolean; detail?: string | null }[] = [
     { name: "Reachable", passed: test.reachable },
     { name: "Secure connection", passed: test.secure },
     // These two break the handshake itself, but what they mean is about the certificate.
     { name: "Certificate matches the serial", passed: test.certificateMatches === true && kind !== "CERTIFICATE_CHANGED" },
+    // Not looked at for a certificate that is already remembered, so then there is nothing to say.
+    ...(test.secure && test.issuerVerified == null ? [] : [{
+      name: "Issued by a known Bambu authority", passed: test.issuerVerified === true,
+      waived: test.issuerVerified === false && kind !== "UNKNOWN_ISSUER", detail: test.issuerVerified != null ? from : null,
+    }]),
     { name: "Signed in", passed: test.signedIn },
     { name: "Status received", passed: test.state != null && !test.problem },
   ];
   const certificate = kind === "WRONG_PRINTER" || kind === "CERTIFICATE_CHANGED";
-  const stopped = certificate ? 2 : stages.findIndex((stage) => !stage.passed);
+  const stopped = certificate ? 2 : kind === "UNKNOWN_ISSUER" ? 3 : stages.findIndex((stage) => !stage.passed && !stage.waived);
   return (
     <div role="status" aria-label="Test result" className="rounded-lg border border-border bg-raised px-3.5 py-3">
       <ol className="flex flex-col gap-1.5">
         {stages.map((stage, index) => {
           const failed = index === stopped;
           const passed = !failed && stage.passed;
+          const waived = !failed && stage.waived;
           return (
             <li key={stage.name} className="text-sm">
-              <span className={clsx("flex items-center gap-2", passed ? "text-fg" : failed ? "text-warn" : "text-subtle")}>
-                {passed ? <Check aria-hidden className="size-4 text-ok" /> : failed ? <X aria-hidden className="size-4" /> : <Minus aria-hidden className="size-4" />}
+              <span className={clsx("flex items-center gap-2", passed ? "text-fg" : failed || waived ? "text-warn" : "text-subtle")}>
+                {passed ? <Check aria-hidden className="size-4 text-ok" /> : failed ? <X aria-hidden className="size-4" /> : waived ? <TriangleAlert aria-hidden className="size-4" /> : <Minus aria-hidden className="size-4" />}
                 {stage.name}
-                <span className="sr-only">: {passed ? "passed" : failed ? "failed" : "not reached"}</span>
+                <span className="sr-only">: {passed ? "passed" : failed ? "failed" : waived ? "not verified, accepted anyway" : "not reached"}</span>
               </span>
+              {stage.detail && <p className="ml-6 break-words text-xs text-muted">{stage.detail}</p>}
               {failed && test.problem && <p className="ml-6 text-warn">{test.problem.message}</p>}
             </li>
           );
         })}
       </ol>
+      {kind === "UNKNOWN_ISSUER" && test.fingerprint && <UnknownIssuer key={test.fingerprint} fingerprint={test.fingerprint} verb={verb} enabled={canAccept} onAccept={onAccept} />}
       {stopped === -1 && test.problem && <p className="mt-2 text-sm text-warn">{test.problem.message}</p>}
       {test.state && !test.problem && (
         <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
@@ -148,6 +163,26 @@ function TestResult({ test }: { test: MachineTest }) {
           <Summary state={test.state} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** What an unknown issuer can mean, and the way past it: two presses, for this certificate only. */
+function UnknownIssuer({ fingerprint, verb, enabled, onAccept }: { fingerprint: string; verb: string; enabled: boolean; onAccept: (fingerprint: string) => void }) {
+  const [armed, setArmed] = useState(false);
+  return (
+    <div role="group" aria-label="Unknown issuer" className="mt-3 flex flex-col gap-2 border-t border-border pt-3 text-sm">
+      <p>
+        The device at this address says it is the printer with this serial number, but nothing Printdesk knows of confirms it. It can be
+        a newer printer model, or something else on your network pretending to be the printer.
+      </p>
+      <p className="text-muted">Its certificate's SHA-256: <span className="break-all font-mono text-xs">{fingerprint}</span></p>
+      {armed && <p className="text-warn">Your access code will be sent to this unverified device. Only go on if you are sure it is your printer.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {armed
+          ? <Button type="button" autoFocus disabled={!enabled} className="border-danger/50 text-danger" onBlur={() => setArmed(false)} onClick={() => onAccept(fingerprint)}>Really send the access code?</Button>
+          : <Button type="button" disabled={!enabled} onClick={() => setArmed(true)}>{verb} anyway</Button>}
+      </div>
     </div>
   );
 }
@@ -167,6 +202,9 @@ function MachineDialog({ machine, printers, onSaved, onClose }: { machine?: Mach
   const [refusal, setRefusal] = useState<string | null>(null);
   const [codeNeeded, setCodeNeeded] = useState<string | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
+  const [last, setLast] = useState<"test" | "save">("test");
+  // The one certificate someone has agreed to although its issuer is unknown.
+  const [accepted, setAccepted] = useState<string | null>(null);
   const title = machine ? `Edit ${machine.name}` : "Add a machine";
   const codeRequired = !machine || codeNeeded !== null;
   const reachable = host.trim() !== "" && serial.trim() !== "" && code.trim() !== "";
@@ -184,9 +222,11 @@ function MachineDialog({ machine, printers, onSaved, onClose }: { machine?: Mach
     set(value);
     setTest(null);
     setRefusal(null);
+    setAccepted(null);
   };
   const attempt = async (what: "test" | "save", action: () => Promise<unknown>) => {
     setBusy(what);
+    setLast(what);
     setTest(null);
     setRefusal(null);
     try {
@@ -203,13 +243,20 @@ function MachineDialog({ machine, printers, onSaved, onClose }: { machine?: Mach
       setBusy(null);
     }
   };
+  const runTest = (acceptFingerprint: string | null) => void attempt("test", async () => setTest(await api.testMachine({ host, serial, code, acceptFingerprint })));
+  const save = (acceptFingerprint: string | null) => void attempt("save", async () => {
+    await onSaved(await api.saveMachine(machine?.id ?? null, { name, printerId, host, serial, code: code.trim() === "" ? null : code, acceptFingerprint }));
+    onClose();
+  });
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!valid || busy) return;
-    void attempt("save", async () => {
-      await onSaved(await api.saveMachine(machine?.id ?? null, { name, printerId, host, serial, code: code.trim() === "" ? null : code }));
-      onClose();
-    });
+    if (valid && !busy) save(accepted);
+  };
+  // Does again what was stopped, now that someone has agreed to this certificate.
+  const accept = (fingerprint: string) => {
+    setAccepted(fingerprint);
+    if (last === "test") runTest(fingerprint);
+    else save(fingerprint);
   };
 
   return (
@@ -241,10 +288,10 @@ function MachineDialog({ machine, printers, onSaved, onClose }: { machine?: Mach
             </fieldset>
             <p className="text-xs text-muted">The serial number and access code are in the printer's own settings. LAN Only mode does not need to be on.</p>
             {refusal && <Notice tone="danger">{refusal}</Notice>}
-            {test && <TestResult test={test} />}
+            {test && <TestResult test={test} verb={last === "test" ? "Test" : machine ? "Save" : "Add"} canAccept={last === "test" || valid} onAccept={accept} />}
           </div>
           <div className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
-            <Button type="button" disabled={!reachable || busy !== null} onClick={() => void attempt("test", async () => setTest(await api.testMachine({ host, serial, code })))}>
+            <Button type="button" disabled={!reachable || busy !== null} onClick={() => runTest(accepted)}>
               {busy === "test" ? "Testing…" : "Test"}
             </Button>
             {machine && code.trim() === "" && <span className="text-xs text-subtle">Testing needs the access code.</span>}

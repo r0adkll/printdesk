@@ -2,6 +2,7 @@ package app.printdesk.server
 
 import app.printdesk.status.PrinterState
 import app.printdesk.status.ReportKind
+import app.printdesk.status.StatusProblem
 import app.printdesk.status.Tray
 import java.io.File
 import java.io.IOException
@@ -10,7 +11,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 private const val USAGE =
-  "usage: printdesk printer-probe --host <address or name> --serial <serial> [--seconds 20] [--save <file>]"
+  "usage: printdesk printer-probe --host <address or name> --serial <serial> [--seconds 20] [--save <file>] [--accept-fingerprint <sha256>]"
 
 private const val CODE_VARIABLE = "PRINTDESK_PRINTER_CODE"
 
@@ -49,14 +50,14 @@ class PrinterProbe(
 
     out("Probing ${options.host} (serial ${options.serial}), listening for ${options.listenFor}. Nothing on the printer is changed.")
     out("")
-    val target = PrinterTarget(options.host, options.serial, code, port)
+    val target = PrinterTarget(options.host, options.serial, code, port, acceptedSha256 = options.accepted)
     val reading = source.read(target, options.listenFor, untilFull = false)
     describe(reading, options.listenFor).forEach { out(it.printable()) }
     val isSaved = options.save?.let { save(it, reading, target) } ?: true
     return if (reading.problem == null && isSaved) 0 else 1
   }
 
-  private class Options(val host: String, val serial: String, val listenFor: Duration, val save: File?)
+  private class Options(val host: String, val serial: String, val listenFor: Duration, val save: File?, val accepted: String?)
 
   private class UsageException(override val message: String) : Exception(message)
 
@@ -66,7 +67,7 @@ class PrinterProbe(
     while (rest.hasNext()) {
       val name = rest.next()
       // What was typed is not repeated back: it could be an access code.
-      if (name !in setOf("--host", "--serial", "--seconds", "--save")) throw UsageException("There is an argument this command does not know.")
+      if (name !in setOf("--host", "--serial", "--seconds", "--save", "--accept-fingerprint")) throw UsageException("There is an argument this command does not know.")
       if (!rest.hasNext()) throw UsageException("$name needs a value.")
       values[name] = rest.next()
     }
@@ -79,7 +80,10 @@ class PrinterProbe(
     val save = values["--save"]?.let(::File)
     if (save != null && save.exists()) throw UsageException("$save already exists; name a new file.")
     if (save != null && save.absoluteFile.parentFile?.isDirectory != true) throw UsageException("There is no folder to put $save in.")
-    return Options(host, serial, seconds.seconds, save)
+    val accepted = values["--accept-fingerprint"]?.let {
+      PrinterTarget.sha256(it) ?: throw UsageException("--accept-fingerprint must be a SHA-256: 64 digits from 0 to f.")
+    }
+    return Options(host, serial, seconds.seconds, save, accepted)
   }
 
   private fun describe(reading: StatusReading, listenFor: Duration): List<String> = buildList {
@@ -88,7 +92,12 @@ class PrinterProbe(
       line("TLS", reading.tlsVersion?.let { "$it (only 1.2 is offered; no server name is sent)" } ?: "not established")
       reading.certificate?.let { certificate ->
         line("Certificate", "${certificate.commonName ?: "no name"} (${if (certificate.isForSerial) "matches" else "DOES NOT MATCH"} the serial)")
+        line("  Presented", if (certificate.sentCount == 1) "1 certificate" else "${certificate.sentCount} certificates")
         line("  Issuer", certificate.issuer)
+        certificate.isIssuerKnown?.let { isKnown ->
+          val accepted = if (reading.tlsVersion != null) ", and accepted by its fingerprint" else ""
+          line("  Authority", if (isKnown) "a known Bambu Lab authority" else "NOT KNOWN to this version of Printdesk$accepted")
+        }
         line("  Valid", "${certificate.validFrom} to ${certificate.validUntil}")
         line("  SHA-256", certificate.sha256)
       }
@@ -101,6 +110,12 @@ class PrinterProbe(
     reading.problem?.let {
       add("")
       add("Result: status could not be read. ${it.message}")
+      if (it.kind == StatusProblem.Kind.UNKNOWN_ISSUER) {
+        add(
+          "It may be a newer model, or something else pretending to be the printer. If you are sure it is the printer, " +
+            "run this again with --accept-fingerprint and the SHA-256 above. The access code is then sent to it.",
+        )
+      }
     }
     reading.state?.let {
       add("")

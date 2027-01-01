@@ -947,7 +947,7 @@
       },
       "post": {
         "operationId": "postMachines",
-        "summary": "Read a machine's status and, only if that worked, add it",
+        "summary": "Read a machine's status and, only if that worked, add it. A certificate from no known authority is refused unless its fingerprint is accepted",
         "requestBody": {
           "required": true,
           "content": {
@@ -1025,7 +1025,7 @@
     "/api/v1/machines/test": {
       "post": {
         "operationId": "postMachinesTest",
-        "summary": "Connect to a machine once and say how far it got; stores nothing",
+        "summary": "Connect to a machine once and say how far it got; stores nothing. A certificate from no known authority stops it unless its fingerprint is accepted",
         "requestBody": {
           "required": true,
           "content": {
@@ -4266,6 +4266,16 @@
           },
           "hasCode": {
             "type": "boolean"
+          },
+          "issuerVerified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4275,7 +4285,8 @@
           "host",
           "serial",
           "fingerprint",
-          "hasCode"
+          "hasCode",
+          "issuerVerified"
         ]
       },
       "MachineNotRead": {
@@ -4389,6 +4400,37 @@
                 "type": "null"
               }
             ]
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issuerVerified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "certificateCount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4399,7 +4441,10 @@
           "signedIn",
           "fullReport",
           "state",
-          "problem"
+          "problem",
+          "issuer",
+          "issuerVerified",
+          "certificateCount"
         ]
       },
       "Machines": {
@@ -5306,6 +5351,16 @@
                 "type": "null"
               }
             ]
+          },
+          "acceptFingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5313,7 +5368,8 @@
           "printerId",
           "host",
           "serial",
-          "code"
+          "code",
+          "acceptFingerprint"
         ]
       },
       "SaveMaterial": {
@@ -5533,6 +5589,7 @@
           "TLS_FAILED",
           "WRONG_PRINTER",
           "CERTIFICATE_CHANGED",
+          "UNKNOWN_ISSUER",
           "NOT_AUTHORIZED",
           "SIGN_IN_FAILED",
           "NOT_ALLOWED_TO_LISTEN",
@@ -5553,12 +5610,23 @@
           },
           "code": {
             "type": "string"
+          },
+          "acceptFingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "host",
           "serial",
-          "code"
+          "code",
+          "acceptFingerprint"
         ]
       },
       "Tray": {
