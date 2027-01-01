@@ -183,7 +183,12 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
           val connected = services.session != null
           if (connected) {
             Column(Modifier.width(216.dp).fillMaxHeight().background(Ink.sunken)) {
-              titleBar { WindowStrip() }
+              titleBar {
+                Column {
+                  WindowStrip()
+                  Brand()
+                }
+              }
               Sidebar(services, navigator, backStack.topRecord?.screen, Modifier.weight(1f))
             }
             Divider(vertical = true)

@@ -1164,3 +1164,17 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     shortens the hand-off to "Open". When the printers do not fit in one line
     of the tray, each job has the drop-down instead. This goes by width and
     not by how many there are.
+- **D100. The sidebar has the app's mark and an icon for each place**
+  (2026-12-31, owner asked for icons and a more prominent logo). Adds to D85
+  and changes where it put the app's name.
+  - The mark and the name are under the strip with the window's own buttons,
+    in line with the places below. The strip has nothing else in it, and all
+    of this drags the window. The mark is drawn from the app icon's own
+    shapes, without its dark body, which is the sidebar's color.
+  - Places use the web app's icons (Lucide), so the two read as one product.
+    The queue, which the web app does not have, has one drawn to match. The
+    projects listed below have none, to keep that list quiet.
+  - The icons are paths in the app's own code, with Lucide's license beside
+    them, and not a library.
+  - In a short window the places and projects scroll, and the connection
+    stays in view.

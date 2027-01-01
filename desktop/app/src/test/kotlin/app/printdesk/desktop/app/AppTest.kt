@@ -83,7 +83,9 @@ import app.printdesk.model.OptionKind
 import app.printdesk.model.SaveColorway
 import app.printdesk.model.ShapeChoice
 import app.printdesk.model.offered
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.geometry.Offset
@@ -2301,6 +2303,44 @@ class AppTest {
 
     // Said on the screen and, quietly, in the status bar.
     assertEquals(2, onAllNodesWithTextCompat("Bambu Studio was not found at /Applications/BambuStudio.app.").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun `the sidebar has the app's mark and name under the window's buttons, and every place answers`() {
+    // The tests' usual window, and the smallest the real one can be.
+    for ((width, height, name) in listOf(Triple(1024, 768, "30-sidebar-1024"), Triple(1120, 640, "30-sidebar"))) runDesktopComposeUiTest(width, height) {
+      val services = services(FakeServer())
+      services.store.save(Connection("https://printdesk.test", "pd_good"))
+      start(services)
+      val logo = onNodeWithTag("logo").fetchSemanticsNode().boundsInRoot
+      val wordmark = onNodeWithText("Printdesk").fetchSemanticsNode().boundsInRoot
+      assertTrue(logo.top >= 28f && wordmark.top >= 28f, "the window's own buttons are in the top 28")
+      assertTrue(logo.width >= 28f && wordmark.left > logo.right && wordmark.right < 216f)
+      assertEquals(logo.center.y, wordmark.center.y, 1f)
+      for (place in listOf("Queue", "Materials", "Presets", "Machines", "Projects")) {
+        onNodeWithContentDescription(place).performClick()
+        waitForIdle()
+        onNodeWithContentDescription(place).assertIsSelected()
+      }
+      shot(name)
+      onNodeWithContentDescription("Open Pocket Case").performClick()
+      waitForIdle()
+      onNodeWithContentDescription("Open Pocket Case").assertIsSelected()
+      shot("$name-project")
+    }
+  }
+
+  @Test
+  fun `in a short window many projects scroll and the connection stays in view`() = runDesktopComposeUiTest(1120, 640) {
+    val services = services(FakeServer())
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    services.recent = (1..12).map { Project("x$it", "Project number $it", 0, emptyList()) }
+    waitForIdle()
+    shot("30-sidebar-many")
+    val out = onNodeWithText("Disconnect").fetchSemanticsNode().boundsInRoot
+    assertTrue(out.height >= 28f && out.bottom <= 640 - 27, "Disconnect is cut off")
+    onNodeWithContentDescription("Open Project number 12").performScrollTo().assertIsDisplayed()
   }
 
   @Test
