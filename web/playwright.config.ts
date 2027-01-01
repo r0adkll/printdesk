@@ -17,10 +17,11 @@ export default defineConfig({
     channel: process.env.CI ? undefined : "chrome",
     trace: "retain-on-failure",
   },
-  webServer: {
-    command: `node e2e/serve.mjs ${port}`,
-    url: `http://localhost:${port}/healthz`,
+  // The second server signs people in through a stand-in provider, for the live connection's tests.
+  webServer: [`${port}`, `${port + 1} --sign-in`].map((args) => ({
+    command: `node e2e/serve.mjs ${args}`,
+    url: `http://localhost:${args.split(" ")[0]}/healthz`,
     reuseExistingServer: false,
     timeout: 60_000,
-  },
+  })),
 });

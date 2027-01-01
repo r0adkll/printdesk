@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import clsx from "clsx";
 import { Check, Minus, Pencil, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
-import type { Machine, MachineTest, Printer, PrinterState, Tray } from "@/lib/api";
+import type { Machine, MachineStatus, MachineTest, Printer, PrinterState, Tray } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select, Swatch } from "@/components/ui";
 
 /** The middle of a long serial says least; the ends are what tell machines apart. */
@@ -81,8 +81,19 @@ function Summary({ state }: { state: PrinterState }) {
 }
 
 function MachineRow({ machine, readable, onEdit, onDelete }: { machine: Machine; readable: boolean; onEdit: () => void; onDelete: () => Promise<unknown> }) {
-  // Read when the page opens and when asked, never on a timer: some printers allow few connections.
-  const status = useQuery({ queryKey: ["machine-status", machine.id], queryFn: () => api.machineStatus(machine.id), enabled: readable, refetchOnMount: "always", refetchOnReconnect: false });
+  // Read when the page opens and when asked, never on a timer. Changes are pushed over the live connection (D111).
+  const queryClient = useQueryClient();
+  const key = ["machine-status", machine.id];
+  const status = useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      const read = await api.machineStatus(machine.id);
+      // A status pushed while this was on its way may be newer.
+      const known = queryClient.getQueryData<MachineStatus>(key);
+      return known && known.readAtEpochMillis > read.readAtEpochMillis ? known : read;
+    },
+    enabled: readable, refetchOnMount: "always", refetchOnReconnect: false,
+  });
   const [refusal, setRefusal] = useState<string | null>(null);
   const { state, problem, readAtEpochMillis } = status.data ?? {};
   const failure = problem?.message ?? status.error?.message;
