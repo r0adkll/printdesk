@@ -182,7 +182,8 @@ Milestone 3 progress:
   first real print: whether the name survives Bambu Connect. The server logs
   what the machine calls each print.
 - The desktop app listens to that connection in place of asking by a clock, and
-  raises Mac notifications (D110). Next: the web app listening too.
+  raises Mac notifications (D110).
+- The web app listens too, so its job pages change by themselves (D111).
 - The server keeps a copy of the Open Filament Database to browse and
   add colors from (D72).
 - A slot is printed in materials and offers their colors (D76); the web's

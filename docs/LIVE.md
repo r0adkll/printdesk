@@ -17,6 +17,16 @@ Open a WebSocket to `/api/v1/live`: `wss://printdesk.example.com/api/v1/live`.
   page the status of a refused upgrade, only that the socket closed. Ask
   `GET /api/v1/me` to find out: a 401 there means signing in again.
 
+A browser cannot add a header to a WebSocket, so a page that signed in with an
+API token (a server with no sign-in provider) cannot connect, and has to ask on
+a clock.
+
+Signing out does not end a connection that is already open: close it yourself.
+
+A development server that passes `/api` on, such as Vite's, has to pass on
+WebSockets too, and keep the `Host` the browser sent (in Vite, `ws: true` and
+no `changeOrigin`), or the page is not taken for the server's own.
+
 A client only listens. Changes are made through the other routes, and what a
 client sends here is passed over.
 

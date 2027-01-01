@@ -9,7 +9,7 @@ import { ApiFailure, api } from "@/lib/api";
 import type { JobPrint, PrintJob, PrintStatus } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Swatch } from "@/components/ui";
 import { StatusPill, pill, statusLook } from "@/components/jobs";
-import { REFRESH_MS, clock, count, duration, grams, isUnfinished, jobKeys, jobStatusLabel, statusWords, statuses, summary, totals, unique, where } from "@/lib/jobs";
+import { clock, count, duration, grams, isUnfinished, jobKeys, jobStatusLabel, statusWords, statuses, summary, totals, unique, useRefreshInterval, where } from "@/lib/jobs";
 
 export function JobDetail() {
   const { id = "" } = useParams();
@@ -17,7 +17,8 @@ export function JobDetail() {
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const query = useQuery({ queryKey: jobKeys.detail(id), queryFn: () => api.printJob(id), refetchInterval: REFRESH_MS });
+  const refetchInterval = useRefreshInterval();
+  const query = useQuery({ queryKey: jobKeys.detail(id), queryFn: () => api.printJob(id), refetchInterval });
   const job = query.data;
 
   const back = <Link to="/jobs" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Jobs</Link>;

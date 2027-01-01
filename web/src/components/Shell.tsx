@@ -6,6 +6,7 @@ import { Boxes, FileUp, KeyRound, Layers, ListChecks, LogOut, Network, Printer, 
 import { api, forgetToken } from "@/lib/api";
 import type { Me } from "@/lib/api";
 import { isWaiting, useActiveJobs } from "@/lib/jobs";
+import { useLive } from "@/lib/live";
 
 const links = [
   { to: "/projects", label: "Projects", icon: Boxes },
@@ -37,6 +38,18 @@ function Item({ to, label, icon: Icon, badge }: (typeof links)[number] & { badge
   );
 }
 
+/** Whether what is on show changes by itself. Says nothing while there is nothing to say. */
+function LiveMark() {
+  const state = useLive();
+  if (state !== "live" && state !== "down") return null;
+  return (
+    <span role="status" className="flex items-center gap-1.5 text-xs text-subtle">
+      <span aria-hidden className={clsx("size-1.5 rounded-full", state === "live" ? "bg-ok" : "bg-warn")} />
+      {state === "live" ? "Live" : "Reconnecting…"}
+    </span>
+  );
+}
+
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const queryClient = useQueryClient();
   // Materials and a project have lists side by side and grids of swatches, so they take the room a wide window has.
@@ -65,9 +78,12 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           {setup.map((link) => <Item key={link.to} {...link} />)}
         </nav>
         <div className="absolute top-3 right-3 flex items-center gap-2 px-2 md:static md:mt-1 md:justify-between md:border-t md:border-border md:pt-3">
-          <span className="max-w-40 truncate text-sm text-muted md:max-w-none" title={me.via === "token" ? "Signed in with an API token" : undefined}>
-            {me.name}
-          </span>
+          <div className="flex min-w-0 flex-col">
+            <span className="max-w-40 truncate text-sm text-muted md:max-w-none" title={me.via === "token" ? "Signed in with an API token" : undefined}>
+              {me.name}
+            </span>
+            <LiveMark />
+          </div>
           <button onClick={signOut} aria-label="Sign out" title="Sign out" className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
             <LogOut className="size-4" />
           </button>

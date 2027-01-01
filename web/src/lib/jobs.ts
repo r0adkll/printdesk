@@ -1,12 +1,17 @@
 // Jobs as the web app reads them (D109): their queries, and the words and sums made from one.
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useLive } from "@/lib/live";
 import type { JobPrint, PrintJob, PrintStatus } from "@/lib/api";
 
-/** Until the server can say what changed, these pages ask again this often while they are visible. */
-export const REFRESH_MS = 15_000;
+const REFRESH_MS = 15_000;
 
-/** One job is under `detail`, so that "job N changed" can later invalidate it and the lists, and no more. */
+/** The server says what changed (D111). While it cannot, job pages ask again this often while visible. */
+export function useRefreshInterval() {
+  return useLive() === "live" ? false : REFRESH_MS;
+}
+
+/** One job is under `detail`, so that "job N changed" can invalidate it and the lists, and no more. */
 export const jobKeys = {
   all: ["jobs"] as const,
   lists: ["jobs", "list"] as const,
@@ -19,9 +24,10 @@ export const jobKeys = {
  * here, and there are only as many as there is work waiting.
  */
 export function useActiveJobs(projectId?: string) {
+  const refetchInterval = useRefreshInterval();
   return useQuery({
     queryKey: jobKeys.list({ active: true, projectId }),
-    refetchInterval: REFRESH_MS,
+    refetchInterval,
     queryFn: async () => {
       const limit = 200;
       const all: PrintJob[] = [];
@@ -36,9 +42,10 @@ export function useActiveJobs(projectId?: string) {
 
 /** Jobs a page at a time, newest first. */
 export function useJobPages(filter: { active?: boolean; projectId?: string }, limit: number) {
+  const refetchInterval = useRefreshInterval();
   const query = useInfiniteQuery({
     queryKey: jobKeys.list(filter),
-    refetchInterval: REFRESH_MS,
+    refetchInterval,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => api.printJobs({ ...filter, limit, before: pageParam }),
     getNextPageParam: (page) => (page.length < limit ? undefined : page.at(-1)?.id),

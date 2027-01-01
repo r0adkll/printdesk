@@ -14,6 +14,7 @@ import { Materials } from "@/pages/Materials";
 import { Machines } from "@/pages/Machines";
 import { ImportReview } from "@/pages/ImportReview";
 import { Notice } from "@/components/ui";
+import { LiveProvider } from "@/lib/live";
 
 export default function App() {
   const me = useQuery({ queryKey: ["me"], queryFn: api.me });
@@ -29,25 +30,27 @@ export default function App() {
   }
 
   return (
-    <Shell me={me.data}>
-      <Routes>
-        <Route path="/" element={<Navigate to="/projects" replace />} />
-        <Route path="/projects" element={<Projects />} />
-        <Route path="/projects/:id" element={<ProjectDetail />} />
-        <Route path="/jobs" element={<Jobs />} />
-        <Route path="/jobs/:id" element={<JobDetail />} />
-        {/* Colors live with their materials now; old links land on the ones that have none. */}
-        <Route path="/colors" element={<Navigate to="/materials?view=loose" replace />} />
-        <Route path="/materials" element={<Materials />} />
-        <Route path="/recipes" element={<Recipes />} />
-        <Route path="/printers" element={<Printers />} />
-        <Route path="/machines" element={<Machines />} />
-        <Route path="/presets" element={<Presets />} />
-        <Route path="/tokens" element={<Tokens />} />
-        <Route path="/imports" element={<Imports />} />
-        <Route path="/imports/:id" element={<ImportReview />} />
-        <Route path="*" element={<Notice tone="warn">There is no page at this address.</Notice>} />
-      </Routes>
-    </Shell>
+    <LiveProvider via={me.data.via}>
+      <Shell me={me.data}>
+        <Routes>
+          <Route path="/" element={<Navigate to="/projects" replace />} />
+          <Route path="/projects" element={<Projects />} />
+          <Route path="/projects/:id" element={<ProjectDetail />} />
+          <Route path="/jobs" element={<Jobs />} />
+          <Route path="/jobs/:id" element={<JobDetail />} />
+          {/* Colors live with their materials now; old links land on the ones that have none. */}
+          <Route path="/colors" element={<Navigate to="/materials?view=loose" replace />} />
+          <Route path="/materials" element={<Materials />} />
+          <Route path="/recipes" element={<Recipes />} />
+          <Route path="/printers" element={<Printers />} />
+          <Route path="/machines" element={<Machines />} />
+          <Route path="/presets" element={<Presets />} />
+          <Route path="/tokens" element={<Tokens />} />
+          <Route path="/imports" element={<Imports />} />
+          <Route path="/imports/:id" element={<ImportReview />} />
+          <Route path="*" element={<Notice tone="warn">There is no page at this address.</Notice>} />
+        </Routes>
+      </Shell>
+    </LiveProvider>
   );
 }

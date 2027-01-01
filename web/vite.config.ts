@@ -12,7 +12,8 @@ export default defineConfig({
   resolve: { alias: { "@": new URL("./src", import.meta.url).pathname } },
   server: {
     port: 5173,
-    proxy: { "/api": api, "/auth": api, "/healthz": api },
+    // Not `changeOrigin`: the live connection is refused unless its Origin matches the Host it arrives with.
+    proxy: { "/api": { target: api, ws: true }, "/auth": api, "/healthz": api },
   },
   build: { outDir: "dist", sourcemap: false },
 });

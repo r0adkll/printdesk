@@ -1531,3 +1531,17 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     temporary folder. Tried with an app without a Developer ID signature, on
     macOS 26, as quiet notifications that need no permission; not yet with one
     signed by a Developer ID, which has stricter rules for loading libraries.
+
+- **D111. The web app listens on the live connection** (2027-01-01). Builds on
+  D108, and replaces the asking every 15 seconds of D109 while connected.
+  - One connection while signed in. A notice has what it names read again; a
+    machine's status is taken as it comes. Every connection begins by reading
+    everything on show again.
+  - While it is down, job pages ask on a clock as before, and the sidebar says
+    "Reconnecting…" under the person's name, or "Live" when it is not. There
+    are no banners. A tab hidden for more than five minutes stops trying until
+    it is looked at.
+  - The web app passes over notifications: the desktop app shows them.
+  - A browser cannot send an API token with a WebSocket, so on a server with no
+    sign-in provider, signed in by token, there is no connection and no mark of
+    one. Job pages ask on a clock.

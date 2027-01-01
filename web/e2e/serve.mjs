@@ -1,6 +1,9 @@
 // Starts a Printdesk server on an empty data folder for the tests, and leaves a token where they can read it.
+// With `--sign-in` it also stands in for a sign-in provider that lets one made-up person in at once, since
+// only a browser with a session can open the live connection.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -42,14 +45,36 @@ const env = {
   // TEST ONLY: a fixed, public key so the server can handle machines. Never use it for real data.
   PRINTDESK_SECRET_KEY: Buffer.from("printdesk-e2e-test-only-key-0000").toString("base64"),
 };
+const signIn = process.argv.includes("--sign-in");
+const tokenFile = path.join(here, signIn ? ".token-sign-in" : ".token");
+if (signIn) {
+  const provider = http.createServer((request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    const answer = (body) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+    const at = `http://127.0.0.1:${provider.address().port}`;
+    if (url.pathname === "/.well-known/openid-configuration") answer({ authorization_endpoint: `${at}/authorize`, token_endpoint: `${at}/token`, userinfo_endpoint: `${at}/userinfo` });
+    else if (url.pathname === "/authorize") {
+      const back = new URL(url.searchParams.get("redirect_uri"));
+      back.searchParams.set("code", "made-up");
+      back.searchParams.set("state", url.searchParams.get("state"));
+      response.writeHead(302, { Location: back.href }).end();
+    } else if (url.pathname === "/token") answer({ access_token: "made-up" });
+    else answer({ sub: "tester", name: "Test Person", preferred_username: "tester" });
+  });
+  await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  Object.assign(env, {
+    PRINTDESK_OIDC_ISSUER: `http://127.0.0.1:${provider.address().port}`, PRINTDESK_OIDC_CLIENT_ID: "e2e", PRINTDESK_OIDC_CLIENT_SECRET: "e2e",
+    PRINTDESK_OIDC_ALLOWED: "tester", PRINTDESK_PUBLIC_URL: `http://localhost:${process.argv[2]}`,
+  });
+}
 const token = execFileSync(binary, ["create-token", "e2e"], { env, stdio: ["ignore", "pipe", "ignore"] }).toString().trim().split("\n").pop();
-fs.writeFileSync(path.join(here, ".token"), token);
+fs.writeFileSync(tokenFile, token);
 
 const server = spawn(binary, [], { env, stdio: "inherit" });
 const stop = () => {
   server.kill();
   fs.rmSync(dataDir, { recursive: true, force: true });
-  fs.rmSync(path.join(here, ".token"), { force: true });
+  fs.rmSync(tokenFile, { force: true });
   process.exit(0);
 };
 process.on("SIGTERM", stop);
