@@ -2988,6 +2988,84 @@
         }
       }
     },
+    "/api/v1/projects/{id}/seams": {
+      "put": {
+        "operationId": "putProjectsByIdSeams",
+        "summary": "Choose the corner one object's seam is hidden at, or clear it",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveJobSeam"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/versions": {
       "post": {
         "operationId": "postProjectsByIdVersions",
@@ -3920,6 +3998,21 @@
           "jobs"
         ]
       },
+      "CornerSpot": {
+        "type": "object",
+        "properties": {
+          "corner": {
+            "$ref": "#/components/schemas/SeamCorner"
+          },
+          "at": {
+            "$ref": "#/components/schemas/FlatPoint"
+          }
+        },
+        "required": [
+          "corner",
+          "at"
+        ]
+      },
       "CreateToken": {
         "type": "object",
         "properties": {
@@ -4093,6 +4186,21 @@
           "objects"
         ]
       },
+      "FlatPoint": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ]
+      },
       "ImportDraft": {
         "type": "object",
         "properties": {
@@ -4207,6 +4315,12 @@
             "items": {
               "$ref": "#/components/schemas/JobPart"
             }
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobObject"
+            }
           }
         },
         "required": [
@@ -4214,7 +4328,8 @@
           "plateIndex",
           "name",
           "settings",
-          "parts"
+          "parts",
+          "objects"
         ]
       },
       "JobChoice": {
@@ -4231,6 +4346,37 @@
         "required": [
           "plateIndex",
           "name"
+        ]
+      },
+      "JobObject": {
+        "type": "object",
+        "properties": {
+          "objectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "occurrence": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObjectShape"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "objectId",
+          "name",
+          "occurrence",
+          "shape"
         ]
       },
       "JobPackage": {
@@ -4319,6 +4465,30 @@
           "name",
           "slotId",
           "overrides"
+        ]
+      },
+      "JobSeam": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "string"
+          },
+          "objectName": {
+            "type": "string"
+          },
+          "occurrence": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "corner": {
+            "$ref": "#/components/schemas/SeamCorner"
+          }
+        },
+        "required": [
+          "job",
+          "objectName",
+          "occurrence",
+          "corner"
         ]
       },
       "Machine": {
@@ -4623,6 +4793,52 @@
           "id",
           "diameterMm",
           "type"
+        ]
+      },
+      "ObjectShape": {
+        "type": "object",
+        "properties": {
+          "outline": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FlatPoint"
+            }
+          },
+          "corners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CornerSpot"
+            }
+          },
+          "low": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "high": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "placement": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "upright": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "outline",
+          "corners",
+          "low",
+          "high",
+          "placement",
+          "upright"
         ]
       },
       "OptionKind": {
@@ -4998,6 +5214,12 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "seams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobSeam"
+            }
           }
         },
         "required": [
@@ -5007,7 +5229,8 @@
           "versions",
           "options",
           "colorways",
-          "jobRecipes"
+          "jobRecipes",
+          "seams"
         ]
       },
       "ProjectOption": {
@@ -5405,6 +5628,37 @@
           "jobs"
         ]
       },
+      "SaveJobSeam": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "string"
+          },
+          "objectName": {
+            "type": "string"
+          },
+          "occurrence": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "corner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SeamCorner"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "job",
+          "objectName",
+          "occurrence",
+          "corner"
+        ]
+      },
       "SaveMachine": {
         "type": "object",
         "properties": {
@@ -5587,6 +5841,15 @@
         "required": [
           "preset",
           "newVersion"
+        ]
+      },
+      "SeamCorner": {
+        "type": "string",
+        "enum": [
+          "LOW_X_LOW_Y",
+          "HIGH_X_LOW_Y",
+          "LOW_X_HIGH_Y",
+          "HIGH_X_HIGH_Y"
         ]
       },
       "ShapeChoice": {

@@ -31,6 +31,7 @@ import app.printdesk.model.ResolveRequest
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveColorway
 import app.printdesk.model.SaveJobRecipes
+import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveMaterial
 import app.printdesk.model.SaveOptions
 import app.printdesk.model.SaveProjectName
@@ -117,6 +118,7 @@ object OpenApi {
     Operation("PUT", "$P/projects/{id}/name", "Rename a project; no other may have the name, ignoring case", SaveProjectName.serializer(), Project.serializer()),
     Operation("PUT", "$P/projects/{id}/options", "Replace the project's options", SaveOptions.serializer(), Project.serializer()),
     Operation("PUT", "$P/projects/{id}/recipes", "Replace which recipe each job prints with", SaveJobRecipes.serializer(), Project.serializer()),
+    Operation("PUT", "$P/projects/{id}/seams", "Choose the corner one object's seam is hidden at, or clear it", SaveJobSeam.serializer(), Project.serializer()),
     Operation("POST", "$P/projects/{id}/colorways", "Save a colorway", SaveColorway.serializer(), Colorway.serializer(), 201),
     Operation("PUT", "$P/projects/{id}/colorways/{colorway}", "Change a colorway", SaveColorway.serializer(), Colorway.serializer()),
     Operation("DELETE", "$P/projects/{id}", "Delete a project with its versions, options and colorways", status = 204),

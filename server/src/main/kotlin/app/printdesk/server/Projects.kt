@@ -166,6 +166,7 @@ class Projects(
   fun delete(id: String): Boolean = db.transactionWithResult {
     if (db.projectQueries.projectNameById(id).executeAsOneOrNull() == null) return@transactionWithResult false
     db.projectQueries.deleteJobRecipesOfProject(id)
+    db.seamsQueries.deleteSeamsOfProject(id)
     db.projectQueries.deleteColorwaysOfProject(id)
     db.projectQueries.deleteOptionsOfProject(id)
     db.projectQueries.deletePartsOfProject(id)
@@ -191,15 +192,17 @@ class Projects(
   /** Set by the graph once Options exists; projects then carry their options and colorways. */
   var options: Options? = null
   var settings: Settings? = null
+  var seams: Seams? = null
 
   private fun load(id: String, name: String, createdAt: Long) = Project(
+    seams = seams?.of(id).orEmpty(),
     options = options?.optionsOf(id).orEmpty(),
     colorways = options?.colorwaysOf(id).orEmpty(),
     jobRecipes = settings?.jobRecipesOf(id).orEmpty(),
     id = id,
     name = name,
     createdAtEpochMillis = createdAt,
-    versions = db.projectQueries.versionsOf(id).executeAsList().map { version ->
+    versions = db.projectQueries.versionsOf(id).executeAsList().let { rows -> rows.map { version ->
       ProjectVersion(
         id = version.id,
         number = version.number.toInt(),
@@ -207,26 +210,29 @@ class Projects(
         createdAtEpochMillis = version.created_at,
         slots = db.projectQueries.slotsOf(version.id).executeAsList().map { Slot(it.id, it.filament_slot.toInt(), it.name) },
         jobs = db.projectQueries.jobsOf(version.id).executeAsList().map { job ->
+          val parts = db.projectQueries.partsOf(job.id).executeAsList().map {
+            JobPart(
+              id = it.id,
+              objectId = it.object_id,
+              partId = it.part_id,
+              objectName = it.object_name,
+              name = it.name,
+              slotId = it.slot_id,
+              overrides = Json.decodeFromString(stringMap, it.overrides_json),
+            )
+          }
           Job(
             id = job.id,
             plateIndex = job.plate_index.toInt(),
             name = job.name,
             settings = Json.decodeFromString(stringMap, job.settings_json),
-            parts = db.projectQueries.partsOf(job.id).executeAsList().map {
-              JobPart(
-                id = it.id,
-                objectId = it.object_id,
-                partId = it.part_id,
-                objectName = it.object_name,
-                name = it.name,
-                slotId = it.slot_id,
-                overrides = Json.decodeFromString(stringMap, it.overrides_json),
-              )
-            },
+            parts = parts,
+            // Only the latest version is printed, so only it has corners to choose and needs outlines.
+            objects = seams?.objects(version.template_file.takeIf { version.id == rows.last().id }, parts).orEmpty(),
           )
         },
       )
-    },
+    } },
   )
 
   private companion object {

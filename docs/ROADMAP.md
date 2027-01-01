@@ -170,6 +170,7 @@ Milestone 3 progress:
 - Desktop layout reworked into one window of panes (D67).
 - Presets screen reworked: a printer at a time, a review before sending (D69).
 - An earlier slice is reused when nothing has changed (D70).
+- An object's seam can be hidden at a chosen corner (D103). Not printed yet.
 - The server keeps a copy of the Open Filament Database to browse and
   add colors from (D72).
 - A slot is printed in materials and offers their colors (D76); the web's

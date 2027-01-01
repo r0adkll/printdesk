@@ -8,6 +8,7 @@ import app.printdesk.model.Project
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.Recipe
 import app.printdesk.model.SaveColorway
+import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.offered
 
 /**
@@ -23,6 +24,8 @@ interface ProjectEditor {
   fun saveOptions(projectId: String, options: List<ProjectOption>): Project
   /** Replaces which recipe each job prints with, by job name. */
   fun saveJobRecipes(projectId: String, jobs: Map<String, String>): Project
+  /** Chooses the corner one object's seam is hidden at, or clears it (D103). */
+  fun saveSeam(projectId: String, seam: SaveJobSeam): Project
   /** Adds a colorway, or changes the one with [id]. */
   fun saveColorway(projectId: String, id: String?, colorway: SaveColorway): Colorway
   fun deleteColorway(projectId: String, id: String)

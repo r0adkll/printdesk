@@ -11,11 +11,13 @@ import kotlin.math.sqrt
 /**
  * A job's parts as one thing to look at from any side (D84). Drawn here, a pixel at a time, with
  * no graphics card asked for: the model is centred, turned, and each triangle filled in its slot's
- * color, lit from over the viewer's shoulder, nearest surface winning.
+ * color, lit from over the viewer's shoulder, nearest surface winning. [marks] are drawn with it
+ * but are no part of it: they do not move its middle, its size or its count of triangles.
  */
-class Solid(parts: List<MeshPart>) {
+class Solid(parts: List<MeshPart>, marks: List<MeshPart> = emptyList()) {
+  private val drawn = parts + marks
   /** The slots that have geometry, in the order colors are given to [render]. */
-  val slots: List<String> = parts.map { it.slotId }.distinct()
+  val slots: List<String> = drawn.map { it.slotId }.distinct()
   val triangles: Int = parts.sumOf { it.triangles.size / 3 }
 
   private val x: FloatArray
@@ -27,13 +29,15 @@ class Solid(parts: List<MeshPart>) {
   val radius: Float
 
   init {
-    val count = parts.sumOf { it.vertices.size / 3 }
+    val count = drawn.sumOf { it.vertices.size / 3 }
+    val own = parts.sumOf { it.vertices.size / 3 }
+    val all = drawn.sumOf { it.triangles.size / 3 }
     x = FloatArray(count); y = FloatArray(count); z = FloatArray(count)
-    corners = IntArray(triangles * 3)
-    slotOf = IntArray(triangles)
+    corners = IntArray(all * 3)
+    slotOf = IntArray(all)
     var v = 0
     var t = 0
-    for (part in parts) {
+    for (part in drawn) {
       val base = v
       for (i in part.vertices.indices step 3) { x[v] = part.vertices[i]; y[v] = part.vertices[i + 1]; z[v] = part.vertices[i + 2]; v++ }
       val slot = slots.indexOf(part.slotId)
@@ -44,12 +48,14 @@ class Solid(parts: List<MeshPart>) {
     }
     // Centred on the middle of its box, so it turns about itself.
     for (axis in listOf(x, y, z)) {
-      if (axis.isEmpty()) continue
-      val middle = (axis.min() + axis.max()) / 2
+      if (own == 0) continue
+      var low = axis[0]; var high = axis[0]
+      for (i in 0 until own) { low = min(low, axis[i]); high = max(high, axis[i]) }
+      val middle = (low + high) / 2
       for (i in axis.indices) axis[i] -= middle
     }
     var far = 0f
-    for (i in 0 until count) far = max(far, x[i] * x[i] + y[i] * y[i] + z[i] * z[i])
+    for (i in 0 until own) far = max(far, x[i] * x[i] + y[i] * y[i] + z[i] * z[i])
     radius = sqrt(far).coerceAtLeast(1f)
   }
 

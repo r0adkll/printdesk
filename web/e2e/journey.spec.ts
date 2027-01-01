@@ -333,6 +333,16 @@ test("setup: printers, materials and recipes take the project to ready", async (
   // Each job lands on the one printer that has all of its settings.
   await expect(line(ready, "Case and lid", "on P2S")).toBeVisible();
   await expect(line(ready, "Inserts", "on P1S")).toBeVisible();
+
+  // A seam corner is chosen in the desktop app; here it is only said.
+  const id = page.url().split("/").pop();
+  const chosen = await request.put(`/api/v1/projects/${id}/seams`, { data: { job: "Case and lid", objectName: "Case", corner: "HIGH_X_LOW_Y" }, headers: { Authorization: `Bearer ${token()}` } });
+  expect(chosen.ok()).toBeTruthy();
+  await page.reload();
+  await page.getByRole("button", { name: "Job Inserts", exact: true }).click();
+  await expect(page.getByText(/hidden at the/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Job Case and lid", exact: true }).click();
+  await expect(page.getByText("Case: hidden at the front right corner")).toBeVisible();
 });
 
 test("a new version starts from the project's names and keeps its options", async ({ page }) => {

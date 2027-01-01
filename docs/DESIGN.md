@@ -1236,3 +1236,50 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     until then a rename made elsewhere shows the old name there.
   - `printdesk-cli print --project` takes the new name from then on, so a
     script with the old one is refused, with the names there are.
+
+- **D103. An object's seam is hidden at a corner the owner chooses**
+  (2026-12-31, owner's request: the seam often runs up the middle of a flat
+  side, where it shows most). Adds to D13 and D77.
+  - A setting alone does not do it. With `seam_position` at `aligned`, Bambu
+    Studio weighs how sharply the wall turns, and a rounded corner made of many
+    small faces scores almost the same as a flat side, so either can win.
+    `back`, `nearest` and `random` were no more reliable on two of the owner's
+    parts. Painting the corner with the slicer's seam tool is, and
+    that can be written into the file.
+  - So Printdesk paints it. When it builds a job file it marks the faces of the
+    chosen corner as a seam enforcer (`paint_seam="4"` on a triangle). On each
+    layer the slicer puts the seam in the middle of the longest painted
+    stretch. `seam_position` should stay `aligned`.
+  - A corner is one of four, by the object's own axes and not the plate's, so
+    it stays the same corner when the object is moved, turned or flipped on the
+    plate. It is chosen per object, per job, and kept by the names of both, as
+    recipes are, so it carries over to a new version. Objects of one name in a
+    job are told apart by their order in the file, so a new version that
+    changes their order should be looked at again. A version without the
+    object says so when it is added.
+  - Which faces: those of the object's main part (its largest that prints)
+    within 12 mm, in x and in y, of the vertex farthest out along the corner's
+    diagonal, that face within 17 degrees of that diagonal. On a small object
+    the 12 mm is at most a quarter of its shorter side. The farthest vertex is
+    used and not the corner of the box around it, since a hinge sticks out past
+    the rounded corners.
+  - Choosing a corner replaces all seam paint on that object, as a longer
+    painted stretch elsewhere would win. With nothing chosen the file is not
+    touched, and what the owner painted in Bambu Studio stands. Only that
+    attribute is ever changed in a model file, and the stored template never.
+  - When it cannot be done the job is still built, unpainted there, with a
+    warning that says why: nothing faces out of the corner, as on a perfectly
+    sharp one; the object lies on its side on the plate; or it shares its mesh
+    with another object of the job that does not have the same corner chosen,
+    so that painting one would paint both.
+  - The slice cache needs nothing new: its key has the job file's hash in it.
+  - The server lists each job's objects with an outline from above, found once
+    per template and kept, so that a corner can be chosen without the mesh.
+    The desktop app draws it as the object sits on the plate, the plate's front
+    at the bottom, with a dot at each corner, and names corners that way
+    ("back left"). Its 3D view has a green post at the chosen one. The web app
+    shows what is chosen and does not change it.
+  - Checked by slicing copies of two sample plates, two objects each, with
+    every corner in turn: on all but 14 of 1,720 layers with a full outline
+    the seam began within 8 mm of the chosen corner's tip, and usually within
+    1 mm. **It has not been printed yet.**

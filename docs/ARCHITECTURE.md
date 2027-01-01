@@ -43,6 +43,7 @@ Project 1─* Option (shape | color)      color option ─ Slot, allowed Colors
 Project 1─* Colorway (named option choices)
 Material 1─* Color (shade)              Material 1─* Preset (per printer)
 Recipe 1─* Preset (process, per printer)   Job ─ Recipe
+Job 1─* object ─ seam corner (by job and object name) [D103]
 Printer ─ machine Preset, dispatch driver, plate type
 Printer 1─* Machine (address, serial, pinned certificate, whether its issuer was verified, encrypted access code) [D96, D101]
 Run (project version, option choices, quantity) 1─* RunJob
@@ -78,7 +79,7 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
    (manual until status exists) [D23].
 4. For each run-job the desktop asks the server for a cached sliced file. On a
    miss it builds the job file (template + colors + slot mapping + purge
-   matrix [D31]), flattens presets, runs the slicer engine, and uploads the
+   matrix [D31] + seam corners [D103]), flattens presets, runs the slicer engine, and uploads the
    result and its numbers [D13].
 5. The dispatch driver for that printer sends it: today, Bambu Connect opens
    with the file and the app shows the printer and slot values to choose [D12].

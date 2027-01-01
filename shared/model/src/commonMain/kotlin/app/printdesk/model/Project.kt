@@ -14,6 +14,8 @@ data class Project(
   val colorways: List<Colorway> = emptyList(),
   /** Recipe id per job name. */
   val jobRecipes: Map<String, String> = emptyMap(),
+  /** The corner each object's seam is hidden at, for the objects one was chosen for (D103). */
+  val seams: List<JobSeam> = emptyList(),
 )
 
 @Serializable
@@ -41,6 +43,8 @@ data class Job(
   /** Plate-level settings from the file, such as bed type or print order. */
   val settings: Map<String, String>,
   val parts: List<JobPart>,
+  /** The objects its parts make up, in the file's order. */
+  val objects: List<JobObject> = emptyList(),
 )
 
 @Serializable

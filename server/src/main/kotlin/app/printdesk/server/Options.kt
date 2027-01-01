@@ -318,6 +318,12 @@ class Options(
       for (slot in version.slots) if (slot.name !in filled) add("slot '${slot.name}' has no material")
       for (job in recipes.keys - jobNames) add("a recipe is assigned to job '$job', which this version does not have")
       for (job in jobNames - recipes.keys) add("job '$job' has no recipe")
+      for (seam in project.seams) {
+        val job = version.jobs.firstOrNull { it.name == seam.job }
+        if (job == null || job.objects.none { it.name == seam.objectName && it.occurrence == seam.occurrence }) {
+          add("a seam corner is chosen for object '${seam.objectName}' of job '${seam.job}', which this version does not have")
+        }
+      }
     }
   }
 
