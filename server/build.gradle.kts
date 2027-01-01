@@ -26,6 +26,7 @@ application {
 }
 
 dependencies {
+  implementation(projects.shared.engine)
   implementation(projects.shared.model)
   implementation(projects.shared.status)
   implementation(projects.shared.live)

@@ -44,7 +44,12 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
   settings removed.
 - **Slicer engine**: the thing that turns a plate template plus presets into a
   sliced file. Each is one slicer's command line behind the same interface, and
-  a job package says which it is for (D113). Bambu Studio is the first one.
+  a job package says which it is for (D113). There are two: Bambu Studio and
+  OrcaSlicer. A recipe says which is used, and a job can say another for a plate
+  (D114).
+- **Flavor**: which slicer a preset is from, `bambu` or `orca`. Presets of one
+  flavor are never given to the other slicer. Two presets may share a name when
+  their flavors differ.
 
 The model knows nothing about cases: "lid" and "insert" are only names a user
 gives to plates and parts.

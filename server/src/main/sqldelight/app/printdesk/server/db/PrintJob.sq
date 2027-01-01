@@ -17,7 +17,9 @@ CREATE TABLE print_job (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   -- What its slicing adjustments were set to, by their ids. One left out goes by its default.
-  adjustments_json TEXT NOT NULL DEFAULT '{}'
+  adjustments_json TEXT NOT NULL DEFAULT '{}',
+  -- The slicer of each of its plates, by the plate's id, as it was when the job was made (D114).
+  engines_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE INDEX print_job_by_project ON print_job(project_id);
@@ -64,8 +66,8 @@ insertCode:
 INSERT INTO print_job_code (code) VALUES (?);
 
 insertPrintJob:
-INSERT INTO print_job (id, code, project_id, version_id, name, note, order_ref, quantity, colorway_id, colorway_name, choices_json, slots_json, created_at, updated_at, adjustments_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO print_job (id, code, project_id, version_id, name, note, order_ref, quantity, colorway_id, colorway_name, choices_json, slots_json, created_at, updated_at, adjustments_json, engines_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 insertPrint:
 INSERT INTO print_job_print (id, print_job_id, number, code, plate_id, copy, printer_id, printer_name, machine_id, machine_name, status, status_source)

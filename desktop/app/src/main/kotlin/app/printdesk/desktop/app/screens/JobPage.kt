@@ -176,7 +176,7 @@ private fun PlateCard(services: Services, job: PrintJob, copies: List<JobPrint>,
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
       Text(plate.plateName, style = Type.heading, maxLines = 1)
       val printers = copies.map { it.printerName }.distinct().joinToString(", ")
-      Text("${if (copies.size == 1) "1 copy" else "${copies.size} copies"} · ${if (copies.all { it.slice != null }) "sliced for" else "for"} $printers", Modifier.weight(1f), style = Type.muted, maxLines = 1)
+      Text("${if (copies.size == 1) "1 copy" else "${copies.size} copies"} · ${if (copies.all { it.slice != null }) "sliced for" else "for"} $printers · ${copies.map { it.engine.label }.distinct().joinToString(" and ")}", Modifier.weight(1f), style = Type.muted, maxLines = 1)
       // Copies for different printers are sliced apart, and then one set of numbers is not true of all.
       copies.map { it.slice }.distinctBy { it?.fingerprint }.singleOrNull()?.let { slice ->
         val slots = services.slotsOf(job, plate.plateId)?.takeIf { it.size == slice.filamentGrams.size }

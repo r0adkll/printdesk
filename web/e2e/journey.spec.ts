@@ -345,6 +345,53 @@ test("setup: printers, materials and recipes take the project to ready", async (
   await expect(page.getByText("Case: hidden at the front right corner")).toBeVisible();
 });
 
+test("setup: a recipe is moved to OrcaSlicer, which needs presets of its own", async ({ page, request }) => {
+  for (const p of [preset("MACHINE", "P2S 0.4", "orca"), preset("PROCESS", "Orca 0.20", "orca"), preset("FILAMENT", "PLA for Orca", "orca")]) {
+    expect((await api(request).post("/presets", p)).ok()).toBeTruthy();
+  }
+  await signedIn(page, "/recipes");
+  const nav = (name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+  const settings = page.getByLabel("Process preset for Case on P2S", { exact: true });
+  await expect(settings.locator("option")).toContainText(["None", "Case 0.20"]);
+  await page.getByLabel("Slicer of Case", { exact: true }).selectOption("OrcaSlicer");
+  // Only OrcaSlicer's presets are offered for it, and Bambu Studio's are kept for the way back.
+  await expect(settings.locator("option")).toHaveText(["None", "Orca 0.20"]);
+  await settings.selectOption("Orca 0.20");
+  await expect(page.getByText("P1S, P2S have no OrcaSlicer machine preset")).toBeVisible();
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-recipe-orca.png`, fullPage: true });
+  await page.getByRole("button", { name: "Save", exact: true }).and(page.locator(":enabled")).click();
+  await expect(page.getByRole("button", { name: "Save", exact: true }).and(page.locator(":enabled"))).toHaveCount(0);
+
+  // What is missing is said on the project, by name.
+  await nav("Projects");
+  await page.getByRole("link", { name: /Pocket Case/ }).click();
+  const ready = page.locator("section[aria-labelledby=ready]");
+  await expect(ready.getByText(/P2S has no OrcaSlicer machine preset and material 'PLA' has no OrcaSlicer profile for P2S/)).toBeVisible();
+
+  await nav("Printers");
+  await page.getByLabel("OrcaSlicer machine preset of P2S", { exact: true }).selectOption("P2S 0.4");
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-printer-orca.png`, fullPage: true });
+  await page.getByRole("button", { name: "Save", exact: true }).and(page.locator(":enabled")).click();
+  await expect(page.getByRole("button", { name: "Save", exact: true }).and(page.locator(":enabled"))).toHaveCount(0);
+  await nav("Materials");
+  await page.getByRole("button", { name: "Material PLA" }).click();
+  await page.getByLabel("OrcaSlicer filament preset for PLA on P2S", { exact: true }).selectOption("PLA for Orca");
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-material-orca.png`, fullPage: true });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  await nav("Projects");
+  await page.getByRole("link", { name: /Pocket Case/ }).click();
+  await expect(ready.getByText("Everything this needs is set up.")).toBeVisible();
+  await expect(line(ready, "Case and lid", "on P2S, sliced with OrcaSlicer")).toBeVisible();
+
+  // Back again, Bambu Studio's preset is where it was.
+  await nav("Recipes");
+  await page.getByLabel("Slicer of Case", { exact: true }).selectOption("Bambu Studio");
+  await expect(settings.locator("option:checked")).toHaveText("Case 0.20");
+  await page.getByRole("button", { name: "Save", exact: true }).and(page.locator(":enabled")).click();
+  await expect(page.getByRole("button", { name: "Save", exact: true }).and(page.locator(":enabled"))).toHaveCount(0);
+});
+
 test("a new version starts from the project's names and keeps its options", async ({ page }) => {
   await signedIn(page, "/imports");
   await page.getByLabel("Slicer file").setInputFiles({ name: "Pocket_Case-v3.3mf", mimeType: "application/octet-stream", buffer: slicerFile("12") });

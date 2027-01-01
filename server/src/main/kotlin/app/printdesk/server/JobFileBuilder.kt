@@ -1,5 +1,6 @@
 package app.printdesk.server
 
+import app.printdesk.engine.OrcaSettings
 import app.printdesk.model.SlicerId
 import app.printdesk.threemf.Carrier
 import app.printdesk.threemf.JobFile
@@ -36,6 +37,7 @@ fun interface JobFileBuilder {
     /** Null for a slicer the server was not built with. */
     fun of(engine: SlicerId): JobFileBuilder? = when (engine) {
       SlicerId.BAMBU -> BambuJobFile
+      SlicerId.ORCA -> OrcaJobFile
       else -> null
     }
   }
@@ -43,8 +45,10 @@ fun interface JobFileBuilder {
 
 /** A job file for Bambu Studio. */
 object BambuJobFile : JobFileBuilder {
-  override fun build(from: JobFileParts): Pair<ThreeMfArchive, Set<PartRef>> {
-    val carrier = Carrier.generate(from.machine, from.process, from.filaments, from.colors)
+  override fun build(from: JobFileParts) = build(from, Carrier.generate(from.machine, from.process, from.filaments, from.colors))
+
+  /** The job file with the settings document [carrier], which slicers descended from Bambu Studio read alike. */
+  internal fun build(from: JobFileParts, carrier: JsonObject): Pair<ThreeMfArchive, Set<PartRef>> {
     var archive = JobFile.withCarrier(from.template, Json.encodeToString(JsonObject.serializer(), carrier).encodeToByteArray(), from.layout)
     // Purge volumes are calculated from the colours the way the slicer's own button does (D60).
     // The multiplier is whatever the imported file had: someone chose it for this model.
@@ -61,4 +65,14 @@ object BambuJobFile : JobFileBuilder {
     is JsonPrimitive -> value.doubleOrNull
     else -> null
   }
+}
+
+/**
+ * A job file for OrcaSlicer (D114). It is as for Bambu Studio, with OrcaSlicer's names for the
+ * settings. The clearance around the nozzle has to be the same here as in the machine preset it is
+ * given beside the file: where it is not, OrcaSlicer places the parts of a plate that prints one
+ * object at a time anew. Both are made from the same preset by the same [OrcaSettings].
+ */
+object OrcaJobFile : JobFileBuilder {
+  override fun build(from: JobFileParts) = BambuJobFile.build(from, OrcaSettings.translated(Carrier.generate(from.machine, from.process, from.filaments, from.colors)))
 }

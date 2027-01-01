@@ -1,13 +1,22 @@
 // The things projects are printed with: presets (from the slicer), printers and recipes. Materials have their own page.
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import clsx from "clsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { api } from "@/lib/api";
+import { api, BAMBU, slicerName, slicers } from "@/lib/api";
 import type { Preset, PresetKind, Printer, Recipe } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select } from "@/components/ui";
 
 const NONE = "";
+/** The slicers besides the usual one. */
+const others = slicers.filter((slicer) => slicer.id !== BAMBU);
+const ofSlicer = (presets: Preset[], slicer: string) => presets.filter((preset) => preset.flavor === slicer);
+/** The machine preset a printer has of a slicer. */
+const machineOf = (printer: Printer, slicer: string) => (slicer === BAMBU ? printer.machinePreset : printer.enginePresets[slicer]) ?? undefined;
+/** The slicers besides the usual one that there is something of: until then, nothing is said of them. */
+export const othersIn = (presets: Preset[], kind: PresetKind, held: Record<string, unknown> = {}) =>
+  others.filter((slicer) => slicer.id in held || presets.some((preset) => preset.kind === kind && preset.flavor === slicer.id));
 const ofKind = (presets: Preset[], kind: PresetKind) => presets.filter((preset) => preset.kind === kind);
 
 /**
@@ -23,14 +32,14 @@ function fits(preset: Preset, machine: Preset | undefined) {
 function PresetSelect({ presets, kind, value, onChange, label, machine }: { presets: Preset[]; kind: PresetKind; value: string; onChange: (id: string) => void; label: string; machine?: Preset }) {
   const all = ofKind(presets, kind);
   const fitting = all.filter((preset) => fits(preset, machine));
-  const others = all.filter((preset) => !fits(preset, machine));
+  const rest = all.filter((preset) => !fits(preset, machine));
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="w-full min-w-0">
       <option value={NONE}>None</option>
       {fitting.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-      {others.length > 0 && (
+      {rest.length > 0 && (
         <optgroup label="Made for other printers">
-          {others.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+          {rest.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
         </optgroup>
       )}
     </Select>
@@ -74,8 +83,8 @@ export function EditCard({ isNew, changed, valid, onSave, remove, children }: {
   );
 }
 
-/** One preset per printer, as materials and recipes both have. */
-export function PerPrinter({ printers, presets, kind, value, onChange, what }: { printers: Printer[]; presets: Preset[]; kind: PresetKind; value: Record<string, string>; onChange: (next: Record<string, string>) => void; what: string }) {
+/** One of a slicer's presets per printer, as materials and recipes both have. */
+export function PerPrinter({ printers, presets, kind, slicer = BAMBU, value, onChange, what }: { printers: Printer[]; presets: Preset[]; kind: PresetKind; slicer?: string; value: Record<string, string>; onChange: (next: Record<string, string>) => void; what: string }) {
   if (printers.length === 0) {
     return <p className="text-sm text-muted">Add a <Link to="/printers" className="text-fg underline">printer</Link> to choose its {what}.</p>;
   }
@@ -85,9 +94,9 @@ export function PerPrinter({ printers, presets, kind, value, onChange, what }: {
         <label key={printer.id} className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted">
           On {printer.name}
           <PresetSelect
-            presets={presets}
+            presets={ofSlicer(presets, slicer)}
             kind={kind}
-            machine={presets.find((preset) => preset.id === printer.machinePreset)}
+            machine={presets.find((preset) => preset.id === machineOf(printer, slicer))}
             value={value[printer.id] ?? NONE}
             label={`${what} on ${printer.name}`}
             onChange={(id) => {
@@ -102,6 +111,17 @@ export function PerPrinter({ printers, presets, kind, value, onChange, what }: {
     </div>
   );
 }
+
+/** `all` with `id` for `key`, or without `key` when nothing is chosen. */
+const without = (all: Record<string, string>, key: string, id: string) => {
+  const next = { ...all, [key]: id };
+  if (id === NONE) delete next[key];
+  return next;
+};
+
+/** What each slicer is given per printer, less the slicers that are given nothing. */
+export const filled = (all: Record<string, Record<string, string>>) => Object.fromEntries(Object.entries(all).filter(([, presets]) => Object.keys(presets).length > 0));
+export const sameOfAll = (a: Record<string, Record<string, string>>, b: Record<string, Record<string, string>>) => slicers.every(({ id }) => same(a[id] ?? {}, b[id] ?? {}));
 
 export const same = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
@@ -126,22 +146,32 @@ function PrinterCard({ printer, presets, machines = 0, onSaved }: { printer?: Pr
   const [name, setName] = useState(printer?.name ?? "");
   const [model, setModel] = useState(printer?.model ?? "");
   const [machine, setMachine] = useState(printer?.machinePreset ?? NONE);
-  const changed = !printer || name !== printer.name || model !== printer.model || machine !== (printer.machinePreset ?? NONE);
+  const [other, setOther] = useState<Record<string, string>>(printer?.enginePresets ?? {});
+  const more = othersIn(presets, "MACHINE", printer?.enginePresets);
+  const changed = !printer || name !== printer.name || model !== printer.model || machine !== (printer.machinePreset ?? NONE) || !same(other, printer.enginePresets);
   const label = printer?.name ?? "new printer";
   const save = async () => {
-    await api.savePrinter(printer?.id ?? null, { name, model, machinePreset: machine === NONE ? null : machine });
+    await api.savePrinter(printer?.id ?? null, { name, model, machinePreset: machine === NONE ? null : machine, enginePresets: other });
     await onSaved();
-    if (!printer) { setName(""); setModel(""); setMachine(NONE); }
+    if (!printer) { setName(""); setModel(""); setMachine(NONE); setOther({}); }
   };
   return (
     <EditCard
       isNew={!printer} changed={changed} valid={name.trim() !== "" && model.trim() !== ""} onSave={save}
       remove={printer && { what: printer.name, consequence: "Materials and recipes lose their presets for it.", run: async () => { await api.remove("printers", printer.id); await onSaved(); } }}
     >
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className={clsx("grid gap-3", more.length > 0 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3")}>
         <label className="flex flex-col gap-1 text-xs font-medium text-muted">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="What you call it, such as Left P2S" aria-label={`Name of ${label}`} /></label>
         <label className="flex flex-col gap-1 text-xs font-medium text-muted">Model<Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="Bambu Lab P2S" aria-label={`Model of ${label}`} /></label>
-        <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted">Machine preset<PresetSelect presets={presets} kind="MACHINE" value={machine} onChange={setMachine} label={`Machine preset of ${label}`} /></label>
+        <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted">Machine preset<PresetSelect presets={ofSlicer(presets, BAMBU)} kind="MACHINE" value={machine} onChange={setMachine} label={`Machine preset of ${label}`} /></label>
+        {more.map((slicer) => (
+          <label key={slicer.id} className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted">{slicer.name} machine preset
+            <PresetSelect
+              presets={ofSlicer(presets, slicer.id)} kind="MACHINE" value={other[slicer.id] ?? NONE} label={`${slicer.name} machine preset of ${label}`}
+              onChange={(id) => setOther(without(other, slicer.id, id))}
+            />
+          </label>
+        ))}
       </div>
       {machines > 0 && <Link to="/machines" className="self-start text-xs text-muted underline hover:text-fg">{machines} {machines === 1 ? "machine" : "machines"}</Link>}
     </EditCard>
@@ -176,23 +206,53 @@ export function Printers() {
 
 // Recipes
 
+/** What has to be there before a recipe can use a slicer besides the usual one. */
+function SlicerGaps({ slicer, printers, presets }: { slicer: string; printers: Printer[]; presets: Preset[] }) {
+  const name = slicerName(slicer);
+  if (!ofSlicer(presets, slicer).some((preset) => preset.kind === "PROCESS")) {
+    return <Notice tone="warn">There are no process presets from {name} yet. <Link to="/presets" className="underline">How presets get here</Link></Notice>;
+  }
+  const lacking = printers.filter((printer) => !machineOf(printer, slicer));
+  return (
+    <p className="text-sm text-muted">
+      Each material these plates use needs one of {name}'s presets too, under <Link to="/materials" className="text-fg underline">Materials</Link>.
+      {lacking.length > 0 && <> {lacking.map((printer) => printer.name).join(", ")} {lacking.length === 1 ? "has" : "have"} no {name} machine preset, chosen under <Link to="/printers" className="text-fg underline">Printers</Link>.</>}
+    </p>
+  );
+}
+
 function RecipeCard({ recipe, presets, printers, onSaved }: { recipe?: Recipe; presets: Preset[]; printers: Printer[]; onSaved: () => Promise<unknown> }) {
   const [name, setName] = useState(recipe?.name ?? "");
-  const [assigned, setAssigned] = useState<Record<string, string>>(recipe?.presets ?? {});
-  const changed = !recipe || name !== recipe.name || !same(assigned, recipe.presets);
+  const [slicer, setSlicer] = useState(recipe?.engine ?? BAMBU);
+  // What was chosen for one slicer is kept while another is looked at.
+  const before = { [BAMBU]: recipe?.presets ?? {}, ...recipe?.enginePresets };
+  const [assigned, setAssigned] = useState<Record<string, Record<string, string>>>(before);
+  const changed = !recipe || name !== recipe.name || slicer !== recipe.engine || !sameOfAll(assigned, before);
   const label = recipe?.name ?? "new recipe";
   const save = async () => {
-    await api.saveRecipe(recipe?.id ?? null, { name, presets: assigned });
+    const { [BAMBU]: usual = {}, ...rest } = assigned;
+    await api.saveRecipe(recipe?.id ?? null, { name, presets: usual, engine: slicer, enginePresets: filled(rest) });
     await onSaved();
-    if (!recipe) { setName(""); setAssigned({}); }
+    if (!recipe) { setName(""); setSlicer(BAMBU); setAssigned({}); }
   };
   return (
     <EditCard
       isNew={!recipe} changed={changed} valid={name.trim() !== ""} onSave={save}
       remove={recipe && { what: recipe.name, run: async () => { await api.remove("recipes", recipe.id); await onSaved(); } }}
     >
-      <label className="flex max-w-sm flex-col gap-1 text-xs font-medium text-muted">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Case, 0.20 mm" aria-label={`Name of ${label}`} /></label>
-      <PerPrinter printers={printers} presets={presets} kind="PROCESS" value={assigned} onChange={setAssigned} what={`Process preset for ${label}`} />
+      <div className="flex flex-wrap gap-3">
+        <label className="flex w-full max-w-sm flex-col gap-1 text-xs font-medium text-muted">Name<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Case, 0.20 mm" aria-label={`Name of ${label}`} /></label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-muted">Slicer
+          <Select value={slicer} onChange={(e) => setSlicer(e.target.value)} aria-label={`Slicer of ${label}`}>
+            {slicers.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}
+          </Select>
+        </label>
+      </div>
+      <PerPrinter
+        printers={printers} presets={presets} kind="PROCESS" slicer={slicer} value={assigned[slicer] ?? {}}
+        onChange={(next) => setAssigned({ ...assigned, [slicer]: next })} what={`Process preset for ${label}`}
+      />
+      {slicer !== BAMBU && <SlicerGaps slicer={slicer} printers={printers} presets={presets} />}
     </EditCard>
   );
 }
@@ -204,7 +264,7 @@ export function Recipes() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["recipes"] });
   return (
     <>
-      <PageHeader title="Recipes" detail="How a kind of plate is printed: one process preset per printer. A project's plates each use one." />
+      <PageHeader title="Recipes" detail="How a kind of plate is printed: the slicer, and one of its process presets per printer. A project's plates each use one." />
       {(error ?? recipes.error) && <Notice tone="danger">{(error ?? recipes.error)!.message}</Notice>}
       {presets && printers && recipes.data && (
         <>
@@ -239,7 +299,7 @@ export function Presets() {
       <div className="mb-5">
         <Notice tone="warn">
           Presets are not edited here. They are tuned in the slicer and copied in, and each change is kept as a new version. To copy them, run{" "}
-          <code className="font-mono">printdesk-cli presets push</code> on the computer that has the slicer.
+          <code className="font-mono">printdesk-cli presets push</code> on the computer that has the slicer, with <code className="font-mono">--from orca</code> for OrcaSlicer's. The desktop app does the same under Presets.
         </Notice>
       </div>
       {presets.data?.length === 0 && <p className="text-muted">No presets have been copied in yet.</p>}
@@ -255,7 +315,7 @@ export function Presets() {
                   <li key={preset.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
                     <span className="min-w-0 truncate">{preset.name}</span>
                     <span className="shrink-0 text-sm text-muted">
-                      version {preset.latestVersion} · for slicer {preset.systemBase} · {new Date(preset.updatedAtEpochMillis).toLocaleDateString()}
+                      version {preset.latestVersion} · for {slicerName(preset.flavor)} {preset.systemBase} · {new Date(preset.updatedAtEpochMillis).toLocaleDateString()}
                     </span>
                   </li>
                 ))}

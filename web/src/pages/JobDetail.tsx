@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
 import { Check, ChevronDown, Pencil } from "lucide-react";
-import { ApiFailure, api } from "@/lib/api";
+import { ApiFailure, api, slicerName } from "@/lib/api";
 import type { Adjustment, JobPrint, PrintJob, PrintStatus } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Swatch } from "@/components/ui";
 import { StatusPill, pill, statusLook } from "@/components/jobs";
@@ -114,7 +114,7 @@ function PlateCard({ job, prints, busy, onStatus }: { job: PrintJob; prints: Job
     <Card className="@container">
       <div className="flex flex-wrap items-baseline gap-x-3 border-b border-border px-4 py-3">
         <h2 className="font-display text-base font-semibold">{name}</h2>
-        <span className="text-sm text-muted">{count(prints.length, "copy", "copies")} · sliced for {unique(prints.map((print) => print.printerName)).join(", ")}</span>
+        <span className="text-sm text-muted">{count(prints.length, "copy", "copies")} · sliced for {unique(prints.map((print) => print.printerName)).join(", ")} with {unique(prints.map((print) => slicerName(print.engine))).join(" and ")}</span>
       </div>
       <ul aria-label={`Copies of ${name}`} className="divide-y divide-border">
         {prints.map((print) => (

@@ -1,0 +1,39 @@
+-- More than one slicer (D114). A printer has a machine preset for each slicer, a material a filament
+-- preset for each slicer and printer, and a recipe a process preset for each slicer and printer and
+-- says which slicer its plates are sliced with. All there is so far is for Bambu Studio.
+CREATE TABLE printer_preset (
+  printer_id TEXT NOT NULL REFERENCES printer(id),
+  flavor TEXT NOT NULL,
+  preset_id TEXT NOT NULL REFERENCES preset(id),
+  PRIMARY KEY (printer_id, flavor)
+);
+INSERT INTO printer_preset (printer_id, flavor, preset_id) SELECT id, 'bambu', machine_preset FROM printer WHERE machine_preset IS NOT NULL;
+ALTER TABLE printer DROP COLUMN machine_preset;
+
+CREATE TABLE material_preset_by_flavor (
+  material_id TEXT NOT NULL REFERENCES material(id),
+  printer_id TEXT NOT NULL REFERENCES printer(id),
+  flavor TEXT NOT NULL,
+  preset_id TEXT NOT NULL REFERENCES preset(id),
+  PRIMARY KEY (material_id, printer_id, flavor)
+);
+INSERT INTO material_preset_by_flavor (material_id, printer_id, flavor, preset_id) SELECT material_id, printer_id, 'bambu', preset_id FROM material_preset;
+DROP TABLE material_preset;
+ALTER TABLE material_preset_by_flavor RENAME TO material_preset;
+
+CREATE TABLE recipe_preset_by_flavor (
+  recipe_id TEXT NOT NULL REFERENCES recipe(id),
+  printer_id TEXT NOT NULL REFERENCES printer(id),
+  flavor TEXT NOT NULL,
+  preset_id TEXT NOT NULL REFERENCES preset(id),
+  PRIMARY KEY (recipe_id, printer_id, flavor)
+);
+INSERT INTO recipe_preset_by_flavor (recipe_id, printer_id, flavor, preset_id) SELECT recipe_id, printer_id, 'bambu', preset_id FROM recipe_preset;
+DROP TABLE recipe_preset;
+ALTER TABLE recipe_preset_by_flavor RENAME TO recipe_preset;
+
+ALTER TABLE recipe ADD COLUMN engine TEXT NOT NULL DEFAULT 'bambu';
+
+-- The slicer of each of a job's plates, by the plate's id, as it was when the job was made. Jobs
+-- already here are for Bambu Studio, which is what a plate that is not listed is sliced with.
+ALTER TABLE print_job ADD COLUMN engines_json TEXT NOT NULL DEFAULT '{}';

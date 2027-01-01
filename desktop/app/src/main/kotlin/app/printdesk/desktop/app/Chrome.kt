@@ -485,8 +485,7 @@ private fun Place(label: String, badge: String?, selected: Boolean, description:
 @Composable
 fun StatusBar(services: Services, modifier: Modifier = Modifier) {
   Row(modifier.fillMaxWidth().height(26.dp).background(Ink.raised).padding(horizontal = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-    Text(services.slicerNote, style = Type.label)
-    Spacer(Modifier.weight(1f))
+    Text(services.slicerNote, Modifier.weight(1f), style = Type.label, maxLines = 1)
     Text("Sends through ${services.driver.name}", style = Type.label)
   }
 }

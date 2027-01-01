@@ -8,7 +8,7 @@ import { ArrowLeft, Check, Plus, Search } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import type { CatalogLinePlan, Color, Material, Preset, Printer } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Select, Swatch } from "@/components/ui";
-import { EditCard, NoPresets, PerPrinter, same, useSetup } from "@/pages/Setup";
+import { EditCard, filled, NoPresets, othersIn, PerPrinter, same, sameOfAll, useSetup } from "@/pages/Setup";
 
 /** What the right-hand side shows: one material, the colors that have none, the form for a new one, or the catalog. */
 type Showing = { kind: "material"; id: string } | { kind: "loose" } | { kind: "new" } | { kind: "catalog" };
@@ -55,7 +55,7 @@ export function Materials() {
           {materials.data.length === 0 && <p className="px-1 text-sm text-muted">No materials yet. Make one, or add a maker's line with its colors from the catalog.</p>}
           {materials.data.map((material) => {
             const own = colors.data.filter((color) => color.materialId === material.id);
-            const missing = printers.filter((printer) => !(printer.id in material.presets));
+            const missing = printers.filter((printer) => !(printer.id in material.presets) && !Object.values(material.enginePresets).some((presets) => printer.id in presets));
             return (
               <ListEntry
                 key={material.id} label={`Material ${material.name}`} selected={chosen?.id === material.id} onClick={() => setPicked({ kind: "material", id: material.id })}
@@ -114,12 +114,13 @@ function MaterialEditor({ material, presets, printers, onSaved }: { material?: M
   const [name, setName] = useState(material?.name ?? "");
   const [type, setType] = useState(material?.type ?? "");
   const [assigned, setAssigned] = useState<Record<string, string>>(material?.presets ?? {});
-  const changed = !material || name !== material.name || type !== material.type || !same(assigned, material.presets);
+  const [other, setOther] = useState<Record<string, Record<string, string>>>(material?.enginePresets ?? {});
+  const changed = !material || name !== material.name || type !== material.type || !same(assigned, material.presets) || !sameOfAll(other, material.enginePresets);
   const label = material?.name ?? "new material";
   return (
     <EditCard
       isNew={!material} changed={changed} valid={name.trim() !== "" && type.trim() !== ""}
-      onSave={async () => onSaved(await api.saveMaterial(material?.id ?? null, { name, type, presets: assigned }))}
+      onSave={async () => onSaved(await api.saveMaterial(material?.id ?? null, { name, type, presets: assigned, enginePresets: filled(other) }))}
       remove={material && { what: material.name, run: async () => { await api.remove("materials", material.id); await onSaved(); } }}
     >
       {!material && <h2 className="font-display text-base font-semibold">New material</h2>}
@@ -128,6 +129,15 @@ function MaterialEditor({ material, presets, printers, onSaved }: { material?: M
         <label className="flex flex-col gap-1 text-xs font-medium text-muted">Type<Input value={type} onChange={(e) => setType(e.target.value)} placeholder="PLA" aria-label={`Type of ${label}`} /></label>
       </div>
       <PerPrinter printers={printers} presets={presets} kind="FILAMENT" value={assigned} onChange={setAssigned} what={`Filament preset for ${label}`} />
+      {printers.length > 0 && othersIn(presets, "FILAMENT", material?.enginePresets).map((slicer) => (
+        <section key={slicer.id} aria-label={`${slicer.name} presets`} className="flex flex-col gap-2 border-t border-border pt-3">
+          <h3 className="text-xs font-medium text-muted">For recipes that use {slicer.name}</h3>
+          <PerPrinter
+            printers={printers} presets={presets} kind="FILAMENT" slicer={slicer.id} value={other[slicer.id] ?? {}}
+            onChange={(next) => setOther({ ...other, [slicer.id]: next })} what={`${slicer.name} filament preset for ${label}`}
+          />
+        </section>
+      ))}
     </EditCard>
   );
 }

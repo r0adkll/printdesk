@@ -3,7 +3,17 @@ package app.printdesk.presets
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+
+/** The presets a slicer has on this computer, its own and the person's. */
+interface InstalledPresets : PresetSource {
+  /** Names of the user's own presets of a kind. Parents that are not for printing with are left out. */
+  fun userNames(kind: PresetKind): List<String>
+
+  fun systemNames(kind: PresetKind): List<String>
+}
 
 /**
  * Reads presets from a slicer's folders: `<root>/<kind>/<name>.json`. A user root is searched
@@ -14,7 +24,7 @@ import kotlinx.serialization.json.jsonObject
 class DirectoryPresetSource(
   private val userRoots: List<File>,
   private val systemRoot: File,
-) : PresetSource {
+) : InstalledPresets {
   private val documents = HashMap<File, JsonObject?>()
   private val systemFiles = HashMap<PresetKind, Map<String, File>>()
 
@@ -23,13 +33,12 @@ class DirectoryPresetSource(
     return systemIndex(kind)[name]?.let(::read)?.let { SourcedPreset(it, PresetOrigin.SYSTEM) }
   }
 
-  /** Names of the user's own presets of a kind. Their `base` folder holds parents, not things to print with. */
-  fun userNames(kind: PresetKind): List<String> = userRoots
+  /** The `base` folder holds parents, not things to print with. */
+  override fun userNames(kind: PresetKind): List<String> = userRoots
     .flatMap { root -> File(root, kind.key).listFiles { file -> file.isFile && file.extension == "json" }.orEmpty().toList() }
     .map { it.nameWithoutExtension }.distinct().sortedBy { it.lowercase() }
 
-  /** Names of every system preset of a kind, parents and templates included. */
-  fun systemNames(kind: PresetKind): List<String> = systemIndex(kind).keys.sortedBy { it.lowercase() }
+  override fun systemNames(kind: PresetKind): List<String> = systemIndex(kind).keys.sortedBy { it.lowercase() }
 
   private fun userFile(kind: PresetKind, name: String): File? {
     for (root in userRoots) {
@@ -56,4 +65,12 @@ class DirectoryPresetSource(
       null
     }
   }
+}
+
+/** The version of the built-in presets in the folder [vendor], from the `<vendor>.json` beside it. Null when it cannot be read. */
+fun vendorVersion(vendor: File): String? = try {
+  val manifest = File(vendor.parentFile, "${vendor.name}.json").takeIf { it.isFile }
+  manifest?.let { Json.parseToJsonElement(it.readText()).jsonObject["version"] as? JsonPrimitive }?.contentOrNull
+} catch (_: Exception) {
+  null
 }

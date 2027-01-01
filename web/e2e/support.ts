@@ -78,11 +78,11 @@ export function slicerFile(logoPart = "11"): Buffer {
 }
 
 /** A flattened preset as the sync tool would send it; small, but with the keys a job file is built from. */
-export const preset = (kind: "MACHINE" | "PROCESS" | "FILAMENT", name: string) => ({
+export const preset = (kind: "MACHINE" | "PROCESS" | "FILAMENT", name: string, flavor = "bambu") => ({
   kind,
   name,
-  flavor: "bambu",
-  systemBase: "BBL 02.09.00.89",
+  flavor,
+  systemBase: flavor === "bambu" ? "BBL 02.09.00.89" : "BBL 2.8.0.17",
   document: { name },
   flattened:
     kind === "FILAMENT"

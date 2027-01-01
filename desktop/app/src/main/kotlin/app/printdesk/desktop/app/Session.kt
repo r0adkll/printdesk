@@ -19,6 +19,7 @@ import app.printdesk.engine.SlicedJob
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.model.Material
 import app.printdesk.model.Project
+import app.printdesk.model.SlicerId
 import app.printdesk.live.LiveEvent
 import java.io.File
 import kotlin.coroutines.CoroutineContext
@@ -54,8 +55,8 @@ class Services(
   val editorFor: (Connection) -> ProjectEditor,
   val machinesFor: (Connection) -> MachineServer,
   val jobsFor: (Connection) -> JobServer,
-  /** Reads the slicer's preset folders afresh. Throws [app.printdesk.desktop.SlicerNotFound] when there is no slicer. */
-  val library: () -> PresetLibrary,
+  /** Reads a slicer's preset folders afresh. Throws [app.printdesk.desktop.SlicerNotFound] when it is not here. */
+  val library: (SlicerId) -> PresetLibrary,
   val slicers: SlicerEngines,
   val driver: DispatchDriver,
   val store: ConnectionStore,
@@ -107,8 +108,8 @@ class Services(
     watch.forget()
   }
 
-  /** One line for the status bar about the slicer, found once in the background. */
-  var slicerNote: String by mutableStateOf("Looking for Bambu Studio…")
+  /** One line for the status bar about the slicers, found once in the background. */
+  var slicerNote: String by mutableStateOf("Looking for slicers…")
 
   /** What the window's toolbar shows; the screen in front fills it in. */
   val chrome = Chrome()

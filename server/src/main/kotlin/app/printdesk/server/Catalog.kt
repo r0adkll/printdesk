@@ -13,6 +13,9 @@ import app.printdesk.model.Material
 import app.printdesk.model.PresetKind
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
+import app.printdesk.model.SlicerId
+import app.printdesk.model.machinePreset
+import app.printdesk.model.presets
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URI
@@ -158,7 +161,7 @@ class Catalog(
     return if (line.name.startsWith(maker, ignoreCase = true)) line.name else "$maker ${line.name}"
   }
 
-  private class Plan(val line: Line, val materialName: String, val material: Material?, val entries: List<Pair<Shade, CatalogLineColor>>, val profiles: Map<String, String>, val without: List<String>)
+  private class Plan(val line: Line, val materialName: String, val material: Material?, val entries: List<Pair<Shade, CatalogLineColor>>, val profiles: Map<SlicerId, Map<String, String>>, val without: List<String>)
 
   /**
    * What adding a line means against what the server has.
@@ -182,12 +185,15 @@ class Catalog(
     val machines = presets.filter { it.kind == PresetKind.MACHINE }.associate { it.id to it.name }
     val ofLine = presets.filter { it.kind == PresetKind.FILAMENT && it.name.startsWith("$name @", ignoreCase = true) }.sortedBy { it.name }
     val printers = settings.printers()
-    val profiles = printers.mapNotNull { printer ->
-      val machine = machines[printer.machinePreset]
-      val found = material?.presets?.get(printer.id) ?: ofLine.firstOrNull { machine != null && machine in it.compatiblePrinters }?.id
-      found?.let { printer.id to it }
-    }.toMap()
-    return Plan(line, name, material, entries, profiles, printers.filter { it.id !in profiles }.map { it.name })
+    // For each slicer, from among its own.
+    val profiles = SlicerId.all.associateWith { engine ->
+      printers.mapNotNull { printer ->
+        val machine = machines[printer.machinePreset(engine)]
+        val found = material?.presets(engine)?.get(printer.id) ?: ofLine.firstOrNull { it.flavor == engine.text && machine != null && machine in it.compatiblePrinters }?.id
+        found?.let { printer.id to it }
+      }.toMap()
+    }
+    return Plan(line, name, material, entries, profiles, printers.filter { it.id !in profiles.getValue(SlicerId.BAMBU) }.map { it.name })
   }
 
   fun plan(lineId: String): CatalogLinePlan? {
@@ -200,9 +206,11 @@ class Catalog(
     val plan = planOf(data()?.byId?.get(lineId) ?: return null)
     val wanted = request.colors.map { it.lowercase() }.toSet()
     val existing = plan.material
+    val usual = plan.profiles.getValue(SlicerId.BAMBU)
+    val others = (plan.profiles - SlicerId.BAMBU).filterValues { it.isNotEmpty() }
     val material = when {
-      existing == null -> settings.saveMaterial(null, SaveMaterial(plan.materialName, plan.line.type, plan.profiles))!!
-      existing.presets != plan.profiles -> settings.saveMaterial(existing.id, SaveMaterial(existing.name, existing.type, plan.profiles))!!
+      existing == null -> settings.saveMaterial(null, SaveMaterial(plan.materialName, plan.line.type, usual, others))!!
+      existing.presets != usual || existing.enginePresets != others -> settings.saveMaterial(existing.id, SaveMaterial(existing.name, existing.type, usual, others))!!
       else -> existing
     }
     val added = mutableListOf<Color>()

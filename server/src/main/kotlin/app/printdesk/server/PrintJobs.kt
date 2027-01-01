@@ -15,6 +15,7 @@ import app.printdesk.model.ResolveRequest
 import app.printdesk.model.SavePrintJob
 import app.printdesk.model.SavePrintMachine
 import app.printdesk.model.SavePrintStatus
+import app.printdesk.model.SlicerId
 import app.printdesk.model.StatusSource
 import app.printdesk.server.db.PrintJobById
 import app.printdesk.server.db.PrintdeskDb
@@ -41,6 +42,7 @@ class PrintJobs(
   private val q get() = db.printJobQueries
   private val stringMap = MapSerializer(String.serializer(), String.serializer())
   private val adjustmentMap = MapSerializer(String.serializer(), AdjustmentValue.serializer())
+  private val engineMap = MapSerializer(String.serializer(), SlicerId.serializer())
   private val slotList = ListSerializer(PrintJobSlot.serializer())
   private val gramsList = ListSerializer(Double.serializer())
 
@@ -62,7 +64,7 @@ class PrintJobs(
     return saving {
       val project = projects.get(request.projectId) ?: throw InvalidException("the job is for a project that does not exist")
       val version = project.versions.last()
-      val asked = ResolveRequest(request.colorway, request.choices)
+      val asked = ResolveRequest(request.colorway, request.choices, engines = request.engines)
       val resolution = options.resolve(project, asked)
       val included = resolution.jobs.map { it.name }.toSet()
       checkPlates(request, version.jobs.map { it.name }.toSet(), included)
@@ -94,6 +96,8 @@ class PrintJobs(
         created_at = now,
         updated_at = now,
         adjustments_json = Json.encodeToString(adjustmentMap, request.adjustments),
+        // Kept for every plate, chosen or the recipe's, so that the job goes on meaning the same.
+        engines_json = Json.encodeToString(engineMap, plates.associate { (plate, _) -> plate.id to resolution.jobs.first { it.jobId == plate.id }.engine }),
       )
       var number = 1L
       for ((plate, wanted) in plates) {
@@ -195,8 +199,7 @@ class PrintJobs(
   fun printsSeenPrintingOn(machineId: String): List<Pair<String, JobPrint>> =
     q.printsSeenPrintingOn(machineId).executeAsList().mapNotNull { print(it.print_job_id, it.id) }
 
-  private fun print(jobId: String, printId: String) =
-    q.printsOf(jobId).executeAsList().firstOrNull { it.id == printId }?.let { jobId to print(it) }
+  private fun print(jobId: String, printId: String) = get(jobId)?.prints?.firstOrNull { it.id == printId }?.let { jobId to it }
 
   /** As the others, but [step] can answer null to leave the print as it is. */
   fun changeFromMachine(id: String, printId: String, step: (JobPrint) -> JobPrint?): PrintJob? = change(id, printId, step)
@@ -282,13 +285,13 @@ class PrintJobs(
     colorwayName = row.colorway_name,
     choices = Json.decodeFromString(stringMap, row.choices_json),
     slots = Json.decodeFromString(slotList, row.slots_json),
-    prints = q.printsOf(row.id).executeAsList().map(::print),
+    prints = Json.decodeFromString(engineMap, row.engines_json).let { engines -> q.printsOf(row.id).executeAsList().map { print(it, engines[it.plate_id] ?: SlicerId.BAMBU) } },
     createdAtEpochMillis = row.created_at,
     updatedAtEpochMillis = row.updated_at,
     adjustments = Json.decodeFromString(adjustmentMap, row.adjustments_json),
   )
 
-  private fun print(row: PrintsOf) = JobPrint(
+  private fun print(row: PrintsOf, engine: SlicerId) = JobPrint(
     id = row.id,
     code = row.code,
     plateId = row.plate_id,
@@ -308,6 +311,7 @@ class PrintJobs(
     sentAtEpochMillis = row.sent_at,
     startedAtEpochMillis = row.started_at,
     finishedAtEpochMillis = row.finished_at,
+    engine = engine,
   )
 
   companion object {

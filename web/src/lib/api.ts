@@ -51,6 +51,13 @@ export type CatalogLine = Schemas["CatalogLine"];
 export type CatalogLinePlan = Schemas["CatalogLinePlan"];
 export type AddedCatalogColors = Schemas["AddedCatalogColors"];
 
+/** The slicers there are, by the word their presets, recipes and prints have for them (D114). The first is the usual one. */
+export const slicers = [{ id: "bambu", name: "Bambu Studio" }, { id: "orca", name: "OrcaSlicer" }] as const;
+export const BAMBU = slicers[0].id;
+export const slicerName = (id: string) => slicers.find((slicer) => slicer.id === id)?.name ?? id;
+/** Bambu Studio's presets have a place of their own on a printer, material or recipe; those of the others are kept by slicer. */
+type PresetsBySlicer = Record<string, Record<string, string>>;
+
 /** The server said no. `message` is its own explanation, written to be shown as it is. */
 export class ApiFailure extends Error {
   /** `body` is everything the server said, for refusals that carry more than a sentence. */
@@ -135,7 +142,7 @@ export const api = {
   createColor: (color: SaveColor) => json<Color>("POST", `${v1}/colors`, color),
   updateColor: (id: string, color: SaveColor) => json<Color>("PUT", `${v1}/colors/${id}`, color),
   materials: () => json<Material[]>("GET", `${v1}/materials`),
-  saveMaterial: (id: string | null, material: { name: string; type: string; presets: Record<string, string> }) =>
+  saveMaterial: (id: string | null, material: { name: string; type: string; presets: Record<string, string>; enginePresets?: PresetsBySlicer }) =>
     json<Material>(id ? "PUT" : "POST", `${v1}/materials${id ? `/${id}` : ""}`, material),
   // The filament catalog: a public list of makers, their lines and colors, kept by the server (D72).
   catalog: () => json<CatalogStatus>("GET", `${v1}/catalog`),
@@ -147,10 +154,10 @@ export const api = {
   catalogLine: (id: string) => json<CatalogLinePlan>("GET", `${v1}/catalog/lines/${id}`),
   addCatalogColors: (lineId: string, colors: string[]) => json<AddedCatalogColors>("POST", `${v1}/catalog/lines/${lineId}/colors`, { colors }),
   recipes: () => json<Recipe[]>("GET", `${v1}/recipes`),
-  saveRecipe: (id: string | null, recipe: { name: string; presets: Record<string, string> }) =>
+  saveRecipe: (id: string | null, recipe: { name: string; presets: Record<string, string>; engine?: string; enginePresets?: PresetsBySlicer }) =>
     json<Recipe>(id ? "PUT" : "POST", `${v1}/recipes${id ? `/${id}` : ""}`, recipe),
   printers: () => json<Printer[]>("GET", `${v1}/printers`),
-  savePrinter: (id: string | null, printer: { name: string; model: string; machinePreset: string | null }) =>
+  savePrinter: (id: string | null, printer: { name: string; model: string; machinePreset: string | null; enginePresets?: Record<string, string> }) =>
     json<Printer>(id ? "PUT" : "POST", `${v1}/printers${id ? `/${id}` : ""}`, printer),
   // Machines: the physical printers on the network (D96).
   machines: () => json<Machines>("GET", `${v1}/machines`),

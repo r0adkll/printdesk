@@ -4664,6 +4664,15 @@
           "machineSettings": {
             "type": "object",
             "additionalProperties": true
+          },
+          "engines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notNeeded": {
+            "type": "string"
           }
         },
         "required": [
@@ -4674,7 +4683,9 @@
           "needs",
           "appliesTo",
           "notApplicable",
-          "machineSettings"
+          "machineSettings",
+          "engines",
+          "notNeeded"
         ]
       },
       "AdjustmentOutcome": {
@@ -5161,6 +5172,12 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "engines": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -5172,7 +5189,8 @@
           "choices",
           "note",
           "orderRef",
-          "adjustments"
+          "adjustments",
+          "engines"
         ]
       },
       "CreateToken": {
@@ -5754,6 +5772,9 @@
                 "type": "null"
               }
             ]
+          },
+          "engine": {
+            "type": "string"
           }
         },
         "required": [
@@ -5773,7 +5794,8 @@
           "slice",
           "sentAtEpochMillis",
           "startedAtEpochMillis",
-          "finishedAtEpochMillis"
+          "finishedAtEpochMillis",
+          "engine"
         ]
       },
       "JobSeam": {
@@ -6278,13 +6300,23 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "enginePresets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [
           "id",
           "name",
           "type",
-          "presets"
+          "presets",
+          "enginePresets"
         ]
       },
       "Me": {
@@ -6409,12 +6441,23 @@
           "machineSettings": {
             "type": "object",
             "additionalProperties": true
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "outcome",
-          "machineSettings"
+          "machineSettings",
+          "reason"
         ]
       },
       "PackageFilament": {
@@ -6843,13 +6886,20 @@
                 "type": "null"
               }
             ]
+          },
+          "enginePresets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "id",
           "name",
           "model",
-          "machinePreset"
+          "machinePreset",
+          "enginePresets"
         ]
       },
       "PrinterActivity": {
@@ -7173,12 +7223,26 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "engine": {
+            "type": "string"
+          },
+          "enginePresets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [
           "id",
           "name",
-          "presets"
+          "presets",
+          "engine",
+          "enginePresets"
         ]
       },
       "ReportSlice": {
@@ -7278,12 +7342,19 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "engines": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "colorway",
           "choices",
-          "printers"
+          "printers",
+          "engines"
         ]
       },
       "ResolvedFilament": {
@@ -7373,6 +7444,9 @@
             "items": {
               "$ref": "#/components/schemas/ResolvedFilament"
             }
+          },
+          "engine": {
+            "type": "string"
           }
         },
         "required": [
@@ -7382,7 +7456,8 @@
           "recipe",
           "machine",
           "process",
-          "filaments"
+          "filaments",
+          "engine"
         ]
       },
       "ResolvedSlot": {
@@ -7559,12 +7634,29 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "enginePresets": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "name",
           "type",
-          "presets"
+          "presets",
+          "enginePresets"
         ]
       },
       "SaveOptions": {
@@ -7716,12 +7808,26 @@
                 "type": "null"
               }
             ]
+          },
+          "enginePresets": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "name",
           "model",
-          "machinePreset"
+          "machinePreset",
+          "enginePresets"
         ]
       },
       "SaveProjectName": {
@@ -7760,11 +7866,39 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enginePresets": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "name",
-          "presets"
+          "presets",
+          "engine",
+          "enginePresets"
         ]
       },
       "SavedPreset": {

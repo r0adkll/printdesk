@@ -13,6 +13,7 @@ value class SlicerId(val text: String) {
   /** What people call it. */
   val label: String get() = when (this) {
     BAMBU -> "Bambu Studio"
+    ORCA -> "OrcaSlicer"
     else -> text
   }
 
@@ -20,5 +21,9 @@ value class SlicerId(val text: String) {
 
   companion object {
     val BAMBU = SlicerId("bambu")
+    val ORCA = SlicerId("orca")
+
+    /** Every slicer Printdesk knows, the usual one first. */
+    val all = listOf(BAMBU, ORCA)
   }
 }

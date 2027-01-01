@@ -11,7 +11,7 @@ data class Preset(
   val id: String,
   val kind: PresetKind,
   val name: String,
-  /** Which slicer family the document is for, e.g. "bambu". */
+  /** The slicer the document is for, as [SlicerId] has it. */
   val flavor: String,
   val latestVersion: Int,
   /** The slicer release whose system presets the latest version was flattened against. */
@@ -59,24 +59,77 @@ data class SavedPreset(
 )
 
 @Serializable
-data class Printer(val id: String, val name: String, val model: String, val machinePreset: String? = null)
+data class Printer(
+  val id: String,
+  val name: String,
+  val model: String,
+  /** The machine preset Bambu Studio slices with. */
+  val machinePreset: String? = null,
+  /** The one each other slicer slices with (D114). See [machinePreset]. */
+  val enginePresets: Map<SlicerId, String> = emptyMap(),
+)
+
+/** The machine preset [engine] slices with for this printer. */
+fun Printer.machinePreset(engine: SlicerId): String? = if (engine == SlicerId.BAMBU) machinePreset else enginePresets[engine]
 
 @Serializable
-data class SavePrinter(val name: String, val model: String, val machinePreset: String? = null)
+data class SavePrinter(
+  val name: String,
+  val model: String,
+  val machinePreset: String? = null,
+  /** Left out by an app from before there was a choice of slicer, and then they stay as they are. */
+  val enginePresets: Map<SlicerId, String>? = null,
+)
 
 /** A filament that is stocked, with the tuned filament preset for each printer it may run on. */
 @Serializable
-data class Material(val id: String, val name: String, val type: String, val presets: Map<String, String> = emptyMap())
+data class Material(
+  val id: String,
+  val name: String,
+  val type: String,
+  /** Bambu Studio's filament presets, by printer. */
+  val presets: Map<String, String> = emptyMap(),
+  /** Those of the other slicers, each by printer (D114). */
+  val enginePresets: Map<SlicerId, Map<String, String>> = emptyMap(),
+)
+
+/** [engine]'s filament presets for this material, by printer. */
+fun Material.presets(engine: SlicerId): Map<String, String> = if (engine == SlicerId.BAMBU) presets else enginePresets[engine].orEmpty()
 
 @Serializable
-data class SaveMaterial(val name: String, val type: String, val presets: Map<String, String> = emptyMap())
+data class SaveMaterial(
+  val name: String,
+  val type: String,
+  val presets: Map<String, String> = emptyMap(),
+  /** Left out, they stay as they are. */
+  val enginePresets: Map<SlicerId, Map<String, String>>? = null,
+)
 
 /** Process settings for a kind of job, with the process preset for each printer. */
 @Serializable
-data class Recipe(val id: String, val name: String, val presets: Map<String, String> = emptyMap())
+data class Recipe(
+  val id: String,
+  val name: String,
+  /** Bambu Studio's process presets, by printer. */
+  val presets: Map<String, String> = emptyMap(),
+  /** The slicer its plates are sliced with, unless a job says otherwise (D114). */
+  val engine: SlicerId = SlicerId.BAMBU,
+  /** The process presets of the other slicers, each by printer. Kept while another slicer is chosen. */
+  val enginePresets: Map<SlicerId, Map<String, String>> = emptyMap(),
+)
+
+/** [engine]'s process presets for this recipe, by printer. */
+fun Recipe.presets(engine: SlicerId): Map<String, String> = if (engine == SlicerId.BAMBU) presets else enginePresets[engine].orEmpty()
 
 @Serializable
-data class SaveRecipe(val name: String, val presets: Map<String, String> = emptyMap())
+data class SaveRecipe(
+  val name: String,
+  val presets: Map<String, String> = emptyMap(),
+  /** Left out, it stays as it is, and is Bambu Studio for a new recipe. */
+  val engine: SlicerId? = null,
+  /** Left out, they stay as they are. */
+  val enginePresets: Map<SlicerId, Map<String, String>>? = null,
+)
 
 /** Which recipe each job of a project prints with, by job name. */
 @Serializable

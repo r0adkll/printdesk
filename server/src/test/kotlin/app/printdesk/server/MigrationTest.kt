@@ -8,6 +8,7 @@ import app.printdesk.model.JobChoice
 import app.printdesk.model.JobSeam
 import app.printdesk.model.OptionKind
 import app.printdesk.model.PlateCopies
+import app.printdesk.model.PresetKind
 import app.printdesk.model.PrintSlice
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.ReportSlice
@@ -15,8 +16,11 @@ import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveMaterial
 import app.printdesk.model.SaveOptions
+import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
+import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SeamCorner
+import app.printdesk.model.SlicerId
 import app.printdesk.model.SlotChoice
 import app.printdesk.status.SaveMachine
 import app.printdesk.status.TestMachine
@@ -30,12 +34,15 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 class MigrationTest {
   /** Puts the color table back the way the first release made it, with its data, and marks the database as that release's. */
   private fun backToFirstRelease(dir: File) {
     DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
       connection.createStatement().use { statement ->
+        statement.backToOneSlicer()
         statement.executeUpdate("ALTER TABLE color RENAME TO color_now")
         statement.executeUpdate("CREATE TABLE color (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, hex TEXT NOT NULL, material_id TEXT REFERENCES material(id), created_at INTEGER NOT NULL)")
         statement.executeUpdate("INSERT INTO color SELECT id, name, hex, material_id, created_at FROM color_now")
@@ -48,6 +55,21 @@ class MigrationTest {
         statement.executeUpdate("PRAGMA user_version = 1")
       }
     }
+  }
+
+  /** What there was before a printer could have presets for more than one slicer. */
+  private fun Statement.backToOneSlicer() {
+    executeUpdate("ALTER TABLE printer ADD COLUMN machine_preset TEXT REFERENCES preset(id)")
+    executeUpdate("UPDATE printer SET machine_preset = (SELECT preset_id FROM printer_preset WHERE printer_id = printer.id AND flavor = 'bambu')")
+    executeUpdate("DROP TABLE printer_preset")
+    for (owner in listOf("material", "recipe")) {
+      executeUpdate("ALTER TABLE ${owner}_preset RENAME TO preset_now")
+      executeUpdate("CREATE TABLE ${owner}_preset (${owner}_id TEXT NOT NULL REFERENCES $owner(id), printer_id TEXT NOT NULL REFERENCES printer(id), preset_id TEXT NOT NULL REFERENCES preset(id), PRIMARY KEY (${owner}_id, printer_id))")
+      executeUpdate("INSERT INTO ${owner}_preset SELECT ${owner}_id, printer_id, preset_id FROM preset_now WHERE flavor = 'bambu'")
+      executeUpdate("DROP TABLE preset_now")
+    }
+    executeUpdate("ALTER TABLE recipe DROP COLUMN engine")
+    executeUpdate("ALTER TABLE print_job DROP COLUMN engines_json")
   }
 
   /** The tables of jobs, which every database older than them lacks. */
@@ -93,6 +115,7 @@ class MigrationTest {
       before.close()
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
+          it.backToOneSlicer()
           it.executeUpdate("DROP TABLE machine")
           it.executeUpdate("DROP TABLE job_seam")
           it.executeUpdate("ALTER TABLE project DROP COLUMN position")
@@ -136,6 +159,7 @@ class MigrationTest {
         before.close()
         DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
           connection.createStatement().use {
+            it.backToOneSlicer()
             it.executeUpdate("ALTER TABLE machine DROP COLUMN issuer_verified")
             it.executeUpdate("DROP TABLE job_seam")
             it.executeUpdate("ALTER TABLE project DROP COLUMN position")
@@ -171,6 +195,7 @@ class MigrationTest {
       before.close()
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
+          it.backToOneSlicer()
           it.executeUpdate("DROP TABLE job_seam")
           it.executeUpdate("ALTER TABLE project DROP COLUMN position")
           it.executeUpdate("DROP TABLE template_shapes")
@@ -210,6 +235,7 @@ class MigrationTest {
       before.close()
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
+          it.backToOneSlicer()
           it.executeUpdate("ALTER TABLE project DROP COLUMN position")
           it.dropJobs()
           it.executeUpdate("PRAGMA user_version = 5")
@@ -241,6 +267,7 @@ class MigrationTest {
       before.close()
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
+          it.backToOneSlicer()
           it.dropJobs()
           it.executeUpdate("PRAGMA user_version = 6")
         }
@@ -277,6 +304,7 @@ class MigrationTest {
       before.close()
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
+          it.backToOneSlicer()
           it.executeUpdate("ALTER TABLE print_job DROP COLUMN adjustments_json")
           it.executeUpdate("PRAGMA user_version = 7")
         }
@@ -288,6 +316,50 @@ class MigrationTest {
         assertEquals(emptyMap(), upgraded.printJobs.get(job.id)!!.adjustments)
         val off = mapOf("route-layer-starts" to AdjustmentValue.OFF)
         assertEquals(off, upgraded.printJobs.get(upgraded.printJobs.create(request.copy(adjustments = off)).id)!!.adjustments)
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `all there was before a second slicer is for Bambu Studio, and another slicer's presets then go beside it`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      fun preset(graph: ServerGraph, kind: PresetKind, flavor: String) =
+        graph.settings.savePreset(SavePreset(kind, "One name", flavor, "1", JsonObject(emptyMap()), JsonObject(mapOf("name" to JsonPrimitive("One name"))))).preset.id
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S", preset(before, PresetKind.MACHINE, "bambu")))!!
+      val bare = before.settings.savePrinter(null, SavePrinter("X1C", "Bambu Lab X1C"))!!
+      val pla = before.settings.saveMaterial(null, SaveMaterial("PLA", "PLA", mapOf(p1s.id to preset(before, PresetKind.FILAMENT, "bambu"))))!!
+      val recipe = before.settings.saveRecipe(null, SaveRecipe("Case", mapOf(p1s.id to preset(before, PresetKind.PROCESS, "bambu"))))!!
+      val project = before.projects.confirm(before.imports.create("a.3mf", BareMeshUpload.bytes).id, ConfirmImport("Thing", listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
+      val color = before.options.createColor(SaveColor("Black", "#000000", pla.id))
+      before.options.saveOptions(project, SaveOptions(listOf(ProjectOption("Main", OptionKind.COLOR, slot = "Main", allowedColors = listOf(color.id), defaultColor = color.id))))
+      val job = before.printJobs.create(CreatePrintJob(project.id, "First", 1, listOf(PlateCopies("Plate", listOf(CopiesOn(1, printerId = p1s.id))))))
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.backToOneSlicer()
+          it.executeUpdate("PRAGMA user_version = 8")
+        }
+      }
+
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        val settings = upgraded.settings
+        assertEquals(listOf(p1s, bare), settings.printers())
+        assertEquals(pla, settings.material(pla.id))
+        assertEquals(recipe, settings.recipe(recipe.id))
+        assertEquals(SlicerId.BAMBU, settings.recipe(recipe.id)!!.engine)
+        assertEquals(job, upgraded.printJobs.get(job.id))
+
+        val orca = mapOf(SlicerId.ORCA to preset(upgraded, PresetKind.MACHINE, "orca"))
+        assertEquals(p1s.copy(enginePresets = orca), settings.savePrinter(p1s.id, SavePrinter("P1S", "Bambu Lab P1S", p1s.machinePreset, orca)))
+        val process = mapOf(SlicerId.ORCA to mapOf(p1s.id to preset(upgraded, PresetKind.PROCESS, "orca")))
+        assertEquals(recipe.copy(engine = SlicerId.ORCA, enginePresets = process), settings.saveRecipe(recipe.id, SaveRecipe("Case", recipe.presets, SlicerId.ORCA, process)))
       } finally {
         upgraded.close()
       }

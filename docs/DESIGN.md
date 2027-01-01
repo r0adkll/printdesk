@@ -1623,3 +1623,62 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     counted), when it uses no filament, or when it weighs less than a third of
     an earlier slice of the same plate with the same presets. Colors change how
     much is purged, so the last is only for gross faults.
+
+- **D114. OrcaSlicer is the second slicer, chosen on a recipe** (2027-01-01).
+  Carries out D5 on the engines of D113. Nothing changes for a recipe that
+  stays with Bambu Studio, which is what every recipe starts with.
+  - A recipe says which slicer its plates are sliced with. A job can say
+    another for a plate; that is kept with the job like its options, and
+    Duplicate takes it along. Each print records its slicer when the job is
+    made, so changing the recipe later does not change a job.
+  - OrcaSlicer has its own presets, and they are not exchanged for Bambu
+    Studio's: the two disagree on names, keys and defaults. Every preset has a
+    flavor, `bambu` or `orca`, and a name is unique within its kind and flavor.
+    A printer has a machine preset of each slicer, a material a filament preset
+    for each printer and slicer, a recipe a process preset likewise. Everything
+    for one plate comes from one slicer, and what is missing is said with the
+    slicer's name.
+  - In the API, Bambu Studio's stay where they were (`machinePreset`,
+    `presets`), and the others are in `enginePresets`, by slicer. A save that
+    leaves that out changes nothing in it, so an app from before this does not
+    undo the choice. Schema 9 (`8.sqm`); every row there was is Bambu Studio's.
+  - OrcaSlicer ships its built-in presets, since 2.5, as one binary file for
+    each vendor (`.opc`), and keeps those of the vendors a person installed in
+    its data folder. Printdesk reads that file itself. The other way is to have
+    OrcaSlicer export them (`--export-settings`): a process start for each
+    preset, thousands of them, no list of names, and values with no record of
+    which were set and which inherited. The reader takes the one form
+    it knows and checks size, checksum and that it ends where it should; on
+    anything else it says that this OrcaSlicer is newer than Printdesk, and
+    nothing is guessed. Against OrcaSlicer 2.5.5's own export every machine and
+    process preset was the same, and filaments differed only in how often
+    OrcaSlicer repeats a value for each kind of extruder. Folders of JSON files,
+    from older versions or an update over the network, are read too.
+  - Its data folder has a folder of own presets for each account ever used, of
+    several kinds. The one whose presets were changed last is taken.
+  - The Presets screen shows one slicer at a time. A printer on the server
+    without a preset of that slicer is listed as such, and is given one there,
+    with those for its model first, rather than a second printer being made.
+    `printdesk-cli presets` takes `--from orca`.
+  - `OrcaSlicerCli` gives OrcaSlicer a data folder of its own beside the job,
+    so it never reads or writes the person's. Presets go in with the name of
+    the built-in one they came from where this OrcaSlicer has that; it then
+    notes itself what differs (as D86 has it for Bambu Studio). Otherwise they
+    go in whole, without it. Settings that it names otherwise or takes in
+    another form are translated, and the size of the print head is the same in
+    the job file as in the printer's preset, as it refuses the file otherwise.
+  - It cannot place parts again. Asked to, it fails on plates that Bambu Studio
+    arranges. So a plate that does not fit as laid out fails, and the message
+    says to use Bambu Studio for it or to lay it out for that printer.
+  - An adjustment (D112) says which slicers it is for. Routing layer starts is
+    for Bambu Studio; OrcaSlicer's printer presets already have it. Where the
+    chosen one has it off, the adjustment applies there too.
+  - Colors and filament ids are in the sliced file, because the slicer is given
+    them. What its file still lacks beside Bambu Studio's: the count of pauses,
+    which filaments are loaded from the start, and the list of cuts. Its
+    project settings have filament ids of its own making, while the plate's
+    have Bambu's. The printer's model id is empty in both. None of it is added
+    afterwards: a sliced file is not rewritten (D87). No file of OrcaSlicer's
+    has been printed yet through Bambu Connect.
+  - On the insert that led to this, in TPU on a P1S: OrcaSlicer 29059 s and
+    103.72 g; Bambu Studio with the adjustment 29642 s and 104.88 g.

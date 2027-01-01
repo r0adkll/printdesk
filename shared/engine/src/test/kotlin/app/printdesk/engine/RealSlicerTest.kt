@@ -23,6 +23,7 @@ class RealSlicerTest {
     val install = SlicerInstall(binary, File(binary.parentFile.parentFile, "Resources/profiles"), null)
     val engine = when (id) {
       SlicerId.BAMBU -> BambuStudioCli(install)
+      SlicerId.ORCA -> OrcaSlicerCli(install)
       else -> error("there is no engine for $id")
     }
     val job = insertPlate.copy(

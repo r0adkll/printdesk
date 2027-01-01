@@ -21,6 +21,9 @@ import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SavedPreset
+import app.printdesk.model.SlicerId
+import app.printdesk.model.machinePreset
+import app.printdesk.model.presets
 import app.printdesk.model.Slot
 import app.printdesk.server.db.PrintdeskDb
 import java.util.UUID
@@ -96,32 +99,49 @@ class Settings(
       )
     }
 
-  private fun requirePreset(id: String, kind: PresetKind, what: String): Preset {
+  private fun requirePreset(id: String, kind: PresetKind, engine: SlicerId, what: String): Preset {
     val preset = preset(id) ?: throw InvalidException("$what names a preset that does not exist")
     if (preset.kind != kind) {
       throw InvalidException("$what needs a ${kind.name.lowercase()} preset, but '${preset.name}' is a ${preset.kind.name.lowercase()} preset")
     }
+    if (preset.flavor != engine.text) throw InvalidException("$what needs a preset of ${engine.label}'s, but '${preset.name}' is one of ${SlicerId(preset.flavor).label}'s")
     return preset
+  }
+
+  /** Refuses a slicer there is no such thing as. */
+  fun requireEngine(engine: SlicerId) {
+    if (engine !in SlicerId.all) throw InvalidException("there is no slicer '$engine'")
+  }
+
+  /** Refuses presets of slicers there are not, and Bambu Studio's, which have a place of their own. */
+  private fun <T> Map<SlicerId, T>.checked(): Map<SlicerId, T> = onEach { (engine, _) ->
+    requireEngine(engine)
+    if (engine == SlicerId.BAMBU) throw InvalidException("the presets of ${engine.label} do not go with those of the other slicers")
   }
 
   // Printers
 
-  fun printers(): List<Printer> = q.printers().executeAsList().map { Printer(it.id, it.name, it.model, it.machine_preset) }
+  fun printers(): List<Printer> = q.printers().executeAsList().map { printer(it.id)!! }
 
-  fun printer(id: String): Printer? = q.printerById(id).executeAsOneOrNull()?.let { Printer(it.id, it.name, it.model, it.machine_preset) }
+  fun printer(id: String): Printer? = q.printerById(id).executeAsOneOrNull()?.let { row ->
+    val presets = q.printerPresets(id).executeAsList().associate { SlicerId(it.flavor) to it.preset_id }
+    Printer(row.id, row.name, row.model, presets[SlicerId.BAMBU], presets - SlicerId.BAMBU)
+  }
 
   fun savePrinter(id: String?, request: SavePrinter): Printer? {
-    if (id != null && printer(id) == null) return null
+    val before = id?.let { printer(it) ?: return null }
     val name = request.name.trim()
     if (name.isEmpty()) throw InvalidException("a printer needs a name")
     if (request.model.isBlank()) throw InvalidException("a printer needs a model")
     q.printerByName(name).executeAsOneOrNull()?.takeIf { it.id != id }?.let { throw InvalidException("there is already a printer named '$name'") }
-    request.machinePreset?.let { requirePreset(it, PresetKind.MACHINE, "printer '$name'") }
+    val presets = request.enginePresets?.checked() ?: before?.enginePresets.orEmpty()
+    val all = presets + listOfNotNull(request.machinePreset?.let { SlicerId.BAMBU to it })
+    for ((engine, preset) in all) requirePreset(preset, PresetKind.MACHINE, engine, "printer '$name'")
     val printerId = id ?: newId()
-    if (id == null) {
-      q.insertPrinter(printerId, name, request.model.trim(), request.machinePreset, clock())
-    } else {
-      q.updatePrinter(name, request.model.trim(), request.machinePreset, printerId)
+    db.transaction {
+      if (id == null) q.insertPrinter(printerId, name, request.model.trim(), clock()) else q.updatePrinter(name, request.model.trim(), printerId)
+      q.clearPrinterPresets(printerId)
+      for ((engine, preset) in all) q.insertPrinterPreset(printerId, engine.text, preset)
     }
     return printer(printerId)
   }
@@ -142,6 +162,7 @@ class Settings(
       }
       q.deleteMaterialPresetsOfPrinter(id)
       q.deleteRecipePresetsOfPrinter(id)
+      q.clearPrinterPresets(id)
       q.deletePrinter(id)
     }
     return true
@@ -177,10 +198,10 @@ class Settings(
     return true
   }
 
-  private fun checkAssignments(presets: Map<String, String>, kind: PresetKind, what: String) {
-    for ((printerId, presetId) in presets) {
+  private fun checkAssignments(all: Map<SlicerId, Map<String, String>>, kind: PresetKind, what: String) {
+    for ((engine, presets) in all) for ((printerId, presetId) in presets) {
       val printer = printer(printerId) ?: throw InvalidException("$what has a preset for a printer that does not exist")
-      requirePreset(presetId, kind, "$what on ${printer.name}")
+      requirePreset(presetId, kind, engine, "$what on ${printer.name}")
     }
   }
 
@@ -189,21 +210,23 @@ class Settings(
   fun materials(): List<Material> = q.materials().executeAsList().map { material(it.id)!! }
 
   fun material(id: String): Material? = q.materialById(id).executeAsOneOrNull()?.let { row ->
-    Material(row.id, row.name, row.type, q.materialPresets(id).executeAsList().associate { it.printer_id to it.preset_id })
+    val presets = q.materialPresets(id).executeAsList().groupBy({ SlicerId(it.flavor) }, { it.printer_id to it.preset_id }).mapValues { it.value.toMap() }
+    Material(row.id, row.name, row.type, presets[SlicerId.BAMBU].orEmpty(), presets - SlicerId.BAMBU)
   }
 
   fun saveMaterial(id: String?, request: SaveMaterial): Material? {
-    if (id != null && material(id) == null) return null
+    val before = id?.let { material(it) ?: return null }
     val name = request.name.trim()
     if (name.isEmpty()) throw InvalidException("a material needs a name")
     if (request.type.isBlank()) throw InvalidException("a material needs a type, such as PLA")
     q.materialByName(name).executeAsOneOrNull()?.takeIf { it.id != id }?.let { throw InvalidException("there is already a material named '$name'") }
-    checkAssignments(request.presets, PresetKind.FILAMENT, "material '$name'")
+    val presets = (request.enginePresets?.checked() ?: before?.enginePresets.orEmpty()) + (SlicerId.BAMBU to request.presets)
+    checkAssignments(presets, PresetKind.FILAMENT, "material '$name'")
     val materialId = id ?: newId()
     db.transaction {
       if (id == null) q.insertMaterial(materialId, name, request.type.trim(), clock()) else q.updateMaterial(name, request.type.trim(), materialId)
       q.clearMaterialPresets(materialId)
-      for ((printerId, presetId) in request.presets) q.insertMaterialPreset(materialId, printerId, presetId)
+      for ((engine, chosen) in presets) for ((printerId, presetId) in chosen) q.insertMaterialPreset(materialId, printerId, engine.text, presetId)
     }
     return material(materialId)
   }
@@ -213,20 +236,24 @@ class Settings(
   fun recipes(): List<Recipe> = q.recipes().executeAsList().map { recipe(it.id)!! }
 
   fun recipe(id: String): Recipe? = q.recipeById(id).executeAsOneOrNull()?.let { row ->
-    Recipe(row.id, row.name, q.recipePresets(id).executeAsList().associate { it.printer_id to it.preset_id })
+    val presets = q.recipePresets(id).executeAsList().groupBy({ SlicerId(it.flavor) }, { it.printer_id to it.preset_id }).mapValues { it.value.toMap() }
+    Recipe(row.id, row.name, presets[SlicerId.BAMBU].orEmpty(), SlicerId(row.engine), presets - SlicerId.BAMBU)
   }
 
   fun saveRecipe(id: String?, request: SaveRecipe): Recipe? {
-    if (id != null && recipe(id) == null) return null
+    val before = id?.let { recipe(it) ?: return null }
     val name = request.name.trim()
     if (name.isEmpty()) throw InvalidException("a recipe needs a name")
     q.recipeByName(name).executeAsOneOrNull()?.takeIf { it.id != id }?.let { throw InvalidException("there is already a recipe named '$name'") }
-    checkAssignments(request.presets, PresetKind.PROCESS, "recipe '$name'")
+    val engine = request.engine ?: before?.engine ?: SlicerId.BAMBU
+    requireEngine(engine)
+    val presets = (request.enginePresets?.checked() ?: before?.enginePresets.orEmpty()) + (SlicerId.BAMBU to request.presets)
+    checkAssignments(presets, PresetKind.PROCESS, "recipe '$name'")
     val recipeId = id ?: newId()
     db.transaction {
-      if (id == null) q.insertRecipe(recipeId, name, clock()) else q.updateRecipe(name, recipeId)
+      if (id == null) q.insertRecipe(recipeId, name, engine.text, clock()) else q.updateRecipe(name, engine.text, recipeId)
       q.clearRecipePresets(recipeId)
-      for ((printerId, presetId) in request.presets) q.insertRecipePreset(recipeId, printerId, presetId)
+      for ((of, chosen) in presets) for ((printerId, presetId) in chosen) q.insertRecipePreset(recipeId, printerId, of.text, presetId)
     }
     return recipe(recipeId)
   }
@@ -251,8 +278,8 @@ class Settings(
 
   /**
    * The exact settings [job] would be sliced with: a printer, its machine preset, the recipe's
-   * process preset for that printer, and each used slot's material preset for it. Anything missing
-   * is added to [problems] and left null, so a caller sees the whole picture at once.
+   * process preset for that printer, and each used slot's material preset for it, all of the same
+   * slicer: the [requestedEngine], or else the recipe's. Anything missing is added to [problems] and left null, so a caller sees the whole picture at once.
    */
   fun resolveJob(
     projectId: String,
@@ -260,9 +287,11 @@ class Settings(
     slots: List<Slot>,
     colorBySlotId: Map<String, Color?>,
     requestedPrinter: String?,
+    requestedEngine: SlicerId?,
     problems: MutableList<String>,
   ): ResolvedJob {
     val recipe = jobRecipesOf(projectId)[job.name]?.let(::recipe)
+    val engine = requestedEngine ?: recipe?.engine ?: SlicerId.BAMBU
     val usedSlots = slots.filter { slot -> job.parts.any { it.slotId == slot.id } }
     val materials = usedSlots.associate { slot -> slot.id to colorBySlotId[slot.id]?.materialId?.let(::material) }
 
@@ -272,12 +301,15 @@ class Settings(
       if (materials[slot.id] == null) problems += "color '${color.name}' has no material, so slot '${slot.name}' cannot be printed"
     }
 
+    // Said only of a slicer that is not the usual one.
+    val whose = if (engine == SlicerId.BAMBU) "" else "${engine.label} "
+
     /** Why [printer] cannot print this job, or empty when it can. */
     fun gaps(printer: Printer): List<String> = buildList {
-      if (printer.machinePreset == null) add("${printer.name} has no machine preset")
-      if (recipe != null && printer.id !in recipe.presets) add("recipe '${recipe.name}' has no process preset for ${printer.name}")
+      if (printer.machinePreset(engine) == null) add("${printer.name} has no ${whose}machine preset")
+      if (recipe != null && printer.id !in recipe.presets(engine)) add("recipe '${recipe.name}' has no ${whose}process preset for ${printer.name}")
       for (material in materials.values.filterNotNull().distinctBy { it.id }) {
-        if (printer.id !in material.presets) add("material '${material.name}' has no profile for ${printer.name}")
+        if (printer.id !in material.presets(engine)) add("material '${material.name}' has no ${whose}profile for ${printer.name}")
       }
     }
 
@@ -291,7 +323,7 @@ class Settings(
         ?: null.also {
           // Only worth explaining when the job itself is set up; otherwise the messages above already say what to fix.
           if (recipe != null && materials.values.none { m -> m == null }) {
-            problems += "no printer can print plate '${job.name}': " + all.joinToString("; ") { gaps(it).first() }
+            problems += "no printer can print plate '${job.name}': " + all.joinToString("; ") { gaps(it).let { gaps -> if (engine == SlicerId.BAMBU) gaps.first() else gaps.joinToString(" and ") } }
           }
         }
     }
@@ -302,12 +334,13 @@ class Settings(
       name = job.name,
       printer = printer,
       recipe = recipe?.name,
-      machine = ref(printer?.machinePreset),
-      process = ref(printer?.let { recipe?.presets?.get(it.id) }),
+      machine = ref(printer?.machinePreset(engine)),
+      process = ref(printer?.let { recipe?.presets(engine)?.get(it.id) }),
       filaments = usedSlots.map { slot ->
         val material = materials[slot.id]
-        ResolvedFilament(slot.id, material?.name, ref(printer?.let { material?.presets?.get(it.id) }))
+        ResolvedFilament(slot.id, material?.name, ref(printer?.let { material?.presets(engine)?.get(it.id) }))
       },
+      engine = engine,
     )
   }
 }
