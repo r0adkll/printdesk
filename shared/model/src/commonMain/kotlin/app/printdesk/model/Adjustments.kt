@@ -46,10 +46,18 @@ data class Adjustment(
   val notApplicable: String,
   /** What it sets in the printer's settings when on. */
   val machineSettings: JsonObject,
+  /** The slicers it is for. With another one it is still applied where the printer's preset does not have what it sets. */
+  val engines: List<SlicerId> = listOf(SlicerId.BAMBU),
+  /** Why it does nothing with another slicer whose printer preset has what it sets. */
+  val notNeeded: String = "",
 )
 
-/** Whether this does anything for a plate with these process settings, every inherited one filled in. */
-fun Adjustment.isFor(process: JsonObject): Boolean = process[needs.key].text() == needs.value
+/** Why this does nothing for a plate sliced by [engine] with these [process] and [machine] settings, every inherited one filled in. Null when it does something. */
+fun Adjustment.idle(engine: SlicerId, process: JsonObject, machine: JsonObject): String? = when {
+  process[needs.key].text() != needs.value -> notApplicable
+  engine !in engines && machineSettings.all { (key, value) -> machine[key].text() == value.text() } -> notNeeded
+  else -> null
+}
 
 /** A setting's own value, or that of its first nozzle where there is one for each. */
 private fun JsonElement?.text(): String? = when (this) {
@@ -67,6 +75,8 @@ data class PackageAdjustment(
   val outcome: AdjustmentOutcome,
   /** To be laid over the machine preset before the slicer gets it. Empty unless applied. */
   val machineSettings: JsonObject = JsonObject(emptyMap()),
+  /** Why it does nothing here, when it is not applicable. */
+  val reason: String? = null,
 )
 
 /** Every adjustment there is. This is the only list: the server sends it to the apps. */
@@ -83,13 +93,22 @@ object Adjustments {
       appliesTo = "plates whose recipe avoids crossing walls",
       notApplicable = "Avoid crossing walls is off in this recipe",
       machineSettings = JsonObject(mapOf("farthest_point_timelapse" to JsonPrimitive("1"))),
+      engines = listOf(SlicerId.BAMBU),
+      notNeeded = "Not needed: Orca's printer presets already do this",
     ),
   )
 
-  /** What becomes of each for a plate with these [process] settings, as [chosen] by its id or else by default. */
-  fun settle(process: JsonObject, chosen: Map<String, AdjustmentValue> = emptyMap(), from: List<Adjustment> = all): List<PackageAdjustment> = from.map { each ->
+  /** What becomes of each for a plate sliced by [engine] with these [process] and [machine] settings, as [chosen] by its id or else by default. */
+  fun settle(
+    process: JsonObject,
+    machine: JsonObject,
+    engine: SlicerId,
+    chosen: Map<String, AdjustmentValue> = emptyMap(),
+    from: List<Adjustment> = all,
+  ): List<PackageAdjustment> = from.map { each ->
+    val idle = each.idle(engine, process, machine)
     when {
-      !each.isFor(process) -> PackageAdjustment(each.id, AdjustmentOutcome.NOT_APPLICABLE)
+      idle != null -> PackageAdjustment(each.id, AdjustmentOutcome.NOT_APPLICABLE, reason = idle)
       (chosen[each.id] ?: each.default) == AdjustmentValue.ON -> PackageAdjustment(each.id, AdjustmentOutcome.APPLIED, each.machineSettings)
       else -> PackageAdjustment(each.id, AdjustmentOutcome.OFF)
     }

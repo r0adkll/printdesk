@@ -40,8 +40,11 @@ abstract class CommandLineSlicer(protected val install: SlicerInstall, private v
   /** What went wrong in a run that gave no sliced file, in words for a person. */
   protected abstract fun reason(exit: Int, error: String?, log: File): String
 
-  /** What to add to [reason] when the plate could not be sliced. */
-  protected open fun advice(reason: String): String = ""
+  /** What to add to [reason], for the person whose plate it is. */
+  protected open fun advice(exit: Int, job: JobPackage): String = ""
+
+  /** Called when the slicer has run for the last time, whether or not it made anything. */
+  protected open fun finished(workDir: File) {}
 
   final override fun slice(job: JobPackage, source: SliceSource, workDir: File): SlicedJob {
     workDir.mkdirs()
@@ -49,6 +52,7 @@ abstract class CommandLineSlicer(protected val install: SlicerInstall, private v
     val presets = writePresets(job, source, workDir)
     val output = File(workDir, "${safeFileName(job.jobName).ifEmpty { "plate" }}.gcode.3mf")
 
+    /** Null when it worked, and else why not. */
     fun attempt(arrange: Boolean): String? {
       SliceReport.file(workDir).delete()
       output.delete()
@@ -67,15 +71,19 @@ abstract class CommandLineSlicer(protected val install: SlicerInstall, private v
       val exit = runner.run(command, log)
       val report = SliceReport.read(workDir)
       val code = report?.code ?: exit
-      return if (code == 0 && output.isFile) null else reason(exit, report?.error, log)
+      return if (code == 0 && output.isFile) null else reason(exit, report?.error, log) + advice(exit, job)
     }
 
     // A plate laid out for one printer does not always fit another. The layout the file came with
     // is tried first, because someone chose it; only if that fails is the slicer asked to place
     // the parts itself.
-    val error = attempt(arrange = false)
-    val rearranged = error != null && arranging == Arranging.ON_FAILURE && attempt(arrange = true) == null
-    if (error != null && !rearranged) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: $error${advice(error)}")
+    val (error, rearranged) = try {
+      val error = attempt(arrange = false)
+      error to (error != null && arranging == Arranging.ON_FAILURE && attempt(arrange = true) == null)
+    } finally {
+      finished(workDir)
+    }
+    if (error != null && !rearranged) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: $error")
 
     val made = SliceOutput.read(output, job.plateIndex) ?: throw SliceFailed("${job.jobName} was sliced but the slicer's result could not be read")
     requireWhole(job, made, SliceOutput.expectedObjects(input, job.plateIndex))
@@ -87,6 +95,7 @@ abstract class CommandLineSlicer(protected val install: SlicerInstall, private v
   }
 
   /** Writes one preset file: the preset with everything it inherits filled in, and [change] made to it. */
-  protected fun write(file: File, source: SliceSource, ref: PresetRef, change: (JsonObject) -> JsonObject = { it }): File =
-    file.apply { writeText(Json.encodeToString(JsonObject.serializer(), change(source.flattenedPreset(ref)))) }
+  protected fun write(file: File, source: SliceSource, ref: PresetRef, change: (JsonObject) -> JsonObject = { it }): File = write(file, change(source.flattenedPreset(ref)))
+
+  protected fun write(file: File, settings: JsonObject): File = file.apply { writeText(Json.encodeToString(JsonObject.serializer(), settings)) }
 }

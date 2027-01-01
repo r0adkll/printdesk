@@ -56,6 +56,12 @@ import app.printdesk.desktop.matches
 import app.printdesk.model.Colorway
 import app.printdesk.model.OptionKind
 import app.printdesk.model.Project
+import app.printdesk.model.PresetKind
+import app.printdesk.model.Recipe
+import app.printdesk.model.SlicerId
+import app.printdesk.model.machinePreset
+import app.printdesk.model.presets
+import app.printdesk.desktop.fits
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.ProjectVersion
 import app.printdesk.model.ShapeChoice
@@ -283,6 +289,7 @@ private fun JobPane(name: String, project: Project, version: ProjectVersion, sta
     Select("RECIPE", listOf<Pair<String?, String>>(null to "None") + setup.recipes.map { it.id to it.name }, project.jobRecipes[name], { sink(Event.Recipe(name, it)) })
     Text(if (setup.recipes.isEmpty()) "There are no recipes yet. Make one in the web app, under Recipes." else "its print settings on each printer", Modifier.padding(bottom = 7.dp), style = Type.muted)
   }
+  setup.recipes.firstOrNull { it.id == project.jobRecipes[name] }?.let { RecipeSlicer(it, setup, sink) }
   SeamSection(job, project.seams) { sink(Event.Seam(it)) }
   Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
     Text("PRINTED", style = Type.label)
@@ -302,6 +309,25 @@ private fun JobPane(name: String, project: Project, version: ProjectVersion, sta
       else -> Text(would.printer!!.name)
     }
   }
+}
+
+/** Which slicer a recipe is for, and its print settings there for each printer (D114). Both are the recipe's, not this project's. */
+@Composable
+private fun RecipeSlicer(recipe: Recipe, setup: ProjectScreen.Setup, sink: (Event) -> Unit) {
+  Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    Select("SLICER", SlicerId.all.map { it to it.label }, recipe.engine, { if (it != recipe.engine) sink(Event.RecipeSlicer(recipe.id, it)) })
+    Text("for every plate that prints with ${recipe.name}, in any project", Modifier.padding(bottom = 7.dp), style = Type.muted)
+  }
+  val byId = setup.presets.associateBy { it.id }
+  val (ready, without) = setup.printers.partition { it.machinePreset(recipe.engine) != null }
+  if (ready.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+    for (printer in ready) {
+      val chosen = recipe.presets(recipe.engine)[printer.id]
+      val fitting = setup.presets.filter { it.kind == PresetKind.PROCESS && it.flavor == recipe.engine.text && (it.id == chosen || it.fits(byId[printer.machinePreset(recipe.engine)])) }.sortedBy { it.name.lowercase() }
+      Select("Print setting for ${printer.name}", listOf<Pair<String?, String>>(null to "None") + fitting.map { it.id to it.name }, chosen, { if (it != chosen) sink(Event.RecipePreset(recipe.id, printer.id, it)) })
+    }
+  }
+  if (without.isNotEmpty()) Text("${without.joinToString(", ") { it.name }} ${if (without.size == 1) "has" else "have"} no ${recipe.engine.label} preset yet. Choose one under Presets.", style = Type.body.copy(color = Ink.warn))
 }
 
 /** A colorway: one answer for every option, picked from what each offers. The picture follows as colors are picked. */

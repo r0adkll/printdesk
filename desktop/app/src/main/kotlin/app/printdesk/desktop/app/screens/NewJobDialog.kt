@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.printdesk.desktop.app.Adjusting
+import app.printdesk.desktop.app.ui.Select
 import app.printdesk.desktop.app.CopyRow
 import app.printdesk.desktop.app.Divider
 import app.printdesk.desktop.app.NewJobForm
@@ -62,6 +63,7 @@ import app.printdesk.desktop.app.ui.Type
 import app.printdesk.model.OptionKind
 import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
+import app.printdesk.model.SlicerId
 import app.printdesk.model.offered
 import kotlinx.coroutines.launch
 
@@ -135,11 +137,8 @@ private fun FormWindow(services: Services, form: NewJobForm, onClose: () -> Unit
         Options(services, form)
         Divider()
         Plates(services, form)
-        val adjustments = form.adjustments
-        if (adjustments == null || adjustments.isNotEmpty()) {
-          Divider()
-          Slicing(form, adjustments)
-        }
+        Divider()
+        Slicing(form, form.adjustments)
       }
       Divider(vertical = true)
       Column(Modifier.weight(1f).fillMaxHeight().background(Ink.sunken).verticalScroll(rememberScrollState())) { Outcome(services, form) }
@@ -242,7 +241,7 @@ private fun Plates(services: Services, form: NewJobForm) = Section(
   },
 ) {
   val targets = services.watch.targets()
-  if (form.gaps.isNotEmpty()) Notice(listOf("Still to set up, under the project's Configure:") + form.gaps.map { "• $it" }, Tone.Warning)
+  if (form.gaps.isNotEmpty()) Notice(listOf("Still to set up:") + form.gaps.map { "• $it" } + WHERE_TO_SET_UP, Tone.Warning)
   for (plate in form.plates) {
     val on = form.isTicked(plate)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -291,16 +290,31 @@ private fun CopiesRow(services: Services, form: NewJobForm, plate: String, at: I
   }
 }
 
-/** What Printdesk sets on top of the presets (D112). Seldom changed, so it is folded up until asked for. */
+/** Where each thing that a plate can lack is chosen. */
+internal const val WHERE_TO_SET_UP = "Printer presets are chosen under Presets, filament profiles under Materials, and a recipe and its process preset under the project's Configure."
+
+/** Which slicer each plate is sliced with (D114), and what Printdesk sets on top of the presets (D112). Seldom changed, so it is folded up until asked for. */
 @Composable
 private fun Slicing(form: NewJobForm, adjustments: List<Adjusting>?) {
   var open by remember(form) { mutableStateOf(false) }
   val on = adjustments.orEmpty().count { it.on && it.isApplicable }
+  val slicers = form.ticked.map(form::engineOf).distinct().joinToString(" and ") { it.label }
   Section("Slicing", beside = {
+    if (slicers.isNotEmpty()) Text("$slicers ·", style = Type.muted, maxLines = 1)
     Text(if (adjustments == null) "Not known" else if (on == 0) "No adjustments" else "${count(on, "adjustment")} on", style = Type.muted, maxLines = 1)
     Button(if (open) "Hide" else "Show", { open = !open }, Modifier.semantics { contentDescription = if (open) "Hide slicing adjustments" else "Show slicing adjustments" })
   }) {
     if (!open) return@Section
+    Text("SLICER", style = Type.label)
+    for (plate in form.ticked) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+      Text(plate, Modifier.weight(1f), style = Type.heading, maxLines = 1)
+      Select(
+        "Slicer for $plate", listOf<Pair<SlicerId?, String>>(null to "As the recipe says (${form.recipeEngine(plate).label})") + SlicerId.all.map { it to it.label },
+        form.engines[plate], { form.sliceWith(plate, it) }, labelled = false,
+      )
+    }
+    if (adjustments?.isEmpty() == true) return@Section
+    Text("ADJUSTMENTS", style = Type.label)
     Text("Set on top of the presets when this job is sliced.", style = Type.muted)
     if (adjustments == null) Text("The server did not say what there is. Each goes by its default.", style = Type.muted)
     for (each in adjustments.orEmpty()) AdjustmentRow(form, each)
@@ -319,7 +333,7 @@ private fun AdjustmentRow(form: NewJobForm, each: Adjusting) {
     Tick(ticked, Modifier.alpha(if (can) 1f else 0.5f))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
       Text(each.about.label, Modifier.alpha(if (can) 1f else 0.5f), style = Type.heading)
-      if (!can) Text("${each.about.notApplicable}.", style = Type.body)
+      if (!can) Text(each.idle.joinToString(" ") { "$it." }, style = Type.body)
       else if (each.plates != null && each.plates.size < form.ticked.size) Text("Changes only ${each.plates.joinToString(", ")}.", style = Type.body)
       Text(each.about.explanation, Modifier.alpha(if (can) 1f else 0.5f), style = Type.muted)
     }

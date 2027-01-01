@@ -25,8 +25,20 @@ class MacSlicersTest {
   }
 
   @Test
+  fun `OrcaSlicer is beside it, with a Library folder of its own`() {
+    assertEquals(
+      SlicerInstall(
+        File("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer"),
+        File("/Applications/OrcaSlicer.app/Contents/Resources/profiles"),
+        File("/Users/someone/Library/Application Support/OrcaSlicer"),
+      ),
+      slicers.locate(SlicerId.ORCA),
+    )
+  }
+
+  @Test
   fun `the registry has an engine for each slicer that has a place here`() {
-    assertEquals(listOf(SlicerId.BAMBU), slicerEngines(slicers).ids)
+    assertEquals(listOf(SlicerId.BAMBU, SlicerId.ORCA), slicerEngines(slicers).ids)
     assertTrue(slicerEngines({ null }).ids.isEmpty())
   }
 }

@@ -178,6 +178,30 @@ class PresetSyncTest {
   }
 
   @Test
+  fun `--from orca reads OrcaSlicer's folders, and sends its presets as its own`() {
+    val data = File(home, "Library/Application Support/OrcaSlicer")
+    write(data, "system/ACME.json", """{"version":"02.03"}""")
+    write(data, "system/ACME/process/0.20mm Standard.json", """{"name":"0.20mm Standard","wall_loops":"2"}""")
+    write(data, "user/default/process/Insert.json", """{"name":"Insert","inherits":"0.20mm Standard","wall_loops":"4"}""")
+    val server = FakeServer()
+    val lines = mutableListOf<String>()
+    fun orca(vararg args: String) = run(args.toList() + listOf("--from", "orca"), mapOf("HOME" to home.path, "PRINTDESK_TOKEN" to "pd_x"), { lines += it.lines() }, { _, _ -> server })
+
+    assertEquals(0, orca("presets", "list"))
+    assertEquals(listOf("machine (0)", "process (1)", "  Insert", "filament (0)"), lines)
+    lines.clear()
+    assertEquals(0, orca("presets", "push", "--server", "https://printdesk.test", "--all"))
+    assertEquals("1 of 1 presets are on the server, flattened against ACME 02.03.", lines.last())
+    assertEquals("orca" to JsonPrimitive("4"), server.received.single().let { it.flavor to it.flattened["wall_loops"] })
+  }
+
+  @Test
+  fun `a slicer that is not here or not known is explained`() {
+    assertTrue(assertFailsWith<UsageException> { run(listOf("presets", "list", "--from", "orca"), mapOf("HOME" to home.path), {}) }.message!!.startsWith("OrcaSlicer has no printer presets on this Mac yet."))
+    assertEquals("--from is bambu or orca, not 'cura'", assertFailsWith<UsageException> { cli("presets", "list", "--from", "cura") }.message)
+  }
+
+  @Test
   fun `no arguments prints help`() {
     val lines = mutableListOf<String>()
     assertEquals(0, run(emptyList(), emptyMap(), { lines += it }))

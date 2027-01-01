@@ -6,12 +6,14 @@ import app.printdesk.model.Printer
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SavedPreset
+import app.printdesk.model.SlicerId
 import app.printdesk.presets.PresetKind
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -79,7 +81,7 @@ class PresetLibraryTest {
 
   private class FakeServer : PresetServer {
     val saved = LinkedHashMap<String, MutableList<SavePreset>>()
-    override fun presets() = saved.map { (id, versions) -> Preset(id, versions.last().kind, versions.last().name, "bambu", versions.size, "ACME 01.00", 0) }
+    override fun presets() = saved.map { (id, versions) -> Preset(id, versions.last().kind, versions.last().name, versions.last().flavor, versions.size, "ACME 01.00", 0) }
     override fun version(presetId: String, number: Int) = saved.getValue(presetId)[number - 1].let { PresetVersion(number, it.systemBase, 0, it.document, it.flattened) }
     override fun save(preset: SavePreset): SavedPreset {
       val id = "${preset.kind}/${preset.name}"
@@ -90,6 +92,7 @@ class PresetLibraryTest {
     }
     override fun printers() = emptyList<Printer>()
     override fun addPrinter(printer: SavePrinter) = Printer("p", printer.name, printer.model, printer.machinePreset)
+    override fun savePrinter(id: String, printer: SavePrinter) = Printer(id, printer.name, printer.model, printer.machinePreset)
   }
 
   @Test
@@ -152,5 +155,57 @@ class PresetLibraryTest {
 
     assertIs<SyncStatus.Unreadable>(status)
     assertTrue("Gone PLA" in status.reason, status.reason)
+  }
+
+  /** OrcaSlicer's data as it was before 2.5, in folders; [OrcaPresets] reads both. */
+  private fun orca(): File {
+    val data = File(root, "home/Library/Application Support/OrcaSlicer")
+    write(data, "system/ACME/machine/Box 0.4 nozzle", """{"name":"Box 0.4 nozzle","instantiation":"true","printer_model":"Box"}""")
+    write(data, "system/ACME/filament/PLA @Box", """{"name":"PLA @Box","instantiation":"true","nozzle_temperature":["220"],"compatible_printers":["Box 0.4 nozzle"]}""")
+    write(data, "system/ACME", """{"version":"02.03"}""")
+    write(data, "user/1234/filament/Old PLA", """{"name":"Old PLA","inherits":"PLA @Box"}""").setLastModified(1_000_000)
+    write(data, "user/a-b-c/filament/PLA tuned", """{"name":"PLA tuned","inherits":"PLA @Box","nozzle_temperature":["215"]}""").setLastModified(2_000_000)
+    File(data, "user/default").mkdirs()
+    return File(root, "home")
+  }
+
+  @Test
+  fun `OrcaSlicer's presets are its makers' and those of the account that changed one last`() {
+    val library = presetLibrary(SlicerId.ORCA, orca())
+
+    assertEquals(SlicerId.ORCA, library.slicer)
+    assertEquals("ACME 02.03", library.version)
+    assertEquals(listOf("PLA tuned" to true, "PLA @Box" to false), library.forMachine("Box 0.4 nozzle")!!.filaments.map { it.name to it.custom })
+    assertEquals("orca", library.prepare(library.custom().single()).flavor)
+  }
+
+  @Test
+  fun `a preset of one slicer is not taken for the other's of the same name`() {
+    val server = FakeServer()
+    val orca = PresetLibrary(orcaSync(orca()))
+    val tuned = LocalPreset(PresetKind.FILAMENT, "PLA tuned", custom = true)
+    server.save(library.prepare(tuned))
+
+    assertEquals(SyncStatus.New, PresetComparison(orca, server, server.presets()).status(tuned))
+    assertEquals(SyncStatus.UpToDate, PresetComparison(library, server, server.presets()).status(tuned))
+  }
+
+  @Test
+  fun `a preset made from one of a maker that is not installed says which one is missing`() {
+    val home = orca()
+    write(home, "Library/Application Support/OrcaSlicer/user/a-b-c/machine/My Other", """{"name":"My Other","inherits":"Other 0.4 nozzle"}""").setLastModified(2_000_000)
+    val library = PresetLibrary(orcaSync(home))
+    val status = PresetComparison(library, FakeServer(), emptyList()).status(library.custom().first { it.name == "My Other" })
+
+    assertEquals(
+      SyncStatus.Unreadable("It is based on the machine preset 'Other 0.4 nozzle', which OrcaSlicer does not have on this computer. Add the printer it belongs to in OrcaSlicer, then reload."),
+      status,
+    )
+  }
+
+  @Test
+  fun `a slicer that is not here is said to be missing`() {
+    assertTrue("OrcaSlicer" in assertFailsWith<SlicerNotFound> { presetLibrary(SlicerId.ORCA, File(root, "nobody")) }.message!!)
+    assertTrue("Bambu Studio" in assertFailsWith<SlicerNotFound> { presetLibrary(SlicerId.BAMBU, File(root, "nobody"), File(root, "none")) }.message!!)
   }
 }

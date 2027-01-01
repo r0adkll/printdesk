@@ -22,8 +22,15 @@ CREATE TABLE printer (
   id TEXT NOT NULL PRIMARY KEY,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   model TEXT NOT NULL,
-  machine_preset TEXT REFERENCES preset(id),
   created_at INTEGER NOT NULL
+);
+
+-- The machine preset each slicer slices with. A flavor is the slicer a preset is for (D114).
+CREATE TABLE printer_preset (
+  printer_id TEXT NOT NULL REFERENCES printer(id),
+  flavor TEXT NOT NULL,
+  preset_id TEXT NOT NULL REFERENCES preset(id),
+  PRIMARY KEY (printer_id, flavor)
 );
 
 CREATE TABLE material (
@@ -36,21 +43,25 @@ CREATE TABLE material (
 CREATE TABLE material_preset (
   material_id TEXT NOT NULL REFERENCES material(id),
   printer_id TEXT NOT NULL REFERENCES printer(id),
+  flavor TEXT NOT NULL,
   preset_id TEXT NOT NULL REFERENCES preset(id),
-  PRIMARY KEY (material_id, printer_id)
+  PRIMARY KEY (material_id, printer_id, flavor)
 );
 
 CREATE TABLE recipe (
   id TEXT NOT NULL PRIMARY KEY,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- The slicer its plates are sliced with.
+  engine TEXT NOT NULL DEFAULT 'bambu'
 );
 
 CREATE TABLE recipe_preset (
   recipe_id TEXT NOT NULL REFERENCES recipe(id),
   printer_id TEXT NOT NULL REFERENCES printer(id),
+  flavor TEXT NOT NULL,
   preset_id TEXT NOT NULL REFERENCES preset(id),
-  PRIMARY KEY (recipe_id, printer_id)
+  PRIMARY KEY (recipe_id, printer_id, flavor)
 );
 
 -- Which recipe a project's job prints with. By job name, so it outlives a version (D30).
@@ -92,10 +103,19 @@ printerByName:
 SELECT * FROM printer WHERE name = ?;
 
 insertPrinter:
-INSERT INTO printer (id, name, model, machine_preset, created_at) VALUES (?, ?, ?, ?, ?);
+INSERT INTO printer (id, name, model, created_at) VALUES (?, ?, ?, ?);
 
 updatePrinter:
-UPDATE printer SET name = ?, model = ?, machine_preset = ? WHERE id = ?;
+UPDATE printer SET name = ?, model = ? WHERE id = ?;
+
+printerPresets:
+SELECT * FROM printer_preset WHERE printer_id = ?;
+
+clearPrinterPresets:
+DELETE FROM printer_preset WHERE printer_id = ?;
+
+insertPrinterPreset:
+INSERT INTO printer_preset (printer_id, flavor, preset_id) VALUES (?, ?, ?);
 
 materials:
 SELECT * FROM material ORDER BY name, id;
@@ -119,7 +139,7 @@ clearMaterialPresets:
 DELETE FROM material_preset WHERE material_id = ?;
 
 insertMaterialPreset:
-INSERT INTO material_preset (material_id, printer_id, preset_id) VALUES (?, ?, ?);
+INSERT INTO material_preset (material_id, printer_id, flavor, preset_id) VALUES (?, ?, ?, ?);
 
 recipes:
 SELECT * FROM recipe ORDER BY name, id;
@@ -131,10 +151,10 @@ recipeByName:
 SELECT * FROM recipe WHERE name = ?;
 
 insertRecipe:
-INSERT INTO recipe (id, name, created_at) VALUES (?, ?, ?);
+INSERT INTO recipe (id, name, engine, created_at) VALUES (?, ?, ?, ?);
 
 updateRecipe:
-UPDATE recipe SET name = ? WHERE id = ?;
+UPDATE recipe SET name = ?, engine = ? WHERE id = ?;
 
 recipePresets:
 SELECT * FROM recipe_preset WHERE recipe_id = ?;
@@ -143,7 +163,7 @@ clearRecipePresets:
 DELETE FROM recipe_preset WHERE recipe_id = ?;
 
 insertRecipePreset:
-INSERT INTO recipe_preset (recipe_id, printer_id, preset_id) VALUES (?, ?, ?);
+INSERT INTO recipe_preset (recipe_id, printer_id, flavor, preset_id) VALUES (?, ?, ?, ?);
 
 jobRecipesOf:
 SELECT * FROM job_recipe WHERE project_id = ?;

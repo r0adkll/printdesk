@@ -32,6 +32,7 @@ import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SavedPreset
 import app.printdesk.model.ShapeChoice
+import app.printdesk.model.SlicerId
 import app.printdesk.model.SlotChoice
 import app.printdesk.threemf.PurgeVolumes
 import app.printdesk.threemf.ThreeMfArchive
@@ -97,7 +98,7 @@ class PackageApiTest {
     client.put(path) { contentType(ContentType.Application.Json); setBody(Json.encodeToString(serializer, body)) }
   private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
-  private class Scene(val server: TestServer, val project: Project, val recipe: Recipe, val white: Color, val printer: Printer) {
+  private class Scene(val server: TestServer, val project: Project, val recipe: Recipe, val white: Color, val printer: Printer, val pla: Material) {
     val path get() = "/api/v1/projects/${project.id}"
     fun job(name: String) = project.versions.single().jobs.first { it.name == name }
   }
@@ -127,7 +128,7 @@ class PackageApiTest {
       ProjectOption("Inserts", OptionKind.SHAPE, choices = listOf(ShapeChoice("With", listOf("Inserts")), ShapeChoice("Without", emptyList())), defaultChoice = "With"),
     )
     put("/api/v1/projects/${project.id}/options", SaveOptions.serializer(), SaveOptions(options))
-    Scene(this, project, recipe, white, printer).block()
+    Scene(this, project, recipe, white, printer, pla).block()
   }
 
   private suspend fun Scene.assignRecipes() =
@@ -247,7 +248,7 @@ class PackageApiTest {
     assignRecipes()
     avoidWalls(false)
     val without = request("Case").read(JobPackage.serializer())
-    assertEquals(outcome(AdjustmentOutcome.NOT_APPLICABLE), without.adjustments)
+    assertEquals(listOf(PackageAdjustment("route-layer-starts", AdjustmentOutcome.NOT_APPLICABLE, reason = "Avoid crossing walls is off in this recipe")), without.adjustments)
     assertEquals(null, file(without).settings()["farthest_point_timelapse"])
 
     avoidWalls(true)
@@ -276,9 +277,9 @@ class PackageApiTest {
 
   // A print of a job (D107)
 
-  private suspend fun Scene.makeJob(vararg plates: String, choices: Map<String, String> = emptyMap(), adjustments: Map<String, AdjustmentValue> = emptyMap()): PrintJob = server.post(
+  private suspend fun Scene.makeJob(vararg plates: String, choices: Map<String, String> = emptyMap(), adjustments: Map<String, AdjustmentValue> = emptyMap(), engines: Map<String, SlicerId> = emptyMap()): PrintJob = server.post(
     "/api/v1/jobs", CreatePrintJob.serializer(),
-    CreatePrintJob(project.id, "For the shop", 1, plates.map { PlateCopies(it, listOf(CopiesOn(1, printerId = printer.id))) }, choices = choices, adjustments = adjustments),
+    CreatePrintJob(project.id, "For the shop", 1, plates.map { PlateCopies(it, listOf(CopiesOn(1, printerId = printer.id))) }, choices = choices, adjustments = adjustments, engines = engines),
   ).also { assertEquals(HttpStatusCode.Created, it.status, it.bodyAsText()) }.read(PrintJob.serializer())
   private suspend fun Scene.packageOf(job: PrintJob, at: Int = 0) = server.client.get("/api/v1/jobs/${job.id}/prints/${job.prints[at].id}/package")
   private suspend fun HttpResponse.refusal() = also { assertEquals(HttpStatusCode.UnprocessableEntity, status, bodyAsText()) }.read(ApiError.serializer()).error
@@ -339,5 +340,107 @@ class PackageApiTest {
     assertEquals("plate 'Case' is not ready: recipe 'Case' has no process preset for P2S", packageOf(black).refusal())
     assertEquals(HttpStatusCode.NoContent, server.client.delete("/api/v1/printers/${printer.id}").status)
     assertEquals("printer 'P2S' no longer exists: choose another machine for ${black.prints[0].code}", packageOf(black).refusal())
+  }
+
+  // OrcaSlicer (D114)
+
+  private suspend fun Scene.orca(kind: PresetKind, name: String, flattened: String) =
+    server.post("/api/v1/presets", SavePreset.serializer(), SavePreset(kind, name, "orca", "BBL 2.8", JsonObject(emptyMap()), json(flattened))).read(SavedPreset.serializer()).preset
+
+  /** OrcaSlicer's presets for all the case plate needs, one of them called what Bambu Studio's is. */
+  private suspend fun Scene.orcaPresets(machine: String = """{"name":"P2S 0.4","extruder_clearance_radius":"68","farthest_point_timelapse":"1"}""") {
+    val ofPrinter = orca(PresetKind.MACHINE, "P2S 0.4", machine)
+    val process = orca(PresetKind.PROCESS, "Orca case", """{"name":"Orca case","layer_height":"0.16","reduce_crossing_wall":"1","reduce_infill_retraction_mode":"Disabled"}""")
+    val filament = orca(PresetKind.FILAMENT, "Orca PLA", """{"name":"Orca PLA","filament_id":"GFL99","filament_extruder_variant":["Std"],"nozzle_temperature":["215"]}""")
+    assertEquals(HttpStatusCode.OK, server.put("/api/v1/printers/${printer.id}", SavePrinter.serializer(), SavePrinter("P2S", "Bambu Lab P2S", printer.machinePreset, mapOf(SlicerId.ORCA to ofPrinter.id))).status)
+    assertEquals(HttpStatusCode.OK, server.put("/api/v1/materials/${pla.id}", SaveMaterial.serializer(), SaveMaterial("PLA", "PLA", pla.presets, mapOf(SlicerId.ORCA to mapOf(printer.id to filament.id)))).status)
+    assertEquals(HttpStatusCode.OK, server.put("/api/v1/recipes/${recipe.id}", SaveRecipe.serializer(), SaveRecipe("Case", recipe.presets, enginePresets = mapOf(SlicerId.ORCA to mapOf(printer.id to process.id)))).status)
+  }
+  private suspend fun Scene.sliceWith(engine: SlicerId) =
+    assertEquals(HttpStatusCode.OK, server.put("/api/v1/recipes/${recipe.id}", SaveRecipe.serializer(), SaveRecipe("Case", recipe.presets, engine)).status)
+
+  @Test
+  fun `a recipe for OrcaSlicer is packaged with OrcaSlicer's presets and a file in its words`() = scene {
+    assignRecipes()
+    orcaPresets()
+    assertEquals(SlicerId.BAMBU, request("Case").read(JobPackage.serializer()).engine)
+    sliceWith(SlicerId.ORCA)
+
+    val pkg = request("Case").read(JobPackage.serializer())
+    assertEquals(SlicerId.ORCA, pkg.engine)
+    assertEquals(listOf("P2S 0.4", "Orca case", "Orca PLA", "Orca PLA"), listOf(pkg.machine.name, pkg.process.name) + pkg.filaments.map { it.preset.name })
+    assertTrue(pkg.machine.presetId != printer.machinePreset)
+    val settings = file(pkg).settings()
+    assertEquals(JsonPrimitive("68"), settings["extruder_clearance_radius"])
+    assertEquals(JsonPrimitive("0"), settings["reduce_infill_retraction"])
+    assertEquals(null, settings["reduce_infill_retraction_mode"])
+    assertEquals(listOf("#000000", "#C9A24A"), settings.list("filament_colour"))
+    assertEquals(listOf("GFL99", "GFL99"), settings.list("filament_ids"))
+    assertEquals(listOf("165", "170"), settings.list("wipe_tower_x"))
+    assertEquals(4, settings.list("flush_volumes_matrix").size)
+  }
+
+  @Test
+  fun `with OrcaSlicer the layer starts need no routing, unless its printer preset lacks it`() = scene {
+    assignRecipes()
+    orcaPresets()
+    sliceWith(SlicerId.ORCA)
+    val has = request("Case").read(JobPackage.serializer())
+    assertEquals(listOf(PackageAdjustment("route-layer-starts", AdjustmentOutcome.NOT_APPLICABLE, reason = "Not needed: Orca's printer presets already do this")), has.adjustments)
+
+    orcaPresets(machine = """{"name":"P2S 0.4","farthest_point_timelapse":"0"}""")
+    sliceWith(SlicerId.ORCA)
+    val lacks = request("Case").read(JobPackage.serializer())
+    assertEquals(outcome(AdjustmentOutcome.APPLIED), lacks.adjustments)
+    assertEquals(JsonPrimitive("1"), file(lacks).settings()["farthest_point_timelapse"])
+  }
+
+  @Test
+  fun `what OrcaSlicer has no presets for is said, each by name`() = scene {
+    assignRecipes()
+    sliceWith(SlicerId.ORCA)
+
+    val all = "P2S has no OrcaSlicer machine preset%1\$srecipe 'Case' has no OrcaSlicer process preset for P2S%1\$smaterial 'PLA' has no OrcaSlicer profile for P2S"
+    val onPrinter = request("Case", ResolveRequest(printers = mapOf("Case" to printer.id, "Inserts" to printer.id)))
+    assertTrue(all.format("; ") in onPrinter.refusal(), onPrinter.refusal())
+    assertTrue("no printer can print plate 'Case': ${all.format(" and ")}" in request("Case").refusal())
+  }
+
+  @Test
+  fun `a job can have another slicer for a plate, and keeps the one it was made with`() = scene {
+    assignRecipes()
+    orcaPresets()
+    val byRecipe = makeJob("Case")
+    val byHand = makeJob("Case", engines = mapOf("Case" to SlicerId.ORCA))
+    assertEquals(listOf(SlicerId.BAMBU, SlicerId.ORCA), listOf(byRecipe, byHand).map { it.prints.single().engine })
+    sliceWith(SlicerId.ORCA)
+
+    assertEquals(SlicerId.BAMBU, packageOf(byRecipe).read(JobPackage.serializer()).engine)
+    val own = packageOf(byHand).read(JobPackage.serializer())
+    assertEquals(SlicerId.ORCA to "Orca case", own.engine to own.process.name)
+    assertEquals(SlicerId.ORCA, makeJob("Case").prints.single().engine)
+
+    fun asking(engines: Map<String, SlicerId>) = CreatePrintJob(project.id, "No", 1, listOf(PlateCopies("Case", listOf(CopiesOn(1, printerId = printer.id)))), engines = engines)
+    assertEquals("there is no slicer 'other'", server.post("/api/v1/jobs", CreatePrintJob.serializer(), asking(mapOf("Case" to SlicerId("other")))).refusal())
+    assertEquals("this project has no plate named 'Lid'", server.post("/api/v1/jobs", CreatePrintJob.serializer(), asking(mapOf("Lid" to SlicerId.ORCA))).refusal())
+  }
+
+  @Test
+  fun `a slicer's presets go only where that slicer's belong, and are left alone by an app that does not know of them`() = scene {
+    orcaPresets()
+    val now = server.client.get("/api/v1/printers").read(kotlinx.serialization.builtins.ListSerializer(Printer.serializer())).single()
+    val orca = now.enginePresets.getValue(SlicerId.ORCA)
+
+    suspend fun save(request: SavePrinter) = server.put("/api/v1/printers/${printer.id}", SavePrinter.serializer(), request)
+    assertEquals("printer 'P2S' needs a preset of Bambu Studio's, but 'P2S 0.4' is one of OrcaSlicer's", save(SavePrinter("P2S", "P2S", orca)).refusal())
+    assertEquals("printer 'P2S' needs a preset of OrcaSlicer's, but 'P2S 0.4' is one of Bambu Studio's", save(SavePrinter("P2S", "P2S", null, mapOf(SlicerId.ORCA to printer.machinePreset!!))).refusal())
+    assertEquals("the presets of Bambu Studio do not go with those of the other slicers", save(SavePrinter("P2S", "P2S", null, mapOf(SlicerId.BAMBU to printer.machinePreset!!))).refusal())
+    assertEquals("there is no slicer 'other'", save(SavePrinter("P2S", "P2S", null, mapOf(SlicerId("other") to orca))).refusal())
+
+    assertEquals(now.enginePresets, save(SavePrinter("P2S", "P2S", null)).read(Printer.serializer()).enginePresets)
+    assertEquals(emptyMap(), save(SavePrinter("P2S", "P2S", null, emptyMap())).read(Printer.serializer()).enginePresets)
+    val recipeNow = server.put("/api/v1/recipes/${recipe.id}", SaveRecipe.serializer(), SaveRecipe("Case", emptyMap())).read(Recipe.serializer())
+    assertEquals(emptyMap<String, String>() to setOf(SlicerId.ORCA), recipeNow.presets to recipeNow.enginePresets.keys)
+    assertEquals(HttpStatusCode.NoContent, server.client.delete("/api/v1/printers/${printer.id}").status)
   }
 }

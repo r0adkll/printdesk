@@ -23,12 +23,13 @@ import app.printdesk.model.PlateCopies
 import app.printdesk.model.PresetRef
 import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
+import app.printdesk.model.Recipe
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
 import app.printdesk.model.SlicerId
-import app.printdesk.model.isFor
+import app.printdesk.model.idle
 import app.printdesk.model.machineSettings
 import app.printdesk.model.offered
 import app.printdesk.status.FilamentFit
@@ -54,6 +55,8 @@ class Adjusting(
   val on: Boolean,
   /** The plates it does something for, or null while that is not known of every one. */
   val plates: List<String>?,
+  /** Why it does nothing for the others, each reason once. */
+  val idle: List<String> = emptyList(),
 ) {
   val isApplicable get() = plates == null || plates.isNotEmpty()
 }
@@ -87,6 +90,10 @@ class NewJobForm(private val services: Services, private val session: Session, p
   /** What adjustments were set to, by id. One the person left alone is not here, and goes by its default. */
   var adjusted: Map<String, AdjustmentValue> by mutableStateOf(seed.from?.adjustments.orEmpty())
     private set
+  /** The slicer of a plate, by its name, where it is not to be its recipe's (D114). */
+  var engines: Map<String, SlicerId> by mutableStateOf(emptyMap())
+    private set
+  private var recipes: List<Recipe> by mutableStateOf(emptyList())
   /** Where a plate's copies go, by its name, once that was chosen. Until then it is the best there is. */
   private val placed = mutableStateMapOf<String, List<CopyRow>>()
 
@@ -128,7 +135,10 @@ class NewJobForm(private val services: Services, private val session: Session, p
       val now = ask { session.editor.project(project.id) }
       project = now
       services.learned(now)
+      recipes = ask { session.editor.recipes() }
     }
+    // A job that is made again keeps its slicers, also where the recipe has another one by now.
+    if (seed.from != null && !loaded) engines = seed.from.prints.associate { it.plateName to it.engine }.filter { (plate, engine) -> engine != recipeEngine(plate) }
     if (colorway != null && project.colorways.none { it.id == colorway }) colorway = null
     // An answer the project no longer takes is dropped: an option that went, or a color no longer offered.
     picks = picks.filter { (name, value) ->
@@ -150,7 +160,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
   }
 
   /** What has to be asked of the server again when it changes. */
-  val asked: Any? get() = if (loaded) Triple(project.copy(name = ""), colorway, picks) else null
+  val asked: Any? get() = if (loaded) listOf(project.copy(name = ""), colorway, picks, engines) else null
 
   /** Works out what would print. */
   suspend fun resolve() {
@@ -160,7 +170,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
     settled.clear()
     onPrinter.clear()
     trying("The server could not work out what would print") {
-      val found = ask { session.api.resolve(project.id, ResolveRequest(colorway, picks)) }
+      val found = ask { session.api.resolve(project.id, ResolveRequest(colorway, picks, engines = engines)) }
       if (resolution == null && seed.from != null && !leftOutFound) {
         leftOut = found.jobs.map { it.name }.toSet() - seed.from.prints.map { it.plateName }.toSet()
         leftOutFound = true
@@ -178,7 +188,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
   suspend fun checkPrinters(using: Set<String>) {
     val jobs = resolution?.jobs ?: return
     for (id in using - onPrinter.keys) trying("The settings could not be checked") {
-      val found = ask { session.api.resolve(project.id, ResolveRequest(colorway, picks, jobs.associate { it.name to id })) }
+      val found = ask { session.api.resolve(project.id, ResolveRequest(colorway, picks, jobs.associate { it.name to id }, engines)) }
       if (resolution?.jobs == jobs) onPrinter[id] = found
     }
     val presets = using.mapNotNull { onPrinter[it] }.flatMap { found -> found.jobs.flatMap { listOfNotNull(it.machine, it.process) } }.toSet() - facts.keys
@@ -280,20 +290,37 @@ class NewJobForm(private val services: Services, private val session: Session, p
   }
   val name: String get() = ownName ?: autoName
 
+  // Slicers (D114)
+
+  /** The slicer a plate's recipe is for. */
+  fun recipeEngine(plate: String): SlicerId = recipes.firstOrNull { it.id == project.jobRecipes[plate] }?.engine ?: SlicerId.BAMBU
+  /** The slicer a plate will be sliced with. */
+  fun engineOf(plate: String): SlicerId = engines[plate] ?: recipeEngine(plate)
+  /** Null goes by the recipe. */
+  fun sliceWith(plate: String, engine: SlicerId?) { engines = if (engine == null) engines - plate else engines + (plate to engine) }
+
   // Slicing adjustments (D112)
 
   /** Every one there is, or null when the server could not say. */
   val adjustments: List<Adjusting>? get() = services.jobs.adjustments?.map { each ->
-    val processes = ticked.associateWith { plate -> rowsOf(plate).map { row -> row.target?.let { processOn(plate, it.printerId) } } }
+    val settings = ticked.associateWith { plate -> rowsOf(plate).map { row -> row.target?.let { settingsOn(plate, it.printerId) } } }
+    val reasons = settings.mapValues { (_, found) -> found.map { it?.let { on -> each.idle(on.engine, on.process, on.machine) } } }
     Adjusting(
       each, (adjusted[each.id] ?: each.default) == AdjustmentValue.ON,
-      processes.filterValues { found -> found.any { it != null && each.isFor(it) } }.keys.toList().takeIf { processes.values.none { null in it } },
+      settings.filter { (plate, found) -> found.indices.any { found[it] != null && reasons.getValue(plate)[it] == null } }.keys.toList().takeIf { settings.values.none { null in it } },
+      reasons.values.flatten().filterNotNull().distinct(),
     )
   }
   fun adjust(id: String, on: Boolean) { adjusted = adjusted + (id to if (on) AdjustmentValue.ON else AdjustmentValue.OFF) }
 
-  /** The process settings a plate is sliced with for a printer, or null when they are not known. */
-  private fun processOn(plate: String, printerId: String): JsonObject? = facts[on(plate, printerId)?.process]?.takeIf { it.isNotEmpty() }
+  private class SettingsOn(val engine: SlicerId, val process: JsonObject, val machine: JsonObject)
+
+  /** The settings a plate is sliced with for a printer, or null when they are not known. */
+  private fun settingsOn(plate: String, printerId: String): SettingsOn? {
+    val job = on(plate, printerId) ?: return null
+    fun known(ref: PresetRef?) = facts[ref]?.takeIf { it.isNotEmpty() }
+    return SettingsOn(job.engine, known(job.process) ?: return null, known(job.machine) ?: return null)
+  }
 
   // What it comes to
 
@@ -316,16 +343,19 @@ class NewJobForm(private val services: Services, private val session: Session, p
     fun number(ref: PresetRef?, key: String) = facts[ref]?.get(key).let { if (it is JsonArray) it.firstOrNull() else it }.let { it as? JsonPrimitive }?.contentOrNull?.toDoubleOrNull()
     val nozzle = number(job.machine, "nozzle_diameter")?.let { "$it mm nozzle" }
     val layers = number(job.process, "layer_height")?.let { "%.2f mm layers".format(java.util.Locale.ROOT, it) }
-    return listOfNotNull(nozzle, layers).joinToString(" · ").ifEmpty { job.recipe }
+    // The usual slicer goes without saying.
+    return listOfNotNull(nozzle, layers).ifEmpty { listOfNotNull(job.recipe) }.plus(listOfNotNull(job.engine.takeIf { it != SlicerId.BAMBU }?.label)).joinToString(" · ").ifEmpty { null }
   }
 
   private fun inputsOf(plate: String, printerId: String): String? {
     val job = on(plate, printerId)?.takeIf { it.isComplete } ?: return null
     val slots = resolution?.slots.orEmpty().associateBy { it.slotId }
     val filaments = job.filaments.map { InputFilament(slots[it.slotId]?.name ?: return null, slots[it.slotId]?.color?.hex ?: return null, it.preset!!) }
-    val process = processOn(plate, printerId) ?: return null
-    val settled = Adjustments.settle(process, adjusted, services.jobs.adjustments.orEmpty())
-    return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, services.slicers[SlicerId.BAMBU], settled.machineSettings)
+    // One a newer server has and this app does not has sliced nothing here before.
+    val engine = if (job.engine in services.slicers.ids) services.slicers[job.engine] else return null
+    val settings = settingsOn(plate, printerId) ?: return null
+    val settled = Adjustments.settle(settings.process, settings.machine, settings.engine, adjusted, services.jobs.adjustments.orEmpty())
+    return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, engine, settled.machineSettings)
   }
 
   /** The time and weight of the whole job, when every plate of it was sliced before just like this. */
@@ -378,7 +408,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
       // One the server no longer has would be refused, as from a job that is duplicated.
       val known = services.jobs.adjustments?.map { it.id }
       val adjustments = adjusted.filterKeys { known == null || it in known }
-      return services.jobs.create(CreatePrintJob(project.id, name.trim(), quantity, plates, colorway, picks, note.trim().ifEmpty { null }, orderRef.trim().ifEmpty { null }, adjustments))
+      return services.jobs.create(CreatePrintJob(project.id, name.trim(), quantity, plates, colorway, picks, note.trim().ifEmpty { null }, orderRef.trim().ifEmpty { null }, adjustments, engines.filterKeys { it in ticked }))
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

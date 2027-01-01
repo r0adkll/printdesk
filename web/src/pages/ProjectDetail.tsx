@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Check, CircleCheck, Pencil, Plus, Trash2 } from "lucide-react";
-import { api, offeredBy } from "@/lib/api";
+import { api, BAMBU, offeredBy, slicerName } from "@/lib/api";
 import type { Color, Colorway, Job, JobObject, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution, SeamCorner } from "@/lib/api";
 import { ModelView } from "@/components/ModelView";
 import { ColorPick, MaterialPickerDialog, matchesColor } from "@/components/ColorPicker";
@@ -258,7 +258,7 @@ function Readiness({ resolution }: { resolution: Resolution }) {
           {resolution.jobs.map((job) => (
             <li key={job.jobId}>
               {job.name}
-              {job.printer && <span className="text-muted"> on {job.printer.name}</span>}
+              {job.printer && <span className="text-muted"> on {job.printer.name}{job.engine !== BAMBU && `, sliced with ${slicerName(job.engine)}`}</span>}
             </li>
           ))}
         </ul>
@@ -445,7 +445,7 @@ function JobPane({ job, project, version, recipes, resolution, stamp, viewing, o
         <span className="flex flex-wrap items-center gap-3">
           <Select value={project.jobRecipes[job.name] ?? ""} onChange={(e) => onRecipe(e.target.value)} aria-label={`Recipe for ${job.name}`}>
             <option value="">None</option>
-            {recipes.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.name}</option>)}
+            {recipes.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.name}{recipe.engine !== BAMBU && ` (${slicerName(recipe.engine)})`}</option>)}
           </Select>
           {recipes.length === 0 ? <span className="text-muted">There are no recipes yet. <Link to="/recipes" className="text-fg underline">Add one</Link>.</span> : <span className="text-subtle">its print settings on each printer</span>}
         </span>

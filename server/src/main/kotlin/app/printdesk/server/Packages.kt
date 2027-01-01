@@ -13,7 +13,6 @@ import app.printdesk.model.Project
 import app.printdesk.model.ProjectVersion
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
-import app.printdesk.model.SlicerId
 import app.printdesk.model.machineSettings
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.threemf.PartRef
@@ -61,7 +60,7 @@ class Packages(
       slot.id to color.copy(name = kept.colorName, hex = kept.hex)
     }
     val problems = mutableListOf<String>()
-    val resolved = settings.resolveJob(project.id, plate, version.slots, colors, print.printerId, problems)
+    val resolved = settings.resolveJob(project.id, plate, version.slots, colors, print.printerId, print.engine, problems)
     return build(project, version, plate, resolved, colors, problems, made.adjustments)
   }
 
@@ -88,15 +87,16 @@ class Packages(
     // The job file has the adjusted settings too, but what the slicer goes by are the presets it is
     // given beside it. So the package says what to lay over them (D112).
     val processSettings = flattened(process)
-    val adjustments = Adjustments.settle(processSettings, chosen)
+    val machineSettings = flattened(machine)
+    val engine = resolved.engine
+    val adjustments = Adjustments.settle(processSettings, machineSettings, engine, chosen)
     val layout = Json.parseToJsonElement(db.projectQueries.versionById(version.id).executeAsOne().layout_json).jsonObject
     val template = ZipIo.read(files.get(version.templateFile) ?: error("template ${version.templateFile} is missing from the file store"))
-    val engine = SlicerId.BAMBU
     val builder = JobFileBuilder.of(engine) ?: throw InvalidException("this server cannot make a file for ${engine.label}")
     val (withSlots, unmatched) = builder.build(
       JobFileParts(
         template, layout,
-        machine = JsonObject(flattened(machine) + adjustments.machineSettings),
+        machine = JsonObject(machineSettings + adjustments.machineSettings),
         process = processSettings,
         filaments = filaments.map { flattened(it.preset) },
         colors = filaments.map { it.color.hex },

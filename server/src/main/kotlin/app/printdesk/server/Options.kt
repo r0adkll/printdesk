@@ -281,12 +281,13 @@ class Options(
     }
     if (jobs.isEmpty()) problems += "these choices include no plates"
 
+    request.engines.values.forEach(settings::requireEngine)
     val settingsProblems = mutableListOf<String>()
     val colorBySlotId = slots.associate { it.slotId to it.color }
     val resolvedJobs = jobs.map { job ->
-      settings.resolveJob(project.id, job, version.slots, colorBySlotId, request.printers[job.name], settingsProblems)
+      settings.resolveJob(project.id, job, version.slots, colorBySlotId, request.printers[job.name], request.engines[job.name], settingsProblems)
     }
-    (request.printers.keys - jobNames).firstOrNull()?.let { throw InvalidException("this project has no plate named '$it'") }
+    (request.printers.keys + request.engines.keys - jobNames).firstOrNull()?.let { throw InvalidException("this project has no plate named '$it'") }
 
     return Resolution(version.id, resolvedJobs, slots, problems, settingsProblems.distinct())
   }

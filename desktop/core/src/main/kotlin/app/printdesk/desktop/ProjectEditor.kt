@@ -9,6 +9,7 @@ import app.printdesk.model.ProjectOption
 import app.printdesk.model.Recipe
 import app.printdesk.model.SaveColorway
 import app.printdesk.model.SaveJobSeam
+import app.printdesk.model.SaveRecipe
 import app.printdesk.model.offered
 
 /**
@@ -34,6 +35,8 @@ interface ProjectEditor {
   fun colors(): List<Color>
   fun materials(): List<Material>
   fun recipes(): List<Recipe>
+  /** Changes a recipe, for every plate that prints with it: here, which slicer it uses (D114). */
+  fun saveRecipe(id: String, recipe: SaveRecipe): Recipe
 }
 
 /** What a change asked for in the editor comes to: the options to save, or why it cannot be done. */

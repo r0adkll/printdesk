@@ -71,6 +71,9 @@ import app.printdesk.model.offered
 import app.printdesk.model.Project
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.Recipe
+import app.printdesk.model.SaveRecipe
+import app.printdesk.model.SlicerId
+import app.printdesk.model.presets
 import app.printdesk.model.SaveColorway
 import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.Resolution
@@ -125,7 +128,7 @@ data class ProjectScreen(val projectId: String) : Screen {
 
   enum class Mode { Print, SetUp }
 
-  data class Setup(val colors: List<app.printdesk.model.Color>, val materials: List<Material>, val recipes: List<Recipe>, val printers: List<app.printdesk.model.Printer> = emptyList())
+  data class Setup(val colors: List<app.printdesk.model.Color>, val materials: List<Material>, val recipes: List<Recipe>, val printers: List<app.printdesk.model.Printer> = emptyList(), val presets: List<app.printdesk.model.Preset> = emptyList())
 
   sealed interface Part {
     data class Slot(val name: String) : Part
@@ -163,6 +166,10 @@ data class ProjectScreen(val projectId: String) : Screen {
     data class SaveChoice(val replacing: String?, val choice: ProjectOption) : Event
     data class DeleteChoice(val name: String) : Event
     data class Recipe(val job: String, val recipeId: String?) : Event
+    /** The slicer of a recipe, for every plate that prints with it (D114). */
+    data class RecipeSlicer(val recipeId: String, val slicer: SlicerId) : Event
+    /** The process preset a recipe has for a printer, of the slicer it uses. */
+    data class RecipePreset(val recipeId: String, val printerId: String, val presetId: String?) : Event
     /** Hide an object's seam at a corner, or leave it as the file has it. */
     data class Seam(val seam: SaveJobSeam) : Event
     /** Show the picture, and what would print, for choices that are not saved yet; null goes back to the chosen colorway. */
@@ -203,6 +210,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     var without by remember { mutableStateOf<Triple<String, String?, Int>?>(null) }
     // Changes are made one after another, each starting from what the last one left.
     val changes = remember { Mutex() }
+    /** Counts the changes made here to recipes, which decide what a plate is sliced with. */
+    var tuned by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     /** Makes one change on the server. [action] answers the project as it is afterwards, or null when nothing changed. */
@@ -242,6 +251,15 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
           }
         }
       }
+    }
+    /** Changes a recipe, which other projects may print with too. Nothing of the project itself changes, but what would print does. */
+    fun recipe(id: String, edit: (Recipe) -> SaveRecipe) = change {
+      // As it is now, so that nothing another window changed is put back.
+      val recipe = session.editor.recipes().firstOrNull { it.id == id } ?: return@change null
+      session.editor.saveRecipe(id, edit(recipe))
+      setup = setup?.copy(recipes = session.editor.recipes())
+      tuned++
+      null
     }
     fun options(edit: (List<ProjectOption>, ProjectScreen.Setup) -> OptionEdit) = change { current ->
       val among = setup ?: return@change null
@@ -287,7 +305,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     // Printing uses them too, to offer each slot's colors; only the editor cannot do without.
     LaunchedEffect(load, mode, services.live.settings) {
       try {
-        setup = withContext(services.io) { ProjectScreen.Setup(session.editor.colors(), session.editor.materials(), session.editor.recipes(), runCatching { session.presets.printers() }.getOrDefault(emptyList())) }
+        setup = withContext(services.io) { ProjectScreen.Setup(session.editor.colors(), session.editor.materials(), session.editor.recipes(), runCatching { session.presets.printers() }.getOrDefault(emptyList()), runCatching { session.presets.presets() }.getOrDefault(emptyList())) }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -339,7 +357,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
 
     // What would print, and its picture, follow the chosen colorway.
     // A new name changes nothing of that.
-    LaunchedEffect(project?.copy(name = ""), colorway, draft, picks, services.live.settings) {
+    LaunchedEffect(project?.copy(name = ""), colorway, draft, picks, services.live.settings, tuned) {
       val current = project ?: return@LaunchedEffect
       // An answer for an option the project no longer has is dropped.
       val own = picks.filterKeys { name -> current.options.any { it.name == name } }
@@ -404,6 +422,11 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         }
         is ProjectScreen.Event.Recipe -> change { current ->
           session.editor.saveJobRecipes(current.id, if (event.recipeId == null) current.jobRecipes - event.job else current.jobRecipes + (event.job to event.recipeId))
+        }
+        is ProjectScreen.Event.RecipeSlicer -> recipe(event.recipeId) { SaveRecipe(it.name, it.presets, event.slicer) }
+        is ProjectScreen.Event.RecipePreset -> recipe(event.recipeId) { recipe ->
+          val chosen = recipe.presets(recipe.engine).let { if (event.presetId == null) it - event.printerId else it + (event.printerId to event.presetId) }
+          if (recipe.engine == SlicerId.BAMBU) SaveRecipe(recipe.name, chosen) else SaveRecipe(recipe.name, recipe.presets, enginePresets = recipe.enginePresets + (recipe.engine to chosen))
         }
         is ProjectScreen.Event.Seam -> change { current -> session.editor.saveSeam(current.id, event.seam) }
         is ProjectScreen.Event.SaveColorway -> change { current ->
@@ -592,7 +615,7 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
     if (resolution.ready) {
       Notice(listOf("Ready to print", "Every plate has a printer, a recipe and a material for each color."), Tone.Good)
     } else {
-      Notice(listOf("Not ready to print. Still to set up, under Configure:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
+      Notice(listOf("Not ready to print. Still to set up:") + (resolution.problems + resolution.settingsProblems).map { "• $it" } + WHERE_TO_SET_UP, Tone.Warning)
     }
   }
 }

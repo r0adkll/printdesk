@@ -120,6 +120,7 @@ import kotlinx.coroutines.Dispatchers
 import app.printdesk.desktop.ProjectEditor
 import app.printdesk.model.Material
 import app.printdesk.model.Recipe
+import app.printdesk.model.SlicerId
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.OptionKind
 import app.printdesk.model.SaveColorway
@@ -195,7 +196,17 @@ class AppTest {
     private var order = emptyList<String>()
     override fun colors() = listOf(black, gold, purple)
     override fun materials() = listOf(Material("mat", "PLA Basic", "PLA", emptyMap()), Material("tpu", "TPU 95A", "TPU", emptyMap()))
-    override fun recipes() = listOf(Recipe("r1", "Case"), Recipe("r2", "TPU insert"))
+    var recipes = listOf(Recipe("r1", "Case"), Recipe("r2", "TPU insert"))
+    override fun recipes() = recipes
+    override fun saveRecipe(id: String, recipe: app.printdesk.model.SaveRecipe): Recipe {
+      val old = recipes.first { it.id == id }
+      val saved = Recipe(id, recipe.name, recipe.presets, recipe.engine ?: old.engine, recipe.enginePresets ?: old.enginePresets)
+      recipes = recipes.map { if (it.id == id) saved else it }
+      return saved
+    }
+    private fun engineOf(plate: String, asked: Map<String, SlicerId>) = asked[plate] ?: recipes.firstOrNull { it.id == project.jobRecipes[plate] }?.engine ?: SlicerId.BAMBU
+    /** What is missing before anything can be sliced with OrcaSlicer, if something is. */
+    var orcaLacks: String? = null
     /** The names the server was asked to give the project. */
     val renames = mutableListOf<String>()
     override fun renameProject(projectId: String, name: String): Project {
@@ -246,10 +257,12 @@ class AppTest {
         "v1",
         all.map { (id, plate) ->
           val printer = printerOf(request.printers[plate])
-          ResolvedJob(id, plate, printer, "Case", PresetRef("m-${printer.id}", printer.name, 1), PresetRef("p", "Case", 1).takeIf { ready || id == "j1" }, listOf("s1", "s2").map { ResolvedFilament(it, "PLA Basic", PresetRef("f", "PLA", 1)) })
+          ResolvedJob(id, plate, printer, "Case", PresetRef("m-${printer.id}", printer.name, 1), PresetRef("p", "Case", 1).takeIf { ready || id == "j1" }, listOf("s1", "s2").map { ResolvedFilament(it, "PLA Basic", PresetRef("f", "PLA", 1)) }, engineOf(plate, request.engines))
+            .let { if (it.engine == SlicerId.ORCA && orcaLacks != null) it.copy(process = null) else it }
         },
         listOf(ResolvedSlot("s1", "Body", colorOf(request, "Body")), ResolvedSlot("s2", "Logo", colorOf(request, "Logo"))),
-        emptyList(), if (ready) emptyList() else listOf("plate 'Inserts' has no recipe"), ready,
+        emptyList(), if (ready) listOfNotNull(orcaLacks?.takeIf { all.any { (_, plate) -> engineOf(plate, request.engines) == SlicerId.ORCA } }) else listOf("plate 'Inserts' has no recipe"),
+        ready && (orcaLacks == null || all.none { (_, plate) -> engineOf(plate, request.engines) == SlicerId.ORCA }),
       )
     }
     private fun printerOf(id: String?) = if (id == p1s.id) p1s else p2s
@@ -293,7 +306,7 @@ class AppTest {
       val prints = job.plates.flatMap { plate -> plate.copies.flatMap { on -> List(on.count) { on } }.mapIndexed { at, on -> Triple(plate.plate, at + 1, on) } }.mapIndexed { at, (plate, copy, on) ->
         val machine = kept?.firstOrNull { it.id == on.machineId }
         val printer = printerOf(machine?.printerId ?: on.printerId)
-        JobPrint("job$n-${at + 1}", "PD-TEST$n-${at + 1}", if (plate == "Inserts") "j2" else "j1", plate, copy, printer.id, printer.name, machine?.id, machine?.name, PrintStatus.SLICING, StatusSource.DESKTOP, null, null, null, null, null, null)
+        JobPrint("job$n-${at + 1}", "PD-TEST$n-${at + 1}", if (plate == "Inserts") "j2" else "j1", plate, copy, printer.id, printer.name, machine?.id, machine?.name, PrintStatus.SLICING, StatusSource.DESKTOP, null, null, null, null, null, null, engineOf(plate, job.engines))
       }
       val slots = listOf("Body", "Logo").map { slot -> colorOf(request, slot).let { PrintJobSlot(slot, it.id, it.name, "PLA Basic", it.hex) } }
       val now = ++clock
@@ -315,7 +328,7 @@ class AppTest {
       val print = find(jobId).prints.first { it.id == printId }
       refusePackage?.let { throw ServerRefusal(422, it) }
       return jobPackage(find(jobId).projectId, print.plateId, ResolveRequest(find(jobId).colorwayId, find(jobId).choices, mapOf(print.plateName to print.printerId)))
-        .let { it.copy(adjustments = Adjustments.settle(flattenedPreset(it.process), find(jobId).adjustments)) }.also { given += it }
+        .let { it.copy(engine = print.engine, adjustments = Adjustments.settle(flattenedPreset(it.process), flattenedPreset(it.machine), print.engine, find(jobId).adjustments)) }.also { given += it }
     }
     /** Every package a print was sliced from. */
     val given = CopyOnWriteArrayList<JobPackage>()
@@ -442,18 +455,22 @@ class AppTest {
     val saved = LinkedHashMap<String, MutableList<SavePreset>>()
     val printers = mutableListOf<Printer>()
     var refuse: String? = null
-    override fun presets() = saved.map { (id, versions) -> Preset(id, versions.last().kind, versions.last().name, "bambu", versions.size, "ACME 01.00", 0) }
+    override fun presets() = saved.map { (id, versions) -> Preset(id, versions.last().kind, versions.last().name, versions.last().flavor, versions.size, "ACME 01.00", 0) }
     override fun version(presetId: String, number: Int) = saved.getValue(presetId)[number - 1].let { PresetVersion(number, it.systemBase, 0, it.document, it.flattened) }
     override fun save(preset: SavePreset): SavedPreset {
       if (preset.name == refuse) throw ServerRefusal(422, "the server would not take it")
-      val id = "${preset.kind}/${preset.name}"
+      val id = listOfNotNull(preset.flavor.takeIf { it != "bambu" }, preset.kind, preset.name).joinToString("/")
       val versions = saved.getOrPut(id) { mutableListOf() }
       val changed = versions.lastOrNull()?.let { it.flattened != preset.flattened || it.document != preset.document } ?: true
       if (changed) versions += preset
       return SavedPreset(presets().first { it.id == id }, changed)
     }
     override fun printers() = printers.toList()
-    override fun addPrinter(printer: SavePrinter) = Printer("printer-${printers.size + 1}", printer.name, printer.model, printer.machinePreset).also { printers += it }
+    override fun addPrinter(printer: SavePrinter) = Printer("printer-${printers.size + 1}", printer.name, printer.model, printer.machinePreset, printer.enginePresets.orEmpty()).also { printers += it }
+    override fun savePrinter(id: String, printer: SavePrinter): Printer {
+      val at = printers.indexOfFirst { it.id == id }
+      return Printer(id, printer.name, printer.model, printer.machinePreset, printer.enginePresets ?: printers[at].enginePresets).also { printers[at] = it }
+    }
   }
 
   /** A made-up slicer install: one machine, its print settings, built-in filaments and some of the user's own. */
@@ -473,6 +490,20 @@ class AppTest {
     return { PresetLibrary(PresetSync(user, system, "ACME 01.00")) }
   }
 
+  /** OrcaSlicer on the same Mac: the same printer under the same name, with a print setting and filaments of its own. */
+  private fun orca(): () -> PresetLibrary {
+    val user = File(root, "orca/user")
+    val system = File(root, "orca/system")
+    fun write(base: File, path: String, json: String) = File(base, "$path.json").apply { parentFile.mkdirs(); writeText(json) }
+    write(system, "ACME", """{"version":"02.03"}""")
+    write(system, "ACME/machine/Box 0.4 nozzle", """{"name":"Box 0.4 nozzle","instantiation":"true","printer_model":"Box"}""")
+    write(system, "ACME/machine/Tower 0.4 nozzle", """{"name":"Tower 0.4 nozzle","instantiation":"true","printer_model":"Tower"}""")
+    write(system, "ACME/process/0.20mm Quality @Box", """{"name":"0.20mm Quality @Box","instantiation":"true","layer_height":"0.2","compatible_printers":["Box 0.4 nozzle"]}""")
+    write(system, "ACME/filament/PLA Basic @Box", """{"name":"PLA Basic @Box","instantiation":"true","nozzle_temperature":["220"],"compatible_printers":["Box 0.4 nozzle"]}""")
+    write(user, "filament/TPU soft", """{"name":"TPU soft","inherits":"PLA Basic @Box","nozzle_temperature":["230"]}""")
+    return { app.printdesk.presets.OrcaPresets(user, system).let { PresetLibrary(PresetSync(it, it.systemBase, SlicerId.ORCA)) } }
+  }
+
   /** Stands in for the server's materials and colors, with its rules about names and shades. */
   private class FakeMaterials(private val presets: FakePresets) : app.printdesk.desktop.MaterialServer {
     val colors = mutableListOf<app.printdesk.model.Color>()
@@ -490,7 +521,7 @@ class AppTest {
     override fun deleteColor(id: String) { colors.removeAll { it.id == id } }
     override fun materials() = materials.toList()
     override fun saveMaterial(id: String?, material: app.printdesk.model.SaveMaterial): app.printdesk.model.Material {
-      val saved = app.printdesk.model.Material(id ?: "material-${++made}", material.name, material.type, material.presets)
+      val saved = app.printdesk.model.Material(id ?: "material-${++made}", material.name, material.type, material.presets, material.enginePresets ?: materials.firstOrNull { it.id == id }?.enginePresets.orEmpty())
       val at = materials.indexOfFirst { it.id == saved.id }
       if (at >= 0) materials[at] = saved else materials += saved
       return saved
@@ -542,7 +573,7 @@ class AppTest {
   }
 
   private fun services(
-    server: FakeServer, sent: Sent = Sent(), fails: (JobPackage) -> Boolean = { false }, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null,
+    server: FakeServer, sent: Sent = Sent(), fails: (JobPackage) -> Boolean = { false }, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null, orca: (() -> PresetLibrary)? = null,
     materials: FakeMaterials = FakeMaterials(presets), warnings: List<String> = emptyList(), vault: TokenVault = FakeVault(),
     // Inline, so a screen has settled by the time the test looks at it.
     io: CoroutineContext = Dispatchers.Unconfined, computer: String = "Bench Mac",
@@ -554,12 +585,12 @@ class AppTest {
     editorFor = { server },
     machinesFor = { server },
     jobsFor = { server },
-    library = library ?: slicer(),
-    slicers = SlicerEngines(SlicerEngine { job, _, workDir ->
+    library = { of -> if (of == SlicerId.ORCA) orca?.invoke() ?: throw SlicerNotFound("OrcaSlicer has no printer presets on this Mac yet.") else (library ?: slicer())() },
+    slicers = SlicerEngine { job, _, workDir ->
       slices += "${job.jobName} for ${job.printer.name}"
       if (fails(job)) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
       SlicedJob(job.copy(warnings = warnings), File(workDir, "${job.jobName}.gcode.3mf").apply { parentFile.mkdirs(); delete(); writeText("gcode of $job, slice ${slices.size}") }, if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
-    }),
+    }.let { bambu -> SlicerEngines(bambu, object : SlicerEngine by bambu { override val id = SlicerId.ORCA }) },
     driver = sent,
     store = ConnectionStore(File(root, "connection.json"), vault),
     workRoot = File(root, "work"),
@@ -1245,6 +1276,66 @@ class AppTest {
   }
 
   @Test
+  fun `a plate goes by its recipe's slicer unless the job says another, which a duplicate keeps`() = runDesktopComposeUiTest(1280, 820) {
+    val server = workshop().apply { avoidsWalls = true; project = project.copy(jobRecipes = mapOf("Case and lid" to "r1", "Inserts" to "r2")) }
+    server.recipes = listOf(Recipe("r1", "Case"), Recipe("r2", "TPU insert", engine = SlicerId.ORCA))
+    openProject(services(server, presets = printers()))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithText("Bambu Studio and OrcaSlicer ·").assertExists()
+    press("Show slicing adjustments")
+    onNode(hasContentDescription("Slicer for Inserts") and androidx.compose.ui.test.hasText("As the recipe says (OrcaSlicer)", substring = true)).performScrollTo()
+    // The fake's Orca printer preset does not have what the adjustment sets, so there it changes both plates.
+    onNodeWithContentDescription(routing).performScrollTo().assertIsOn()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("47-new-job-slicer-per-plate")
+    press("Slicer for Case and lid")
+    onAllNodes(androidx.compose.ui.test.hasText("OrcaSlicer")).onLast().performClick()
+    waitForIdle()
+    onNodeWithText("OrcaSlicer ·").assertExists()
+    assertEquals(mapOf("Case and lid" to SlicerId.ORCA), server.resolved!!.engines)
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(mapOf("Case and lid" to SlicerId.ORCA), server.asked.single().engines)
+    assertTrue(server.given.isNotEmpty() && server.given.all { it.engine == SlicerId.ORCA })
+
+    press("Open job ${server.made.single().name}")
+    assertEquals(2, onAllNodes(androidx.compose.ui.test.hasText("1 copy · sliced for P2S · OrcaSlicer")).fetchSemanticsNodes().size)
+    onNodeWithText("Not needed: Orca's printer presets already do this").assertExists()
+    onNodeWithText("On by default", substring = true).assertDoesNotExist()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("48-job-slicers")
+    onNodeWithText("Duplicate").performClick()
+    waitForIdle()
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    // The insert's is the recipe's own, so only the other is kept apart from it.
+    assertEquals(mapOf("Case and lid" to SlicerId.ORCA), server.asked.last().engines)
+  }
+
+  @Test
+  fun `a job that the chosen slicer lacks presets for is not created, and says what is missing`() = runDesktopComposeUiTest(1280, 820) {
+    val server = workshop().apply { orcaLacks = "P2S has no OrcaSlicer machine preset" }
+    openProject(services(server, presets = printers()))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Show slicing adjustments")
+    onNodeWithContentDescription("Slicer for Inserts").performScrollTo().performClick()
+    waitForIdle()
+    onAllNodes(androidx.compose.ui.test.hasText("OrcaSlicer")).onLast().performClick()
+    waitForIdle()
+    onNodeWithText("Some plates cannot be sliced yet.").assertExists()
+    onNode(androidx.compose.ui.test.hasText("P2S has no OrcaSlicer machine preset", substring = true)).assertExists()
+    onNode(androidx.compose.ui.test.hasText("Printer presets are chosen under Presets", substring = true)).assertExists()
+    onNodeWithText("Create job").assertIsNotEnabled()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("47-new-job-slicer-lacks")
+  }
+
+  @Test
   fun `prints left over at the last quit are sliced at launch, and another computer's are only when asked`() = runComposeUiTest {
     val server = FakeServer()
     val before = services(server)
@@ -1835,6 +1926,40 @@ class AppTest {
   }
 
   @Test
+  fun `set up, a recipe's slicer and its print settings there are chosen on the plate`() = runDesktopComposeUiTest(1280, 820) {
+    val server = FakeServer().apply { project = project.copy(jobRecipes = mapOf("Case and lid" to "r1")); orcaLacks = "recipe 'Case' has no OrcaSlicer process preset for Workshop Box" }
+    val presets = FakePresets()
+    orca()().let { library ->
+      presets.save(library.prepare(library.machines().first { it.name == "Box 0.4 nozzle" }))
+      presets.save(library.prepare(library.forMachine("Box 0.4 nozzle")!!.process.single()))
+    }
+    slicer()().let { library -> presets.save(library.prepare(library.forMachine("Box 0.4 nozzle")!!.process.single())) }
+    presets.printers += Printer("box", "Workshop Box", "Box", "MACHINE/Box 0.4 nozzle", mapOf(SlicerId.ORCA to "orca/MACHINE/Box 0.4 nozzle"))
+    presets.printers += Printer("tower", "Tower", "Tower", "MACHINE/Tower 0.4 nozzle")
+    val services = services(server, presets = presets)
+    openProject(services)
+    onNodeWithText("Configure").performClick()
+    waitForIdle()
+    press("Plate Case and lid")
+    press("SLICER")
+    onNodeWithText("OrcaSlicer").performClick()
+    waitForIdle()
+    assertEquals(SlicerId.ORCA, server.recipes.first().engine)
+    onNodeWithText("Tower has no OrcaSlicer preset yet. Choose one under Presets.").assertExists()
+    onNode(androidx.compose.ui.test.hasText("recipe 'Case' has no OrcaSlicer process preset for Workshop Box", substring = true)).assertExists()
+    shot("15-setup-recipe-slicer")
+    server.orcaLacks = null
+    press("Print setting for Workshop Box")
+    // Only what OrcaSlicer has for it is offered, not Bambu Studio's.
+    onNodeWithText("0.20mm Standard @Box").assertDoesNotExist()
+    onNodeWithText("0.20mm Quality @Box").performClick()
+    waitForIdle()
+    assertEquals(mapOf(SlicerId.ORCA to mapOf("box" to "orca/PROCESS/0.20mm Quality @Box")), server.recipes.first().enginePresets)
+    assertEquals(SlicerId.ORCA, server.recipes.first().engine)
+    onNodeWithText("Nothing: it is ready to print").assertExists()
+  }
+
+  @Test
   fun `set up, a slot is printed in a material and offers its colors, less the ones left out`() = runComposeUiTest {
     val server = FakeServer()
     setUp(server)
@@ -2178,6 +2303,72 @@ class AppTest {
   }
 
   @Test
+  fun `OrcaSlicer's presets are worked with apart, and go to the printer that is there`() = runDesktopComposeUiTest(1280, 820) {
+    val presets = FakePresets()
+    openPresets(services(FakeServer(), presets = presets, orca = orca()))
+    onNodeWithText("Bambu Studio presets: ACME 01.00   ·   OrcaSlicer presets: ACME 02.03").assertExists()
+    addBox()
+    onNodeWithContentDescription("Show Box 0.4 nozzle").assertExists()
+
+    onNodeWithText("OrcaSlicer").performClick()
+    waitForIdle()
+    onNodeWithText("OrcaSlicer's preset for Box 0.4 nozzle").assertExists()
+    onNodeWithText("No preset yet").assertExists()
+    onNodeWithText("for this model").assertExists()
+    shot("11-presets-orca-waiting")
+    onAllNodes(androidx.compose.ui.test.hasText("for this model")).onLast().performClick()
+    waitForIdle()
+    val bambu = "MACHINE/Box 0.4 nozzle"
+    assertEquals(listOf(Printer("printer-1", "Box 0.4 nozzle", "Box", bambu, mapOf(SlicerId.ORCA to "orca/$bambu"))), presets.printers)
+    onNodeWithText("Box 0.4 nozzle now has OrcaSlicer's preset Box 0.4 nozzle. Its print settings and your filaments for it are ready to review.").assertExists()
+    onNodeWithContentDescription("Always synced: TPU soft").assertExists()
+    onNodeWithContentDescription("Always synced: PLA tuned").assertDoesNotExist()
+    shot("11-presets-orca")
+    onNodeWithText("Review 2 changes…").performClick()
+    waitForIdle()
+    onNodeWithText("Send 2 presets").performClick()
+    waitForIdle()
+    assertEquals(setOf("Box 0.4 nozzle", "0.20mm Quality @Box", "TPU soft"), presets.presets().filter { it.flavor == "orca" }.map { it.name }.toSet())
+    // Bambu Studio's are as they were: its own are still to be sent.
+    onNodeWithText("Bambu Studio").performClick()
+    waitForIdle()
+    onNodeWithText("Review 3 changes…").assertExists()
+  }
+
+  @Test
+  fun `without OrcaSlicer its side of the presets says so, and the way back is there`() = runComposeUiTest {
+    openPresets(services(FakeServer()))
+    onNodeWithText("Bambu Studio presets: ACME 01.00").assertExists()
+    onNodeWithText("OrcaSlicer").performClick()
+    waitForIdle()
+    onNodeWithText("OrcaSlicer has no printer presets on this Mac yet.").assertExists()
+    shot("11-presets-orca-missing")
+    onNodeWithText("Bambu Studio").performClick()
+    waitForIdle()
+    onNodeWithText("Start with a printer").assertExists()
+  }
+
+  @Test
+  fun `a material has a profile of each slicer`() = runDesktopComposeUiTest(1280, 820) {
+    val presets = FakePresets()
+    val library = orca()()
+    presets.save(library.prepare(library.machines().first { it.name == "Box 0.4 nozzle" }))
+    presets.save(library.prepare(library.custom().single()))
+    presets.printers += Printer("printer-1", "Workshop Box", "Box", null, mapOf(SlicerId.ORCA to "orca/MACHINE/Box 0.4 nozzle"))
+    val materials = FakeMaterials(presets)
+    materials.materials += app.printdesk.model.Material("mat", "TPU 95A", "TPU", mapOf("printer-1" to "x"))
+    openMaterials(services(FakeServer(), presets = presets, materials = materials))
+    onNodeWithText("OrcaSlicer profiles").performClick()
+    waitForIdle()
+    onNode(androidx.compose.ui.test.hasText("cannot print this material from OrcaSlicer", substring = true)).assertExists()
+    press("Profile for Workshop Box")
+    onNodeWithText("TPU soft").performClick()
+    waitForIdle()
+    assertEquals(app.printdesk.model.Material("mat", "TPU 95A", "TPU", mapOf("printer-1" to "x"), mapOf(SlicerId.ORCA to mapOf("printer-1" to "orca/FILAMENT/TPU soft"))), materials.materials.single())
+    shot("18-material-orca-profile")
+  }
+
+  @Test
   fun `nothing is sent before the review, which lists exactly what will go`() = runComposeUiTest {
     val presets = FakePresets()
     openPresets(services(FakeServer(), presets = presets))
@@ -2239,7 +2430,7 @@ class AppTest {
     onNodeWithContentDescription("Show 2 presets of yours").performClick()
     waitForIdle()
     onNodeWithText("Can't be read").assertExists()
-    onNodeWithText("not found (needed by 'Orphan')", substring = true).assertExists()
+    onNodeWithText("It is based on the process preset 'A preset that is gone', which Bambu Studio does not have on this computer.", substring = true).assertExists()
     shot("13-presets-others")
   }
 

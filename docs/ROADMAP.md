@@ -252,11 +252,18 @@ printer, shipped disabled.
 - **TODO when the owner is ready:** move one printer to LAN-only Developer
   Mode and verify the LAN driver on hardware [D21].
 
+## Slicers
+
+- Done: the slicer engines have a module of their own [D113], and OrcaSlicer is
+  the second one, chosen on a recipe [D114]. Tried on real plates with one and
+  two filaments through a local server and the command line; not yet printed.
+- Next: slicing on the server with the same engines [D13], and keeping the
+  sliced files there. Then direct LAN sending from the server.
+
 ## Later, unscheduled
 
 - Mobile app as a server-only client, set up the Campfire way [D24, D38].
 - Shopkeep link [D14 to D16, D27], after Shopkeep's overhaul.
-- Orca as a second slicer engine [D5]. The engines have a module of their own
-  by now [D113]; Orca itself comes next.
-- Plate packing for quantity [D33]; 3D previews [D35]; server-side slicing [D13].
+- Defaults for slicing adjustments on a recipe [D112].
+- Plate packing for quantity [D33]; 3D previews [D35].
 - Windows and Linux desktop builds [D36]; auto-update packaging [D43].

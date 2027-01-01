@@ -2,14 +2,13 @@ package app.printdesk.desktop
 
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavedPreset
+import app.printdesk.model.SlicerId
 import app.printdesk.presets.DirectoryPresetSource
 import app.printdesk.presets.PresetFlattener
+import app.printdesk.presets.InstalledPresets
 import app.printdesk.presets.PresetKind
+import app.printdesk.presets.vendorVersion
 import java.io.File
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 
 /** A preset to copy, named the way the slicer names it. */
 data class PresetName(val kind: PresetKind, val name: String)
@@ -31,15 +30,17 @@ sealed interface SyncResult {
  * slicer's folders. Each preset is sent twice over: as the slicer stores it, and flattened against
  * the slicer's own system presets, which is the form a command-line slice needs.
  */
-class PresetSync(private val userRoot: File, private val systemRoot: File, val systemBase: String) {
-  private val source = DirectoryPresetSource(listOf(userRoot), systemRoot)
+class PresetSync(private val source: InstalledPresets, val systemBase: String, val slicer: SlicerId) {
+  /** Bambu Studio's, which keeps each preset in a file of its own. */
+  constructor(userRoot: File, systemRoot: File, systemBase: String) : this(DirectoryPresetSource(listOf(userRoot), systemRoot), systemBase, SlicerId.BAMBU)
+
   private val flattener = PresetFlattener(source)
 
   /** The user's own presets, by kind then name. */
   fun userPresets(): List<PresetName> = PresetKind.entries.flatMap { kind -> source.userNames(kind).map { PresetName(kind, it) } }
 
   /** The slicer's folders, for looking presets up without sending them. */
-  val presets: DirectoryPresetSource get() = source
+  val presets: InstalledPresets get() = source
 
   /** [preset] with everything it inherits filled in. Throws with the reason when a parent is missing. */
   fun flatten(preset: PresetName) = flattener.flatten(preset.kind, preset.name)
@@ -51,7 +52,7 @@ class PresetSync(private val userRoot: File, private val systemRoot: File, val s
     return SavePreset(
       kind = app.printdesk.model.PresetKind.valueOf(preset.kind.name),
       name = preset.name,
-      flavor = FLAVOR,
+      flavor = slicer.text,
       systemBase = systemBase,
       document = own,
       flattened = flattened.document,
@@ -69,19 +70,10 @@ class PresetSync(private val userRoot: File, private val systemRoot: File, val s
   }
 
   companion object {
-    const val FLAVOR = "bambu"
-
     /**
      * The version of the system presets in [systemRoot], read from the `<vendor>.json` beside it,
      * which is how Bambu Studio ships them. Null when it cannot be read.
      */
-    fun systemBaseOf(systemRoot: File): String? {
-      val manifest = File(systemRoot.parentFile ?: return null, "${systemRoot.name}.json").takeIf { it.isFile } ?: return null
-      return try {
-        (Json.parseToJsonElement(manifest.readText()).jsonObject["version"] as? JsonPrimitive)?.contentOrNull?.let { "${systemRoot.name} $it" }
-      } catch (e: Exception) {
-        null
-      }
-    }
+    fun systemBaseOf(systemRoot: File): String? = vendorVersion(systemRoot)?.let { "${systemRoot.name} $it" }
   }
 }

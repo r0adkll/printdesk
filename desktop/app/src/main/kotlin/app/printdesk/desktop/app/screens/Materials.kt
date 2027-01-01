@@ -65,6 +65,10 @@ import app.printdesk.model.Material
 import app.printdesk.model.Preset
 import app.printdesk.model.PresetKind
 import app.printdesk.model.Printer
+import app.printdesk.model.SlicerId
+import app.printdesk.model.machinePreset
+import app.printdesk.model.presets
+import app.printdesk.desktop.fits
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
 import com.slack.circuit.runtime.CircuitUiEvent
@@ -83,8 +87,8 @@ data object MaterialsScreen : Screen {
     val materials: List<Material>,
     val colors: List<Color>,
     val printers: List<Printer>,
-    /** The filament presets on the server that fit each printer, by printer id. */
-    val profiles: Map<String, List<Preset>>,
+    /** Each slicer's filament presets on the server that fit each printer, by printer id. */
+    val profiles: Map<SlicerId, Map<String, List<Preset>>>,
     /** What the server has of the filament catalog. Null until it has answered. */
     val catalog: CatalogStatus?,
     val catalogError: String?,
@@ -105,7 +109,7 @@ data object MaterialsScreen : Screen {
   ) : CircuitUiState
 
   sealed interface Event : CircuitUiEvent {
-    data class SaveMaterial(val id: String?, val name: String, val type: String, val presets: Map<String, String>) : Event
+    data class SaveMaterial(val id: String?, val name: String, val type: String, val presets: Map<String, String>, val enginePresets: Map<SlicerId, Map<String, String>>? = null) : Event
     data class DeleteMaterial(val id: String) : Event
     data class SaveColor(val id: String?, val name: String, val hex: String, val materialId: String?) : Event
     data class DeleteColor(val id: String) : Event
@@ -214,11 +218,10 @@ class MaterialsPresenter(private val navigator: Navigator, private val services:
 
     val current = found
     val profiles = remember(current) {
-      val machines = current?.presets.orEmpty().filter { it.kind == PresetKind.MACHINE }.associate { it.id to it.name }
+      val machines = current?.presets.orEmpty().filter { it.kind == PresetKind.MACHINE }.associateBy { it.id }
       val filaments = current?.presets.orEmpty().filter { it.kind == PresetKind.FILAMENT }.sortedBy { it.name.lowercase() }
-      current?.printers.orEmpty().associate { printer ->
-        val machine = machines[printer.machinePreset]
-        printer.id to filaments.filter { it.compatiblePrinters.isEmpty() || machine in it.compatiblePrinters }
+      SlicerId.all.associateWith { slicer ->
+        current?.printers.orEmpty().associate { printer -> printer.id to filaments.filter { it.flavor == slicer.text && it.fits(machines[printer.machinePreset(slicer)]) } }
       }
     }
 
@@ -267,7 +270,7 @@ class MaterialsPresenter(private val navigator: Navigator, private val services:
           listOf("Fetched the catalog: ${count(fetched.brands, "maker")} and ${count(fetched.colors, "color")}.")
         }
         is MaterialsScreen.Event.SaveMaterial -> change("Saving…") {
-          val saved = server.saveMaterial(event.id, SaveMaterial(event.name.trim(), event.type.trim(), event.presets))
+          val saved = server.saveMaterial(event.id, SaveMaterial(event.name.trim(), event.type.trim(), event.presets, event.enginePresets))
           if (event.id == null) created = saved.id
           listOf(if (event.id == null) "Added ${saved.name}." else "Saved ${saved.name}.")
         }
@@ -349,7 +352,7 @@ fun MaterialsUi(state: MaterialsScreen.State, modifier: Modifier = Modifier) {
       if (state.materials.isEmpty()) Text("None yet. Add colors from the catalog, or make a material of your own.", Modifier.padding(horizontal = Space.s), style = Type.muted)
       for (material in state.materials) {
         val colors = state.colors.count { it.materialId == material.id }
-        val missing = state.printers.filter { it.id !in material.presets }
+        val missing = state.printers.filter { printer -> SlicerId.all.none { printer.id in material.presets(it) } }
         val standing = if (missing.isEmpty()) count(colors, "color") to Ink.muted else "no profile for ${missing.joinToString(", ") { it.name }}" to Ink.warn
         Pick(material.name, material.type, standing, selected = showing == Showing.Of(material.id)) { picked = Showing.Of(material.id) }
       }
@@ -406,19 +409,26 @@ private fun ColumnScope.MaterialPane(material: Material, state: MaterialsScreen.
   if (state.printers.isEmpty()) {
     Text("No printers yet. Add one under Presets, and each material can then say which profile it prints with there.", style = Type.muted)
   } else {
+    // Until a printer can be sliced for with another slicer there is nothing to choose between.
+    var slicer by remember { mutableStateOf(SlicerId.BAMBU) }
+    val profiles = material.presets(slicer)
+    if (state.printers.any { it.enginePresets.isNotEmpty() } || material.enginePresets.isNotEmpty()) Row { Segments(SlicerId.all.map { it to "${it.label} profiles" }, slicer) { slicer = it } }
     Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) {
       for (printer in state.printers) {
-        val fits = state.profiles[printer.id].orEmpty()
-        val chosen = material.presets[printer.id]
+        val fits = state.profiles[slicer]?.get(printer.id).orEmpty()
+        val chosen = profiles[printer.id]
         val options = listOf<Pair<String?, String>>(null to "None") + fits.map { it.id to it.name } + listOfNotNull(chosen?.takeIf { id -> fits.none { it.id == id } }?.let { it to "A preset made for another printer" })
         Select("Profile for ${printer.name}", options, chosen, { picked ->
-          val presets = if (picked == null) material.presets - printer.id else material.presets + (printer.id to picked)
-          state.eventSink(MaterialsScreen.Event.SaveMaterial(material.id, material.name, material.type, presets))
+          val presets = if (picked == null) profiles - printer.id else profiles + (printer.id to picked)
+          state.eventSink(
+            if (slicer == SlicerId.BAMBU) MaterialsScreen.Event.SaveMaterial(material.id, material.name, material.type, presets)
+            else MaterialsScreen.Event.SaveMaterial(material.id, material.name, material.type, material.presets, material.enginePresets + (slicer to presets)),
+          )
         })
       }
     }
-    if (state.printers.any { it.id !in material.presets }) {
-      Text("A printer with no profile here cannot print this material. Profiles come from Presets: send the filament preset, then choose it here.", style = Type.body.copy(color = Ink.warn))
+    if (state.printers.any { it.id !in profiles }) {
+      Text("A printer with no profile here cannot print this material${if (slicer == SlicerId.BAMBU) "" else " from ${slicer.label}"}. Profiles come from Presets: send the filament preset, then choose it here.", style = Type.body.copy(color = Ink.warn))
     }
   }
   ColorList(state.colors.filter { it.materialId == material.id }, material.id, state)

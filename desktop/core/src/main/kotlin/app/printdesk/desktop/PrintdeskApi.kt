@@ -38,6 +38,7 @@ import app.printdesk.model.PresetVersion
 import app.printdesk.model.Printer
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
+import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SavedPreset
 import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Project
@@ -179,6 +180,7 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun save(preset: SavePreset) = send("/presets", SavePreset.serializer(), preset, SavedPreset.serializer())
   override fun printers() = get("/printers", ListSerializer(Printer.serializer()))
   override fun addPrinter(printer: SavePrinter) = send("/printers", SavePrinter.serializer(), printer, Printer.serializer())
+  override fun savePrinter(id: String, printer: SavePrinter) = send("/printers/$id", SavePrinter.serializer(), printer, Printer.serializer(), put = true)
 
   override fun colors() = get("/colors", ListSerializer(Color.serializer()))
   override fun saveColor(id: String?, color: SaveColor) = send(id?.let { "/colors/$it" } ?: "/colors", SaveColor.serializer(), color, Color.serializer(), put = id != null)
@@ -197,6 +199,7 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
     send("/projects/$projectId/colorways" + (id?.let { "/$it" } ?: ""), SaveColorway.serializer(), colorway, Colorway.serializer(), put = id != null)
   override fun deleteColorway(projectId: String, id: String) = delete("/projects/$projectId/colorways/$id")
   override fun recipes() = get("/recipes", ListSerializer(Recipe.serializer()))
+  override fun saveRecipe(id: String, recipe: SaveRecipe) = send("/recipes/$id", SaveRecipe.serializer(), recipe, Recipe.serializer(), put = true)
 
   override fun catalogStatus() = get("/catalog", CatalogStatus.serializer())
   override fun refreshCatalog(): CatalogStatus =

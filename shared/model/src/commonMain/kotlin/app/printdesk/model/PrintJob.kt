@@ -84,6 +84,8 @@ data class JobPrint(
   val startedAtEpochMillis: Long?,
   /** When it was done, stopped or cancelled. */
   val finishedAtEpochMillis: Long?,
+  /** The slicer its plate is sliced with, as it was when the job was made (D114). */
+  val engine: SlicerId = SlicerId.BAMBU,
 )
 
 enum class PrintStatus {
@@ -148,6 +150,8 @@ data class CreatePrintJob(
   val orderRef: String? = null,
   /** What to set slicing adjustments to, by [Adjustment.id]. Those left out go by their defaults. */
   val adjustments: Map<String, AdjustmentValue> = emptyMap(),
+  /** The slicer for a plate, by its name, where it is not to be its recipe's. */
+  val engines: Map<String, SlicerId> = emptyMap(),
 )
 
 /** Where the copies of one plate are printed. They add up to the job's quantity. */

@@ -42,3 +42,7 @@ interface MaterialServer {
   /** Adds the named colors of a line, making its material when there is none. */
   fun addCatalogColors(lineId: String, colors: List<String>): AddedCatalogColors
 }
+
+/** Whether a preset says it is for the printer that has this [machine] preset. One that names no printers fits any, and so does every one when there is no machine preset to go by. */
+fun app.printdesk.model.Preset.fits(machine: app.printdesk.model.Preset?): Boolean =
+  machine == null || compatiblePrinters.isEmpty() || machine.name in compatiblePrinters || machine.answersTo.any { it in compatiblePrinters }

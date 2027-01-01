@@ -17,6 +17,7 @@ import app.printdesk.model.SaveMaterial
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SavedPreset
+import app.printdesk.model.SlicerId
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.put
@@ -183,8 +184,8 @@ class CatalogApiTest {
   fun `each printer gets the line's own profile when the server has one, and a hand-picked one is kept`() = withServer(catalog = { dump }) {
     fetched()
     fun doc(vararg pairs: Pair<String, String>) = buildJsonObject { pairs.forEach { (k, v) -> put(k, v) } }
-    suspend fun preset(kind: PresetKind, name: String, vararg flat: Pair<String, String>) =
-      post("/presets", SavePreset.serializer(), SavePreset(kind, name, "bambu", "2.9.2", doc(), doc("layer_height" to "0.2", *flat))).read(SavedPreset.serializer()).preset
+    suspend fun preset(kind: PresetKind, name: String, vararg flat: Pair<String, String>, flavor: String = "bambu") =
+      post("/presets", SavePreset.serializer(), SavePreset(kind, name, flavor, "2.9.2", doc(), doc("layer_height" to "0.2", *flat))).read(SavedPreset.serializer()).preset
     suspend fun printer(name: String, machine: String) = post("/printers", SavePrinter.serializer(), SavePrinter(name, "P", machine)).read(Printer.serializer())
     val p2s = printer("P2S", preset(PresetKind.MACHINE, "Bambu Lab P2S 0.4 nozzle").id)
     val garage = printer("Garage", preset(PresetKind.MACHINE, "Bambu Lab P1S 0.4 nozzle").id)
@@ -203,6 +204,18 @@ class CatalogApiTest {
     }
     assertEquals(emptyList(), plan("l-basic").printersWithoutProfile)
     assertEquals(mapOf(p2s.id to basicForP2s.id, garage.id to tuned.id), add("l-basic", "Orange").material.presets)
+    assertEquals(emptyMap(), added.material.enginePresets)
+
+    // OrcaSlicer's own preset of the line, called the same, goes with OrcaSlicer's.
+    val orca = preset(PresetKind.FILAMENT, "Bambu PLA Basic @BBL P2S", "compatible_printers" to "Bambu Lab P2S 0.4 nozzle", flavor = "orca")
+    val machine = preset(PresetKind.MACHINE, "Bambu Lab P2S 0.4 nozzle", flavor = "orca")
+    client.put("/api/v1/printers/${p2s.id}") {
+      contentType(ContentType.Application.Json)
+      setBody(Json.encodeToString(SavePrinter.serializer(), SavePrinter("P2S", "P", p2s.machinePreset, mapOf(SlicerId.ORCA to machine.id))))
+    }
+    val both = add("l-basic", "Orange").material
+    assertEquals(mapOf(p2s.id to basicForP2s.id, garage.id to tuned.id), both.presets)
+    assertEquals(mapOf(SlicerId.ORCA to mapOf(p2s.id to orca.id)), both.enginePresets)
   }
 
   @Test

@@ -176,7 +176,7 @@ private fun PlateCard(services: Services, job: PrintJob, copies: List<JobPrint>,
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
       Text(plate.plateName, style = Type.heading, maxLines = 1)
       val printers = copies.map { it.printerName }.distinct().joinToString(", ")
-      Text("${if (copies.size == 1) "1 copy" else "${copies.size} copies"} · ${if (copies.all { it.slice != null }) "sliced for" else "for"} $printers", Modifier.weight(1f), style = Type.muted, maxLines = 1)
+      Text("${if (copies.size == 1) "1 copy" else "${copies.size} copies"} · ${if (copies.all { it.slice != null }) "sliced for" else "for"} $printers · ${copies.map { it.engine.label }.distinct().joinToString(" and ")}", Modifier.weight(1f), style = Type.muted, maxLines = 1)
       // Copies for different printers are sliced apart, and then one set of numbers is not true of all.
       copies.map { it.slice }.distinctBy { it?.fingerprint }.singleOrNull()?.let { slice ->
         val slots = services.slotsOf(job, plate.plateId)?.takeIf { it.size == slice.filamentGrams.size }
@@ -309,6 +309,8 @@ private fun Rail(state: JobScreen.State, job: PrintJob) {
 
 /** What the job has an adjustment set to. Which plates it changes depends on their recipes, so that is said along with it. */
 private fun PrintJob.says(adjustment: Adjustment): String {
+  // Whether the printer's preset has it after all is only known where the package is made; that it has is the rule.
+  if (prints.none { it.engine in adjustment.engines }) return adjustment.notNeeded
   val own = adjustments[adjustment.id]
   val on = (own ?: adjustment.default) == AdjustmentValue.ON
   return (if (on) "On" else "Off") + (if (own == null) " by default" else "") + if (on) ", for ${adjustment.appliesTo}" else ""

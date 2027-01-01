@@ -18,7 +18,8 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
 
 - **Slicer engine** [D5, D113]: `slice(job package, where its files come from,
   a folder) -> sliced file + time and grams`. `SlicerEngines` finds the one a
-  package is for. Implemented by Bambu Studio's command line, run on the
+  package is for. Implemented by the command lines of Bambu Studio and
+  OrcaSlicer [D114], run on the
   desktop [D13]. It knows no operating system: a `SlicerLocator` says where
   slicers are. What the server puts in the job file for a slicer is behind
   `JobFileBuilder`.
@@ -42,8 +43,12 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   In the desktop app `Live` listens: it hands statuses to the app's
   `MachineWatch`, has `Jobs` and the project list read again, and gives news to
   `Notifications`, which shows it through a `Notifier` [D110].
-- **Platform services** on the desktop [D36]: slicer location, Bambu Studio
-  preset folder, Connect launch.
+- **Presets** [D29, D114]: `InstalledPresets` is what a slicer has on a
+  computer. Bambu Studio's are files (`DirectoryPresetSource`); OrcaSlicer's
+  built-in ones are binary caches (`OrcaPresets`). Each preset carries the
+  slicer's word as its flavor, and the server never mixes them for a plate.
+- **Platform services** on the desktop [D36]: slicer location, the slicers'
+  preset folders, Connect launch.
 - **Shopkeep** [D16, D27]: nothing in the model may assume it exists.
 
 ## Data model
@@ -53,13 +58,14 @@ Project 1─* ProjectVersion 1─* Job ─ PlateTemplate (file, by hash)
                                Job 1─* Part ─* Slot (of the version)
 Project 1─* Option (shape | color)      color option ─ Slot, allowed Colors
 Project 1─* Colorway (named option choices)
-Material 1─* Color (shade)              Material 1─* Preset (per printer)
-Recipe 1─* Preset (process, per printer)   Job ─ Recipe
+Material 1─* Color (shade)              Material 1─* Preset (per printer and slicer)
+Recipe ─ slicer, 1─* Preset (process, per printer and slicer)   Job ─ Recipe
 Job 1─* object ─ seam corner (by job and object name) [D103]
-Printer ─ machine Preset, dispatch driver, plate type
+Printer 1─* machine Preset (per slicer), dispatch driver, plate type
 Printer 1─* Machine (address, serial, pinned certificate, whether its issuer was verified, encrypted access code) [D96, D101]
 PrintJob (project version, every option choice, colors as they were, quantity, code) 1─* JobPrint
 JobPrint ─ plate (a Job of the version), copy, code, printer, machine, status, slice numbers [D105]
+PrintJob ─ slicer of each plate, as it was [D114]
 PrintJob ─ adjustments it sets, by id; the list of them is in code (`Adjustments`) [D112]
 Preset: slicer flavor, system base version, document, version history [D4, D29]
 ```

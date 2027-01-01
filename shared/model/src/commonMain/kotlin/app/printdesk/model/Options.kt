@@ -63,6 +63,8 @@ data class ResolveRequest(
   val choices: Map<String, String> = emptyMap(),
   /** Printer id per job name, to override the suggestion (D34). */
   val printers: Map<String, String> = emptyMap(),
+  /** Slicer per plate name, where it is not to be the recipe's (D114). */
+  val engines: Map<String, SlicerId> = emptyMap(),
 )
 
 /** What would print: which jobs, and the color in each slot those jobs use. */
@@ -89,6 +91,8 @@ data class ResolvedJob(
   val machine: PresetRef? = null,
   val process: PresetRef? = null,
   val filaments: List<ResolvedFilament> = emptyList(),
+  /** The slicer all these presets are for: the one in the request, else the recipe's. */
+  val engine: SlicerId = SlicerId.BAMBU,
 )
 
 @Serializable

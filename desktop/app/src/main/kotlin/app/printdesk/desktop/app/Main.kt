@@ -50,7 +50,10 @@ import androidx.compose.ui.window.rememberWindowState
 import app.printdesk.desktop.BambuConnectHandoff
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.HttpPrintdeskApi
-import app.printdesk.desktop.bambuStudioLibrary
+import app.printdesk.desktop.PresetLibrary
+import app.printdesk.desktop.presetLibrary
+import app.printdesk.desktop.SlicerNotFound
+import app.printdesk.model.SlicerId
 import app.printdesk.desktop.MacSlicers
 import app.printdesk.desktop.slicerEngines
 import app.printdesk.engine.SlicerEngines
@@ -115,7 +118,7 @@ interface AppGraph {
       editorFor = { HttpPrintdeskApi(it.server, it.token) },
       machinesFor = { HttpPrintdeskApi(it.server, it.token) },
       jobsFor = { HttpPrintdeskApi(it.server, it.token) },
-      library = { bambuStudioLibrary(home) },
+      library = { slicer -> presetLibrary(slicer, home) },
       slicers = slicers,
       driver = driver,
       store = ConnectionStore(
@@ -166,6 +169,17 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
   })
   .build()
 
+/** Which release of its built-in presets each slicer here has. Only the usual slicer is missed when it is not here. */
+private fun slicerNote(library: (SlicerId) -> PresetLibrary): String = SlicerId.all.mapNotNull { slicer ->
+  try {
+    "${slicer.label} presets: ${library(slicer).version}"
+  } catch (e: SlicerNotFound) {
+    e.message.takeIf { slicer == SlicerId.BAMBU }
+  } catch (e: Exception) {
+    e.message ?: "${slicer.label}'s presets could not be read"
+  }
+}.joinToString("   ·   ")
+
 /**
  * The whole window (D67, D85): the app's places down the side from the very top, where the window's
  * own buttons are; beside it a toolbar over the screen in front; and a status bar. [titleBar] wraps
@@ -182,13 +196,7 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
     start = if (saved != null) ProjectsScreen else ConnectScreen
   }
   LaunchedEffect(Unit) {
-    services.slicerNote = withContext(services.io) {
-      try {
-        "Bambu Studio presets: ${services.library().version}"
-      } catch (e: Exception) {
-        e.message ?: "Bambu Studio was not found"
-      }
-    }
+    services.slicerNote = withContext(services.io) { slicerNote(services.library) }
   }
   // How each project was last looked at is written down whenever it changes, to be there at the next launch.
   LaunchedEffect(Unit) {

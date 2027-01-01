@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.height
 import app.printdesk.desktop.app.Divider
 import androidx.compose.ui.semantics.selected
@@ -81,11 +82,12 @@ import com.slack.circuit.runtime.screen.Screen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
+import app.printdesk.model.Printer
+import app.printdesk.model.SlicerId
+import app.printdesk.model.machinePreset
 
 /**
- * Brings the slicer's presets to the server (D66): choose your printers, and what goes with each
+ * Brings a slicer's presets to the server (D66), one slicer at a time (D114): choose your printers, and what goes with each
  * is laid out. A printer's own preset, its print settings and every preset you made are always
  * sent; the slicer's built-in filaments are sent when ticked.
  */
@@ -97,6 +99,9 @@ data object PresetsScreen : Screen {
   }
 
   data class Section(val printer: String, val machine: String, val settings: List<Line>, val filaments: List<Line>)
+
+  /** A printer on the server that has no machine preset of the slicer's yet, and the ones made for its model. */
+  data class Waiting(val printerId: String, val printer: String, val model: String, val fitting: List<LocalPreset>)
 
   data class State(
     val loading: Boolean,
@@ -110,13 +115,21 @@ data object PresetsScreen : Screen {
     val busy: String?,
     val results: List<String>,
     val error: String?,
+    /** Whose presets these are. */
+    val slicer: SlicerId = SlicerId.BAMBU,
+    val waiting: List<Waiting> = emptyList(),
+    /** Every machine preset, to choose one from for a printer that is waiting. */
+    val machines: List<LocalPreset> = emptyList(),
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState {
     val pending get() = (sections.flatMap { it.settings + it.filaments } + others).filter { it.pending }.distinctBy { it.preset.id }
   }
 
   sealed interface Event : CircuitUiEvent {
-    data class AddPrinter(val machine: String) : Event
+    /** Works with another slicer's presets. */
+    data class Slicer(val slicer: SlicerId) : Event
+    /** Makes a printer of a machine preset, or gives the preset to the printer that is waiting for one. */
+    data class AddPrinter(val machine: String, val printerId: String? = null) : Event
     data class Toggle(val preset: PresetName) : Event
     data class Search(val text: String) : Event
     data object Sync : Event
@@ -127,13 +140,16 @@ data object PresetsScreen : Screen {
 
 class PresetsPresenter(private val navigator: Navigator, private val services: Services) : Presenter<PresetsScreen.State> {
   /** What one look at the slicer and the server found. */
-  private class Found(val library: PresetLibrary, val sections: List<PresetsScreen.Section>, val others: List<PresetsScreen.Line>, val addable: List<LocalPreset>, val onServer: Set<PresetName>)
+  private class Found(val library: PresetLibrary, val sections: List<PresetsScreen.Section>, val others: List<PresetsScreen.Line>, val addable: List<LocalPreset>, val onServer: Set<PresetName>, val waiting: List<PresetsScreen.Waiting>, val machines: List<LocalPreset>, val printers: List<Printer>)
 
   @Composable
   override fun present(): PresetsScreen.State {
-    val session = services.session ?: return PresetsScreen.State(false, emptyList(), emptyList(), emptyList(), "", null, emptyList(), "Not connected.") {}
+    val session = services.session ?: return PresetsScreen.State(false, emptyList(), emptyList(), emptyList(), "", null, emptyList(), "Not connected.", eventSink = {})
     var found by remember { mutableStateOf<Found?>(null) }
-    var chosen by remember { mutableStateOf(emptySet<PresetName>()) }
+    var slicer by remember { mutableStateOf(SlicerId.BAMBU) }
+    /** The ticks of each slicer: two may have a preset of one name. */
+    var ticks by remember { mutableStateOf(emptyMap<SlicerId, Set<PresetName>>()) }
+    val chosen = ticks[slicer].orEmpty()
     var search by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf(emptyList<String>()) }
@@ -144,11 +160,12 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
     // Sending presets is a change of the settings for each, and is followed by a look of its own.
     var settings by remember { mutableIntStateOf(services.live.settings) }
     if (busy == null && settings != services.live.settings) settings = services.live.settings
-    LaunchedEffect(load, settings) {
+    LaunchedEffect(load, settings, slicer) {
       error = null
+      val of = slicer
       try {
         val looked = withContext(services.io) {
-          val library = services.library()
+          val library = services.library(of)
           val presets = session.presets.presets()
           val compare = PresetComparison(library, session.presets, presets)
           val machineNameById = presets.filter { it.kind == app.printdesk.model.PresetKind.MACHINE }.associate { it.id to it.name }
@@ -157,7 +174,7 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
           fun line(preset: LocalPreset, optional: Boolean) = PresetsScreen.Line(preset, statuses.getOrPut(preset.id) { compare.status(preset) }, optional, chosen = false)
 
           val sections = printers.mapNotNull { printer ->
-            val with = machineNameById[printer.machinePreset]?.let(library::forMachine) ?: return@mapNotNull null
+            val with = machineNameById[printer.machinePreset(of)]?.let(library::forMachine) ?: return@mapNotNull null
             PresetsScreen.Section(
               printer.name, with.machine.name,
               settings = (listOf(with.machine) + with.process).map { line(it, optional = false) },
@@ -168,10 +185,13 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
           val others = library.custom().filter { it.id !in placed }.map { line(it, optional = false) }
           val taken = sections.map { it.machine }.toSet()
           val onServer = sections.flatMap { it.filaments }.filter { it.optional && compare.isOnServer(it.preset) }.map { it.preset.id }.toSet()
-          Found(library, sections, others, library.machines().filter { it.name !in taken }, onServer)
+          val machines = library.machines()
+          val models = if (printers.all { it.machinePreset(of) != null }) emptyMap() else machines.associateWith(library::modelOf)
+          val waiting = printers.filter { it.machinePreset(of) == null }.map { printer -> PresetsScreen.Waiting(printer.id, printer.name, printer.model, machines.filter { models[it] == printer.model }) }
+          Found(library, sections, others, machines.filter { it.name !in taken }, onServer, waiting, machines, printers)
         }
         // Built-in filaments already on the server stay ticked; ticks made since the last look are kept.
-        chosen = chosen + looked.onServer
+        ticks = ticks + (of to ticks[of].orEmpty() + looked.onServer)
         found = looked
       } catch (e: CancellationException) {
         throw e
@@ -199,7 +219,7 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
     }
 
     fun PresetsScreen.Line.marked() = copy(chosen = preset.id in chosen)
-    val current = found
+    val current = found?.takeIf { it.library.slicer == slicer }
     val state = PresetsScreen.State(
       loading = current == null && error == null,
       sections = current?.sections.orEmpty().map { it.copy(filaments = it.filaments.map { line -> line.marked() }) },
@@ -209,6 +229,9 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
       busy = busy,
       results = results,
       error = error,
+      slicer = slicer,
+      waiting = current?.waiting.orEmpty(),
+      machines = current?.machines.orEmpty(),
       eventSink = {},
     )
     return state.copy(eventSink = { event ->
@@ -216,21 +239,25 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
         PresetsScreen.Event.Back -> navigator.resetRoot(ProjectsScreen)
         PresetsScreen.Event.Reload -> { results = emptyList(); load++ }
         is PresetsScreen.Event.Search -> search = event.text
-        is PresetsScreen.Event.Toggle -> chosen = if (event.preset in chosen) chosen - event.preset else chosen + event.preset
+        is PresetsScreen.Event.Toggle -> ticks = ticks + (slicer to if (event.preset in chosen) chosen - event.preset else chosen + event.preset)
+        is PresetsScreen.Event.Slicer -> if (busy == null && event.slicer != slicer) { slicer = event.slicer; results = emptyList(); error = null }
         is PresetsScreen.Event.AddPrinter -> {
-          val machine = current?.addable?.firstOrNull { it.name == event.machine }
-          if (machine != null && busy == null) {
+          val waiting = current?.printers?.firstOrNull { it.id == event.printerId }
+          val machine = (if (waiting == null) current?.addable else current.machines)?.firstOrNull { it.name == event.machine }
+          if (current != null && machine != null && busy == null) {
             busy = "Adding ${machine.name}…"
             results = emptyList()
             scope.launch {
               try {
                 withContext(services.io) {
-                  val prepared = current.library.prepare(machine)
-                  val saved = session.presets.save(prepared)
-                  val model = (prepared.flattened["printer_model"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: machine.name
-                  session.presets.addPrinter(SavePrinter(machine.name, model, saved.preset.id))
+                  val preset = session.presets.save(current.library.prepare(machine)).preset.id
+                  val name = waiting?.name ?: machine.name
+                  val model = waiting?.model ?: current.library.modelOf(machine) ?: machine.name
+                  // What the printer has of the other slicers stays as it is.
+                  val printer = if (slicer == SlicerId.BAMBU) SavePrinter(name, model, preset) else SavePrinter(name, model, waiting?.machinePreset, waiting?.enginePresets.orEmpty() + (slicer to preset))
+                  if (waiting == null) session.presets.addPrinter(printer) else session.presets.savePrinter(waiting.id, printer)
                 }
-                results = listOf("Added ${machine.name} as a printer. Its print settings and your filaments for it are ready to review.")
+                results = listOf((if (waiting == null) "Added ${machine.name} as a printer." else "${waiting.name} now has ${slicer.label}'s preset ${machine.name}.") + " Its print settings and your filaments for it are ready to review.")
               } catch (e: Exception) {
                 error = "${machine.name} was not added: ${e.message ?: e::class.simpleName}"
               }
@@ -299,6 +326,8 @@ private const val OTHERS = "\u0000others"
 fun PresetsUi(state: PresetsScreen.State, modifier: Modifier = Modifier) {
   var reviewing by remember { mutableStateOf(false) }
   var adding by remember { mutableStateOf(false) }
+  // The printer that a machine preset is being chosen for, by id.
+  var filling by remember { mutableStateOf<String?>(null) }
   var chosen by remember { mutableStateOf<String?>(null) }
   // Kept up here so that a reload, which empties the screen for a moment, does not lose the user's place.
   val tab = remember { mutableStateOf(Tab.Filaments) }
@@ -316,9 +345,16 @@ fun PresetsUi(state: PresetsScreen.State, modifier: Modifier = Modifier) {
     enabled = pending.isNotEmpty() && state.busy == null,
     onAction = { if (reviewing) { reviewing = false; state.eventSink(PresetsScreen.Event.Sync) } else reviewing = true },
   )
-  if (state.loading || (state.error != null && state.sections.isEmpty() && state.others.isEmpty())) {
-    Column(modifier.fillMaxSize().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-      state.error?.let { Notice(listOf(it), Tone.Bad) } ?: Text("Reading Bambu Studio's presets and the server's…", style = Type.muted)
+  val slicers: @Composable () -> Unit = {
+    Segments(SlicerId.all.map { it to it.label }, state.slicer) { adding = false; filling = null; reviewing = false; state.eventSink(PresetsScreen.Event.Slicer(it)) }
+  }
+  if (state.loading || (state.error != null && state.machines.isEmpty())) {
+    Row(modifier.fillMaxSize()) {
+      Column(Modifier.width(250.dp).fillMaxHeight().padding(Space.m)) { slicers() }
+      Divider(vertical = true)
+      Column(Modifier.weight(1f).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+        state.error?.let { Notice(listOf(it), Tone.Bad) } ?: Text("Reading ${state.slicer.label}'s presets and the server's…", style = Type.muted)
+      }
     }
     return
   }
@@ -328,23 +364,29 @@ fun PresetsUi(state: PresetsScreen.State, modifier: Modifier = Modifier) {
   }
   val section = state.sections.firstOrNull { it.printer == chosen } ?: state.sections.firstOrNull().takeIf { chosen != OTHERS }
   // With no printer yet, the first thing to do is to add one.
-  val choosingPrinter = adding || (state.sections.isEmpty() && state.addable.isNotEmpty() && chosen != OTHERS)
+  val waiting = state.waiting.firstOrNull { it.printerId == filling } ?: state.waiting.firstOrNull().takeIf { state.sections.isEmpty() && !adding && chosen != OTHERS }
+  val choosingPrinter = adding || waiting != null || (state.sections.isEmpty() && state.addable.isNotEmpty() && chosen != OTHERS)
   Row(modifier.fillMaxSize()) {
     // Which printer, and what else there is.
     Column(Modifier.width(250.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(Space.m), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Text("YOUR PRINTERS", Modifier.padding(horizontal = Space.s), style = Type.label)
-      if (state.sections.isEmpty()) Text("None yet. Add one to see what goes with it.", Modifier.padding(horizontal = Space.s), style = Type.muted)
+      slicers()
+      Text("YOUR PRINTERS", Modifier.padding(start = Space.s, top = Space.s), style = Type.label)
+      if (state.sections.isEmpty() && state.waiting.isEmpty()) Text("None yet. Add one to see what goes with it.", Modifier.padding(horizontal = Space.s), style = Type.muted)
       for (each in state.sections) {
         Pick(each.printer, each.machine.takeIf { it != each.printer }, standing(each.settings + each.filaments), selected = !choosingPrinter && section == each) {
           adding = false
+          filling = null
           if (section != each) { tab.value = Tab.Filaments; show.value = Show.InUse }
           chosen = each.printer
         }
       }
-      if (state.addable.isNotEmpty()) Button("+ Add a printer…", { adding = true }, Modifier.fillMaxWidth())
+      for (each in state.waiting) {
+        Pick(each.printer, each.model, "No preset yet" to Ink.warn, selected = waiting == each) { adding = false; filling = each.printerId }
+      }
+      if (state.addable.isNotEmpty()) Button("+ Add a printer…", { adding = true; filling = null }, Modifier.fillMaxWidth())
       if (state.others.isNotEmpty()) {
         Text("NOT TIED TO A PRINTER HERE", Modifier.padding(start = Space.s, top = Space.m), style = Type.label)
-        Pick("${count(state.others.size, "preset")} of yours", null, standing(state.others), selected = !choosingPrinter && section == null) { adding = false; chosen = OTHERS }
+        Pick("${count(state.others.size, "preset")} of yours", null, standing(state.others), selected = !choosingPrinter && section == null) { adding = false; filling = null; chosen = OTHERS }
       }
     }
     Divider(vertical = true)
@@ -353,7 +395,7 @@ fun PresetsUi(state: PresetsScreen.State, modifier: Modifier = Modifier) {
       state.error?.let { Notice(listOf(it), Tone.Bad) }
       if (state.results.isNotEmpty()) Notice(state.results, if (state.results.size > 1) Tone.Warning else Tone.Good)
       when {
-        choosingPrinter -> AddPrinter(state) { adding = false }
+        choosingPrinter -> key(waiting?.printerId) { AddPrinter(state, waiting) { adding = false; filling = null } }
         section != null -> PrinterPresets(section, state, tab, show)
         else -> {
           Text("Your other presets", style = Type.title)
@@ -410,8 +452,8 @@ private fun PrinterPresets(section: PresetsScreen.Section, state: PresetsScreen.
       Text(
         when (show) {
           Show.InUse -> "What ${section.printer} prints with today: your own filaments, which always sync, and the built-in ones you have ticked."
-          Show.Yours -> "Filaments you made in Bambu Studio for this printer. They always sync; there is nothing to tick."
-          Show.All -> "Every filament Bambu Studio ships for this printer. Tick the ones you stock."
+          Show.Yours -> "Filaments you made in ${state.slicer.label} for this printer. They always sync; there is nothing to tick."
+          Show.All -> "Every filament ${state.slicer.label} ships for this printer. Tick the ones you stock."
         },
         style = Type.muted,
       )
@@ -420,7 +462,7 @@ private fun PrinterPresets(section: PresetsScreen.Section, state: PresetsScreen.
       if (lines.isEmpty()) Text(if (words.isEmpty()) "None." else "No filament here matches.", style = Type.muted) else PresetList(lines, state, material = true)
     }
     Tab.Settings -> {
-      Text("Every print setting made for this printer, Bambu Studio's and yours. They all sync, so a recipe can use any of them.", style = Type.muted)
+      Text("Every print setting made for this printer, ${state.slicer.label}'s and yours. They all sync, so a recipe can use any of them.", style = Type.muted)
       PresetList(process, state)
     }
     Tab.Machine -> {
@@ -555,18 +597,24 @@ private fun Review(pending: List<PresetsScreen.Line>, modifier: Modifier, onBack
   }
 }
 
-/** A searchable list of the slicer's machine presets to make a printer from. */
+/** A searchable list of the slicer's machine presets to make a printer from, or to give the one that is [waiting] for a preset. */
 @Composable
-private fun AddPrinter(state: PresetsScreen.State, onDone: () -> Unit) {
+private fun AddPrinter(state: PresetsScreen.State, waiting: PresetsScreen.Waiting?, onDone: () -> Unit) {
   var find by remember { mutableStateOf("") }
   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-    Text(if (state.sections.isEmpty()) "Start with a printer" else "Add a printer", Modifier.weight(1f), style = Type.title)
+    Text(if (waiting != null) "${state.slicer.label}'s preset for ${waiting.printer}" else if (state.sections.isEmpty()) "Start with a printer" else "Add a printer", Modifier.weight(1f), style = Type.title)
     if (state.sections.isNotEmpty()) Button("Cancel", onDone)
   }
-  Text("Pick the Bambu Studio printer preset you print with. That creates the printer on the server and lines up the filaments and print settings made for it.", style = Type.muted)
+  Text(
+    if (waiting != null) "Pick the ${state.slicer.label} printer preset that ${waiting.printer} prints with. Plates can then be sliced for it in ${state.slicer.label}, and the filaments and print settings made for it are lined up."
+    else "Pick the ${state.slicer.label} printer preset you print with. That creates the printer on the server and lines up the filaments and print settings made for it.",
+    style = Type.muted,
+  )
   Field("", find, { find = it }, placeholder = "Find: P1S, A1 mini, 0.6…", description = "Find a printer")
   val words = find.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-  val matching = state.addable.filter { machine -> words.all { it in machine.name.lowercase() } }
+  // Those made for its model come first; they are nearly always what is wanted.
+  val offered = if (waiting == null) state.addable else waiting.fitting + (state.machines - waiting.fitting.toSet())
+  val matching = offered.filter { machine -> words.all { it in machine.name.lowercase() } }
   if (matching.isEmpty()) Text("No printer preset matches.", style = Type.muted)
   LazyColumn(contentPadding = PaddingValues(bottom = Space.l)) {
     items(matching, key = { it.name }) { machine ->
@@ -574,12 +622,13 @@ private fun AddPrinter(state: PresetsScreen.State, onDone: () -> Unit) {
       val hovered by interaction.collectIsHoveredAsState()
       Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else Color.Transparent).hoverable(interaction)
-          .clickable(enabled = state.busy == null, role = Role.Button, onClickLabel = "Add ${machine.name}") { state.eventSink(PresetsScreen.Event.AddPrinter(machine.name)); onDone() }
+          .clickable(enabled = state.busy == null, role = Role.Button, onClickLabel = "Add ${machine.name}") { state.eventSink(PresetsScreen.Event.AddPrinter(machine.name, waiting?.printerId)); onDone() }
           .padding(horizontal = Space.s, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
       ) {
         Text(machine.name, Modifier.weight(1f), maxLines = 1)
+        if (waiting != null && machine in waiting.fitting) Text("for this model", style = Type.label.copy(color = Ink.accentText))
         Text(if (machine.custom) "yours" else "built in", style = Type.label)
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))

@@ -14,10 +14,13 @@ import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.RunRequest
 import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.MacSlicers
+import app.printdesk.desktop.SlicerNotFound
+import app.printdesk.desktop.orcaSync
 import app.printdesk.desktop.slicerEngines
 import app.printdesk.engine.SliceFailed
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.model.SlicerId
+import app.printdesk.presets.OrcaCacheUnreadable
 import app.printdesk.presets.PresetKind
 import java.io.File
 import kotlin.system.exitProcess
@@ -30,21 +33,24 @@ private const val USAGE = """printdesk-cli: works with a Printdesk server from t
       then opened in Bambu Connect, where you pick the printer and start it.
       --job PLATE     slice only the plate of this name; may be given more than once
       --slicer PATH   Bambu Studio's program; default: inside /Applications/BambuStudio.app
+      --orca PATH     OrcaSlicer's program; default: inside /Applications/OrcaSlicer.app
       --out DIR       where sliced files are kept; default: ~/Library/Caches/Printdesk
       --fresh         slice again even when an earlier slice of the same plate is there
 
-  printdesk-cli presets list
-      Show your own presets in Bambu Studio.
+  printdesk-cli presets list [--from bambu|orca]
+      Show your own presets in Bambu Studio, or in OrcaSlicer.
 
-  printdesk-cli presets push --server URL [--all] [--machine NAME]... [--process NAME]... [--filament NAME]...
+  printdesk-cli presets push --server URL [--from bambu|orca] [--all] [--machine NAME]... [--process NAME]... [--filament NAME]...
       Send presets to the server. --all sends every preset of your own; the named ones may also be
-      Bambu Studio's built-in presets, such as a stock machine preset. Sending a preset that has not
+      the slicer's built-in presets, such as a stock machine preset. Sending a preset that has not
       changed adds nothing. The API token is read from the PRINTDESK_TOKEN environment variable.
 
 Where presets are read from (nothing is ever written there):
   --user-dir DIR     your presets; default: the one account folder under
-                     ~/Library/Application Support/BambuStudio/user
-  --system-dir DIR   built-in presets; default: inside /Applications/BambuStudio.app
+                     ~/Library/Application Support/BambuStudio/user; for OrcaSlicer, the folder
+                     under ~/Library/Application Support/OrcaSlicer/user that was changed last
+  --system-dir DIR   built-in presets; default: inside /Applications/BambuStudio.app; for
+                     OrcaSlicer, ~/Library/Application Support/OrcaSlicer/system
 """
 
 class UsageException(message: String) : Exception(message)
@@ -112,12 +118,9 @@ fun run(
   if (parsed.words == listOf("print")) return print(parsed, env, out, printing)
   if (parsed.words.first() != "presets" || parsed.words.size != 2) throw UsageException("unknown command '${parsed.words.joinToString(" ")}'")
 
-  val userDir = parsed.one("--user-dir")?.let(::File) ?: defaultUserDir(File(env["HOME"] ?: System.getProperty("user.home")))
-  val systemDir = File(parsed.one("--system-dir") ?: "/Applications/BambuStudio.app/Contents/Resources/profiles/BBL")
-  if (!userDir.isDirectory) throw UsageException("$userDir is not a folder")
-  if (!systemDir.isDirectory) throw UsageException("$systemDir is not a folder; is Bambu Studio installed? Pass --system-dir")
-  val systemBase = PresetSync.systemBaseOf(systemDir) ?: throw UsageException("could not read the version of the built-in presets beside $systemDir")
-  val sync = PresetSync(userDir, systemDir, systemBase)
+  val from = parsed.one("--from") ?: SlicerId.BAMBU.text
+  val slicer = SlicerId.all.firstOrNull { it.text == from } ?: throw UsageException("--from is ${SlicerId.all.joinToString(" or ")}, not '$from'")
+  val sync = if (slicer == SlicerId.ORCA) orca(parsed, env) else bambuStudio(parsed, env)
 
   return when (parsed.words[1]) {
     "list" -> {
@@ -147,10 +150,32 @@ fun run(
         )
       }
       val failed = results.count { it is SyncResult.Failed }
-      out("${results.size - failed} of ${results.size} presets are on the server, flattened against $systemBase." + if (failed > 0) " $failed failed." else "")
+      out("${results.size - failed} of ${results.size} presets are on the server, flattened against ${sync.systemBase}." + if (failed > 0) " $failed failed." else "")
       if (failed > 0) 1 else 0
     }
     else -> throw UsageException("unknown command 'presets ${parsed.words[1]}'")
+  }
+}
+
+private fun home(env: Map<String, String>) = File(env["HOME"] ?: System.getProperty("user.home"))
+
+private fun bambuStudio(parsed: Arguments, env: Map<String, String>): PresetSync {
+  val userDir = parsed.one("--user-dir")?.let(::File) ?: defaultUserDir(home(env))
+  val systemDir = File(parsed.one("--system-dir") ?: "/Applications/BambuStudio.app/Contents/Resources/profiles/BBL")
+  if (!userDir.isDirectory) throw UsageException("$userDir is not a folder")
+  if (!systemDir.isDirectory) throw UsageException("$systemDir is not a folder; is Bambu Studio installed? Pass --system-dir")
+  val systemBase = PresetSync.systemBaseOf(systemDir) ?: throw UsageException("could not read the version of the built-in presets beside $systemDir")
+  return PresetSync(userDir, systemDir, systemBase)
+}
+
+private fun orca(parsed: Arguments, env: Map<String, String>): PresetSync {
+  val dirs = listOf("--user-dir", "--system-dir").map { option -> parsed.one(option)?.let(::File)?.also { if (!it.isDirectory) throw UsageException("$it is not a folder") } }
+  return try {
+    orcaSync(home(env), userDir = dirs[0], systemDir = dirs[1])
+  } catch (e: SlicerNotFound) {
+    throw UsageException("${e.message} Or pass --system-dir.")
+  } catch (e: OrcaCacheUnreadable) {
+    throw UsageException(e.message ?: "OrcaSlicer's built-in presets could not be read")
   }
 }
 
@@ -168,8 +193,8 @@ private fun print(parsed: Arguments, env: Map<String, String>, out: (String) -> 
   val server = parsed.one("--server") ?: throw UsageException("print needs --server, such as --server https://printdesk.example.com")
   val project = parsed.one("--project") ?: throw UsageException("print needs --project, the project's name")
   val token = env["PRINTDESK_TOKEN"]?.takeIf { it.isNotBlank() } ?: throw UsageException("set PRINTDESK_TOKEN to an API token for $server")
-  val programs = listOfNotNull(parsed.one("--slicer")?.let { SlicerId.BAMBU to File(it) }).toMap()
-  val home = File(env["HOME"] ?: System.getProperty("user.home"))
+  val programs = listOfNotNull(parsed.one("--slicer")?.let { SlicerId.BAMBU to File(it) }, parsed.one("--orca")?.let { SlicerId.ORCA to File(it) }).toMap()
+  val home = home(env)
   val workRoot = File(parsed.one("--out") ?: File(home, "Library/Caches/Printdesk").path)
 
   val dispatcher = Dispatcher(printing.api(server, token), printing.slicers(home, programs), workRoot, reuse = !parsed.has("--fresh"))

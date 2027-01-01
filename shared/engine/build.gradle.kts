@@ -13,6 +13,7 @@ kotlin {
 
 dependencies {
   api(projects.shared.model)
+  implementation(projects.shared.presets)
   implementation(projects.shared.threemf)
   implementation(libs.kotlinx.serialization.json)
 
