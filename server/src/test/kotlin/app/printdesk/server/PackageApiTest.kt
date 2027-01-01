@@ -216,9 +216,9 @@ class PackageApiTest {
     val unknown = server.post("$path/jobs/nope/package", ResolveRequest.serializer(), ResolveRequest())
 
     assertEquals(HttpStatusCode.UnprocessableEntity, notReady.status)
-    assertEquals("job 'Case' is not ready: job 'Case' has no recipe; job 'Inserts' has no recipe", notReady.read(ApiError.serializer()).error)
+    assertEquals("plate 'Case' is not ready: plate 'Case' has no recipe; plate 'Inserts' has no recipe", notReady.read(ApiError.serializer()).error)
     assertEquals(HttpStatusCode.UnprocessableEntity, leftOut.status)
-    assertEquals("these choices leave job 'Inserts' out", leftOut.read(ApiError.serializer()).error)
+    assertEquals("these choices leave plate 'Inserts' out", leftOut.read(ApiError.serializer()).error)
     assertEquals(HttpStatusCode.NotFound, unknown.status)
   }
 }

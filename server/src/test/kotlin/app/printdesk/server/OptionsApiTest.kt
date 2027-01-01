@@ -164,10 +164,10 @@ class OptionsApiTest {
       listOf(caseColor().copy(defaultColor = id("Gold"))) to "option 'Case color' has a default that is not among its colors",
       listOf(caseColor(), logoColor().copy(slot = "Body")) to "two options both fill slot 'Body'",
       listOf(body().copy(choices = emptyList())) to "option 'Body' has no choices",
-      listOf(body().copy(choices = listOf(ShapeChoice("Carts", listOf("Lid"))))) to "choice 'Carts' of 'Body' includes job 'Lid', which this project does not have",
+      listOf(body().copy(choices = listOf(ShapeChoice("Carts", listOf("Lid"))))) to "choice 'Carts' of 'Body' includes plate 'Lid', which this project does not have",
       listOf(body().copy(defaultChoice = "Slim")) to "option 'Body' has a default that is not among its choices",
       listOf(body(), body().copy(name = "Extras", choices = listOf(ShapeChoice("Winder", listOf("Winder"))), defaultChoice = "Winder"))
-        to "job 'Winder' is governed by two options: 'Body' and 'Extras'",
+        to "plate 'Winder' is governed by two options: 'Body' and 'Extras'",
     )
     for ((options, reason) in cases) {
       val response = saveOptions(options)

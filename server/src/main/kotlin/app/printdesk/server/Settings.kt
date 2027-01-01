@@ -168,7 +168,7 @@ class Settings(
   fun deleteRecipe(id: String): Boolean {
     val recipe = recipe(id) ?: return false
     q.jobsUsingRecipe(id).executeAsList().firstOrNull()?.let {
-      throw InUseException("job '${it.job_name}' of ${it.project_name} prints with '${recipe.name}'; give it another recipe first")
+      throw InUseException("plate '${it.job_name}' of ${it.project_name} prints with '${recipe.name}'; give it another recipe first")
     }
     db.transaction {
       q.clearRecipePresets(id)
@@ -238,8 +238,8 @@ class Settings(
   fun saveJobRecipes(project: Project, request: SaveJobRecipes) {
     val jobNames = project.versions.last().jobs.map { it.name }.toSet()
     for ((jobName, recipeId) in request.jobs) {
-      if (jobName !in jobNames) throw InvalidException("this project has no job named '$jobName'")
-      if (recipe(recipeId) == null) throw InvalidException("job '$jobName' is given a recipe that does not exist")
+      if (jobName !in jobNames) throw InvalidException("this project has no plate named '$jobName'")
+      if (recipe(recipeId) == null) throw InvalidException("plate '$jobName' is given a recipe that does not exist")
     }
     db.transaction {
       q.clearJobRecipes(project.id)
@@ -266,7 +266,7 @@ class Settings(
     val usedSlots = slots.filter { slot -> job.parts.any { it.slotId == slot.id } }
     val materials = usedSlots.associate { slot -> slot.id to colorBySlotId[slot.id]?.materialId?.let(::material) }
 
-    if (recipe == null) problems += "job '${job.name}' has no recipe"
+    if (recipe == null) problems += "plate '${job.name}' has no recipe"
     for (slot in usedSlots) {
       val color = colorBySlotId[slot.id] ?: continue
       if (materials[slot.id] == null) problems += "color '${color.name}' has no material, so slot '${slot.name}' cannot be printed"
@@ -284,14 +284,14 @@ class Settings(
     val all = printers()
     val printer: Printer? = when {
       requestedPrinter != null -> printer(requestedPrinter).also {
-        if (it == null) problems += "job '${job.name}' was given a printer that does not exist" else problems += gaps(it)
+        if (it == null) problems += "plate '${job.name}' was given a printer that does not exist" else problems += gaps(it)
       }
       all.isEmpty() -> null.also { problems += "there are no printers yet" }
       else -> all.firstOrNull { gaps(it).isEmpty() && recipe != null && materials.values.none { m -> m == null } }
         ?: null.also {
           // Only worth explaining when the job itself is set up; otherwise the messages above already say what to fix.
           if (recipe != null && materials.values.none { m -> m == null }) {
-            problems += "no printer can print job '${job.name}': " + all.joinToString("; ") { gaps(it).first() }
+            problems += "no printer can print plate '${job.name}': " + all.joinToString("; ") { gaps(it).first() }
           }
         }
     }

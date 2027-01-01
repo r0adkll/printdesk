@@ -2,7 +2,7 @@
 
 Self-hosted print project manager. A server keeps print projects, their
 versions, colors, materials and slicer settings; a web app edits them; a
-command-line tool (and later a desktop app) slices jobs with Bambu Studio and
+command-line tool (and later a desktop app) slices plates with Bambu Studio and
 hands them to Bambu Lab printers through Bambu Connect.
 
 Status: in development, not yet deployed anywhere. See `docs/ROADMAP.md`.

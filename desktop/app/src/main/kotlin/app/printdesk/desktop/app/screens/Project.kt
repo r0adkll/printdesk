@@ -308,7 +308,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       try {
         val pack = withContext(services.io) { session.api.mesh(current.id, looking.jobId) }
         if (pack == null) {
-          modelNote = "The server sent no model for this job. If it has not been updated since models were added, update it."
+          modelNote = "The server sent no model for this plate. If it has not been updated since models were added, update it."
           without = wanted
         } else {
           val found = withContext(services.io) { Solid(MeshPack.decode(pack), current.versions.last().jobs.firstOrNull { it.id == looking.jobId }?.let { seamMarks(it, current.seams) }.orEmpty()) }
@@ -547,7 +547,7 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
       state.mode == ProjectScreen.Mode.SetUp -> null
       resolution == null -> null
       slicing != null -> "Slicing…"
-      else -> "Slice ${count(resolution.jobs.size, "job")}"
+      else -> "Slice ${count(resolution.jobs.size, "plate")}"
     },
     enabled = resolution?.ready == true && slicing == null && resolution.jobs.isNotEmpty(),
     onAction = { state.eventSink(ProjectScreen.Event.Slice()) },
@@ -569,7 +569,7 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
   Column(modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
       Segments(listOf(ProjectScreen.Mode.Print to "Print", ProjectScreen.Mode.SetUp to "Configure"), state.mode) { state.eventSink(ProjectScreen.Event.Mode(it)) }
-      Text(if (state.mode == ProjectScreen.Mode.Print) "Start from a colorway, change the variant or a color for this run, then slice." else "Slots, jobs and colorways. Changes are saved as you make them.", style = Type.muted, maxLines = 1)
+      Text(if (state.mode == ProjectScreen.Mode.Print) "Start from a colorway, change the variant or a color for this run, then slice." else "Slots, plates and colorways. Changes are saved as you make them.", style = Type.muted, maxLines = 1)
     }
     Divider()
     if (state.mode == ProjectScreen.Mode.SetUp) SetupUi(state, project, Modifier.weight(1f)) else PrintUi(state, project, Modifier.weight(1f))
@@ -612,7 +612,7 @@ private fun ModelStage(state: ProjectScreen.State) {
     if (solid != null) {
       val shades = state.resolution?.slots.orEmpty().associate { it.slotId to it.color?.hex }
       val colors = solid.slots.map { slot -> if (slot == SEAM_MARK) Ink.accent.toArgb() and 0xFFFFFF else shades[slot]?.removePrefix("#")?.toIntOrNull(16) ?: 0x8A8F98 }
-      ModelView(solid, colors, "Model of ${jobs.firstOrNull { it.jobId == state.modelJob }?.name ?: "the job"}, drag to turn", reset, Modifier.fillMaxSize())
+      ModelView(solid, colors, "Model of ${jobs.firstOrNull { it.jobId == state.modelJob }?.name ?: "the plate"}, drag to turn", reset, Modifier.fillMaxSize())
     } else {
       Text(state.modelNote ?: if (jobs.isEmpty() && (state.resolution != null || state.error != null)) "Nothing prints with these choices." else "Loading the model…", Modifier.align(Alignment.Center).padding(Space.xl), style = Type.muted)
     }
@@ -685,7 +685,7 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
       if (state.sent.isNotEmpty()) Text("In ${state.driverName}, choose the printer and start it there.", style = Type.muted)
     }
     if (resolution.ready) {
-      if (sliced == null) Notice(listOf("Ready to print", "Every job has a printer, a recipe and a material for each color."), Tone.Good)
+      if (sliced == null) Notice(listOf("Ready to print", "Every plate has a printer, a recipe and a material for each color."), Tone.Good)
     } else {
       Notice(listOf("Not ready to print. Still to set up, under Configure:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
     }

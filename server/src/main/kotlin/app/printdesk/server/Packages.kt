@@ -34,7 +34,7 @@ class Packages(
     val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
     val resolution = options.resolve(project, request)
     val resolved = resolution.jobs.firstOrNull { it.jobId == jobId }
-      ?: throw InvalidException("these choices leave job '${job.name}' out")
+      ?: throw InvalidException("these choices leave plate '${job.name}' out")
     val slotColors = resolution.slots.associateBy { it.slotId }
 
     val printer = resolved.printer
@@ -44,7 +44,7 @@ class Packages(
       resolved.filaments.all { it.preset != null && slotColors[it.slotId]?.color != null }
     if (!complete) {
       val reasons = (resolution.problems + resolution.settingsProblems).ifEmpty { listOf("its settings are incomplete") }
-      throw InvalidException("job '${job.name}' is not ready: ${reasons.joinToString("; ")}")
+      throw InvalidException("plate '${job.name}' is not ready: ${reasons.joinToString("; ")}")
     }
 
     // The job file holds only the filaments this job prints with, in the order of the template's
@@ -74,7 +74,7 @@ class Packages(
     archive = JobFile.withPlateFilamentCount(archive, filaments.size)
     archive = JobFile.withEverySlot(archive, 1)
     val (withSlots, unmatched) = JobFile.withPartSlots(archive, job.parts.associate { PartRef(it.objectId, it.partId) to position.getValue(it.slotId) })
-    check(unmatched.isEmpty()) { "the template no longer has parts $unmatched of job '${job.name}'" }
+    check(unmatched.isEmpty()) { "the template no longer has parts $unmatched of plate '${job.name}'" }
 
     val (painted, warnings) = seams.paint(withSlots, project, job)
 

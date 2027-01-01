@@ -163,10 +163,10 @@ class SeamApiTest {
     val project = project()
     suspend fun refused(response: HttpResponse) = response.also { assertEquals(HttpStatusCode.UnprocessableEntity, it.status) }.read(ApiError.serializer()).error
 
-    assertEquals("this project has no job named 'Nope'", refused(seam(project, "Body", SeamCorner.LOW_X_LOW_Y, job = "Nope")))
-    assertEquals("job 'Plate' has no object named 'Lid'", refused(seam(project, "Lid", SeamCorner.LOW_X_LOW_Y)))
-    assertEquals("job 'Plate' has no object number 3 named 'Clip'", refused(seam(project, "Clip", SeamCorner.LOW_X_LOW_Y, occurrence = 3)))
-    assertEquals("job 'Plate' has no object named 'Lid'", refused(seam(project, "Lid", null)))
+    assertEquals("this project has no plate named 'Nope'", refused(seam(project, "Body", SeamCorner.LOW_X_LOW_Y, job = "Nope")))
+    assertEquals("plate 'Plate' has no object named 'Lid'", refused(seam(project, "Lid", SeamCorner.LOW_X_LOW_Y)))
+    assertEquals("plate 'Plate' has no object number 3 named 'Clip'", refused(seam(project, "Clip", SeamCorner.LOW_X_LOW_Y, occurrence = 3)))
+    assertEquals("plate 'Plate' has no object named 'Lid'", refused(seam(project, "Lid", null)))
     assertEquals(emptyList(), fetch(project).seams)
   }
 
@@ -179,7 +179,7 @@ class SeamApiTest {
     val added = send("/projects/${project.id}/versions", AddVersion.serializer(), AddVersion(draft(upload(third = "Tray")), listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate")))).read(AddedVersion.serializer())
 
     assertEquals(listOf("Body", "Clip"), added.project.seams.map { it.objectName })
-    assertTrue("a seam corner is chosen for object 'Body' of job 'Plate', which this version does not have" in added.toFix, "${added.toFix}")
+    assertTrue("a seam corner is chosen for object 'Body' of plate 'Plate', which this version does not have" in added.toFix, "${added.toFix}")
     assertTrue(added.toFix.none { "'Clip'" in it })
     // Only the version that prints has outlines.
     assertEquals(listOf(0, 3), added.project.versions.map { version -> version.jobs.single().objects.count { it.shape != null } })

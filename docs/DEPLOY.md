@@ -93,9 +93,9 @@ Until the desktop app has a window, the same tool dispatches prints:
 printdesk-cli print --server https://printdesk.example.com --project "Pocket Case" --colorway Royal
 ```
 
-It slices each job with Bambu Studio and reports the time and the filaments
+It slices each plate with Bambu Studio and reports the time and the filaments
 to load, in order. Add `--send` to open each sliced file in Bambu Connect,
-where you choose the printer and start it. A job sliced before is not
+where you choose the printer and start it. A plate sliced before is not
 sliced again while its file, presets and colors are unchanged; `--fresh`
 slices it again anyway.
 

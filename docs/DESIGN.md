@@ -1323,3 +1323,14 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     search and no other sorting, so this is always the order on it.
   - It is only how projects are listed. The command line finds a project by
     its name, as before.
+
+- **D106. In the apps, one plate is a "plate", and no longer a "job"**
+  (2027-01-01, owner's decision). "Job" is to mean a request to print a
+  project with chosen options (D105), so what the apps called a job, one plate
+  that prints as a unit, is called a plate.
+  - This covers what is shown: labels, buttons, notices, error messages and
+    the command line's help and output.
+  - Code, API routes, JSON fields and stored names still say `job` for a
+    plate, as does the command line's `--job`. They are renamed later, in a
+    separate mechanical pass. Until then the entries above use "job" in the
+    old sense.
