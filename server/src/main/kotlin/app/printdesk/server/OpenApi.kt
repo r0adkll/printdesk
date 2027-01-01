@@ -14,6 +14,7 @@ import app.printdesk.model.ApiToken
 import app.printdesk.model.Color
 import app.printdesk.model.Colorway
 import app.printdesk.model.ConfirmImport
+import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.CreateToken
 import app.printdesk.model.CreatedToken
 import app.printdesk.model.ImportDraft
@@ -23,9 +24,12 @@ import app.printdesk.model.Me
 import app.printdesk.model.Preset
 import app.printdesk.model.PresetVersion
 import app.printdesk.model.PreviewRequest
+import app.printdesk.model.PrintJob
 import app.printdesk.model.Printer
 import app.printdesk.model.Project
 import app.printdesk.model.Recipe
+import app.printdesk.model.ReportSlice
+import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.SaveColor
@@ -37,6 +41,9 @@ import app.printdesk.model.SaveOptions
 import app.printdesk.model.SaveProjectName
 import app.printdesk.model.SaveProjectOrder
 import app.printdesk.model.SavePreset
+import app.printdesk.model.SavePrintJob
+import app.printdesk.model.SavePrintMachine
+import app.printdesk.model.SavePrintStatus
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SavedPreset
@@ -87,6 +94,8 @@ object OpenApi {
     val binaryBody: Boolean = false,
     val binaryResponse: Boolean = false,
     val query: List<String> = emptyList(),
+    /** Query parameters that can be left out. */
+    val optionalQuery: List<String> = emptyList(),
     /** A second normal answer, such as 200 beside 201. */
     val alsoOk: Int? = null,
     /** True when no session or token is needed. */
@@ -96,7 +105,10 @@ object OpenApi {
   private fun <T> list(serializer: KSerializer<T>) = ListSerializer(serializer)
   private const val P = "/api/v1"
   private const val NO_KEY = "The server has no usable PRINTDESK_SECRET_KEY"
+  private const val NOT_NOW = "The print's status does not allow it"
   private const val NOT_READ = "The machine's status could not be read, so nothing was saved"
+
+  private const val PRINT = "$P/jobs/{id}/prints/{print}"
 
   val operations: List<Operation> = listOf(
     Operation("GET", "/auth/options", "How a person can sign in to this server", response = SignInOptions.serializer(), open = true),
@@ -123,7 +135,7 @@ object OpenApi {
     Operation("PUT", "$P/projects/{id}/seams", "Choose the corner one object's seam is hidden at, or clear it", SaveJobSeam.serializer(), Project.serializer()),
     Operation("POST", "$P/projects/{id}/colorways", "Save a colorway", SaveColorway.serializer(), Colorway.serializer(), 201),
     Operation("PUT", "$P/projects/{id}/colorways/{colorway}", "Change a colorway", SaveColorway.serializer(), Colorway.serializer()),
-    Operation("DELETE", "$P/projects/{id}", "Delete a project with its versions, options and colorways", status = 204),
+    Operation("DELETE", "$P/projects/{id}", "Delete a project with its versions, options and colorways, and the jobs made from it", status = 204),
     Operation("DELETE", "$P/projects/{id}/colorways/{colorway}", "Delete a colorway", status = 204),
     Operation("GET", "$P/projects/{id}/jobs/{job}/thumbnail", "The slicer's picture of the plate a job prints (PNG)", binaryResponse = true),
     Operation("POST", "$P/projects/{id}/preview", "A picture of the project in the colours of some choices (PNG)", PreviewRequest.serializer(), binaryResponse = true),
@@ -172,6 +184,18 @@ object OpenApi {
     Operation("PUT", "$P/recipes/{id}", "Change a recipe", SaveRecipe.serializer(), Recipe.serializer()),
     Operation("DELETE", "$P/recipes/{id}", "Delete a recipe no job prints with", status = 204, alsoAnswers = mapOf(409 to "A job still prints with the recipe")),
 
+    Operation("GET", "$P/jobs", "List jobs, the requests to print a project, newest first. Active ones have a print that is neither done nor cancelled. At most 50, or limit up to 200; for the next page, before is the last job's id", response = list(PrintJob.serializer()), alsoAnswers = mapOf(422 to "A filter makes no sense; the error says why"), optionalQuery = listOf("projectId", "active", "limit", "before")),
+    Operation("POST", "$P/jobs", "Make a job: a print for each copy of each plate, waiting to be sliced", CreatePrintJob.serializer(), PrintJob.serializer(), 201),
+    Operation("GET", "$P/jobs/{id}", "One job with its prints", response = PrintJob.serializer()),
+    Operation("PUT", "$P/jobs/{id}", "Change a job's name, note and order reference; nothing else of it can be changed", SavePrintJob.serializer(), PrintJob.serializer()),
+    Operation("DELETE", "$P/jobs/{id}", "Delete a job and its prints", status = 204),
+    Operation("PUT", "$PRINT/machine", "Give a print another machine or printer before it is sent; for another printer it is sliced again", SavePrintMachine.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
+    Operation("PUT", "$PRINT/slice", "Report that a print was sliced, which makes it ready", ReportSlice.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to "$NOT_NOW, or it is now for another printer")),
+    Operation("PUT", "$PRINT/slice-failure", "Report that a print could not be sliced", ReportSliceFailure.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to "$NOT_NOW, or it is now for another printer")),
+    Operation("POST", "$PRINT/reslice", "Ask for a ready or failed print to be sliced again", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
+    Operation("POST", "$PRINT/sent", "Report that a ready print was sent, or sent again", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
+    Operation("PUT", "$PRINT/status", "Set a print's status by hand, whatever it was", SavePrintStatus.serializer(), PrintJob.serializer()),
+
     Operation("GET", "$P/files/{hash}", "A stored file by its content hash", binaryResponse = true),
   )
 
@@ -195,10 +219,11 @@ object OpenApi {
         put("operationId", operationId(op))
         if (op.open) put("security", JsonArray(emptyList()))
         put("summary", op.summary)
-        if (pathParameters.isNotEmpty() || op.query.isNotEmpty()) {
+        if (pathParameters.isNotEmpty() || op.query.isNotEmpty() || op.optionalQuery.isNotEmpty()) {
           putJsonArray("parameters") {
             for (name in pathParameters) add(parameter(name, "path"))
             for (name in op.query) add(parameter(name, "query"))
+            for (name in op.optionalQuery) add(parameter(name, "query", required = false))
           }
         }
         if (op.body != null || op.binaryBody) {
@@ -278,10 +303,10 @@ object OpenApi {
 
   private val binary = buildJsonObject { put("type", "string"); put("format", "binary") }
 
-  private fun parameter(name: String, where: String) = buildJsonObject {
+  private fun parameter(name: String, where: String, required: Boolean = true) = buildJsonObject {
     put("name", name)
     put("in", where)
-    put("required", true)
+    put("required", required)
     putJsonObject("schema") { put("type", "string") }
   }
 

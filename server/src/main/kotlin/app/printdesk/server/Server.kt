@@ -6,10 +6,14 @@ import app.printdesk.model.AddVersion
 import app.printdesk.model.AddedVersion
 import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
+import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.CreateToken
 import app.printdesk.model.Me
 import app.printdesk.model.PreviewRequest
+import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
+import app.printdesk.model.ReportSlice
+import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SignInOptions
@@ -18,6 +22,9 @@ import app.printdesk.model.SaveJobRecipes
 import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveMaterial
 import app.printdesk.model.SavePreset
+import app.printdesk.model.SavePrintJob
+import app.printdesk.model.SavePrintMachine
+import app.printdesk.model.SavePrintStatus
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SaveOptions
@@ -145,6 +152,7 @@ class ServerGraph(
   val options = Options(db, clock, settings).also { projects.options = it; settings.materialUse = it::materialUse }
   val machines = Machines(db, clock, printerStatus, config.secrets)
   val seams = Seams(db, files).also { projects.seams = it }
+  val printJobs = PrintJobs(db, clock, projects, options, settings)
   val packages = Packages(db, files, options, settings, seams)
   val previews = Previews(files, options)
   val snapshots = Snapshots(driver, config.dataDir, clock)
@@ -254,6 +262,9 @@ fun Application.printdesk(graph: ServerGraph) {
     }
     exception<ProjectsChangedException> { call, cause ->
       call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "the list of projects has changed"))
+    }
+    exception<PrintNotReadyException> { call, cause ->
+      call.respond(HttpStatusCode.Conflict, ApiError(cause.message ?: "the print cannot do that now"))
     }
     exception<BadRequestException> { call, _ ->
       call.respond(HttpStatusCode.BadRequest, ApiError("the request body could not be read"))
@@ -596,6 +607,31 @@ fun Application.printdesk(graph: ServerGraph) {
           call.respond(built)
         }
 
+        // Jobs in the glossary's sense (D105). The jobs under a project, above, are its plates.
+        get("/jobs") {
+          val query = call.request.queryParameters
+          val active = query["active"]?.let {
+            it.toBooleanStrictOrNull() ?: return@get call.respond(HttpStatusCode.UnprocessableEntity, ApiError("active must be 'true' or 'false'"))
+          }
+          val limit = query["limit"]?.let {
+            it.toIntOrNull() ?: return@get call.respond(HttpStatusCode.UnprocessableEntity, ApiError("limit must be a number"))
+          }
+          call.respond(graph.printJobs.list(query["projectId"], active, limit ?: PrintJobs.DEFAULT_LIMIT, query["before"]))
+        }
+        post("/jobs") { call.respond(HttpStatusCode.Created, graph.printJobs.create(call.receive<CreatePrintJob>())) }
+        get("/jobs/{id}") { call.respondJob(graph.printJobs.get(call.parameters["id"].orEmpty()), "job") }
+        put("/jobs/{id}") { call.respondJob(graph.printJobs.saveDetails(call.parameters["id"].orEmpty(), call.receive<SavePrintJob>()), "job") }
+        delete("/jobs/{id}") { call.deleted(graph.printJobs.delete(call.parameters["id"].orEmpty()), "job") }
+
+        route("/jobs/{id}/prints/{print}") {
+          put("/machine") { call.changePrint { id, print -> graph.printJobs.saveMachine(id, print, receive<SavePrintMachine>()) } }
+          put("/slice") { call.changePrint { id, print -> graph.printJobs.reportSlice(id, print, receive<ReportSlice>()) } }
+          put("/slice-failure") { call.changePrint { id, print -> graph.printJobs.reportSliceFailure(id, print, receive<ReportSliceFailure>()) } }
+          post("/reslice") { call.changePrint { id, print -> graph.printJobs.sliceAgain(id, print) } }
+          post("/sent") { call.changePrint { id, print -> graph.printJobs.markSent(id, print) } }
+          put("/status") { call.changePrint { id, print -> graph.printJobs.saveStatus(id, print, receive<SavePrintStatus>()) } }
+        }
+
         get("/files/{hash}") {
           val bytes = graph.files.get(call.parameters["hash"].orEmpty())
             ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("no such file"))
@@ -612,6 +648,15 @@ private suspend fun ApplicationCall.project(graph: ServerGraph): Project? =
     respond(HttpStatusCode.NotFound, ApiError("no such project"))
     null
   }
+
+/** Answers the job, or not-found when there was no such [what]. */
+private suspend fun ApplicationCall.respondJob(job: PrintJob?, what: String) {
+  if (job == null) respond(HttpStatusCode.NotFound, ApiError("no such $what")) else respond(job)
+}
+
+/** Does something to the print named in the path, by its job's id and its own, and answers the whole job. */
+private suspend fun ApplicationCall.changePrint(change: suspend ApplicationCall.(String, String) -> PrintJob?) =
+  respondJob(change(parameters["id"].orEmpty(), parameters["print"].orEmpty()), "print")
 
 /** Answers a delete: nothing to say when it happened, not-found when there was no such thing. */
 private suspend fun ApplicationCall.deleted(found: Boolean, what: String) {

@@ -1,0 +1,130 @@
+-- A request to print a project with chosen options (D105). The older table named job holds the plates
+-- of a version.
+CREATE TABLE print_job (
+  id TEXT NOT NULL PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  project_id TEXT NOT NULL REFERENCES project(id),
+  version_id TEXT NOT NULL REFERENCES project_version(id),
+  name TEXT NOT NULL,
+  note TEXT,
+  order_ref TEXT,
+  quantity INTEGER NOT NULL,
+  -- The colorway may since have been changed or deleted, so this is no reference and its name is kept.
+  colorway_id TEXT,
+  colorway_name TEXT,
+  choices_json TEXT NOT NULL,
+  slots_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX print_job_by_project ON print_job(project_id);
+
+-- One copy of one plate. Status is a PrintStatus, and status_source a StatusSource.
+CREATE TABLE print_job_print (
+  id TEXT NOT NULL PRIMARY KEY,
+  print_job_id TEXT NOT NULL REFERENCES print_job(id),
+  -- From 1 across the job's prints. The print's code is the job's with this at the end.
+  number INTEGER NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  plate_id TEXT NOT NULL REFERENCES job(id),
+  copy INTEGER NOT NULL,
+  -- Jobs are history, so a printer or machine can be deleted from under one. The names are kept for then.
+  printer_id TEXT NOT NULL,
+  printer_name TEXT NOT NULL,
+  machine_id TEXT,
+  machine_name TEXT,
+  status TEXT NOT NULL,
+  status_source TEXT NOT NULL,
+  progress INTEGER,
+  message TEXT,
+  -- What the computer that sliced it reported: all five, or none.
+  seconds INTEGER,
+  grams REAL,
+  filament_grams_json TEXT,
+  fingerprint TEXT,
+  sliced_on TEXT,
+  sent_at INTEGER,
+  started_at INTEGER,
+  finished_at INTEGER,
+  UNIQUE (print_job_id, number)
+);
+
+-- Every code ever given out. A deleted job's stays, since its files may still be at a printer.
+CREATE TABLE print_job_code (
+  code TEXT NOT NULL PRIMARY KEY
+);
+
+codeIsUsed:
+SELECT EXISTS (SELECT 1 FROM print_job_code WHERE code = ?);
+
+insertCode:
+INSERT INTO print_job_code (code) VALUES (?);
+
+insertPrintJob:
+INSERT INTO print_job (id, code, project_id, version_id, name, note, order_ref, quantity, colorway_id, colorway_name, choices_json, slots_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+insertPrint:
+INSERT INTO print_job_print (id, print_job_id, number, code, plate_id, copy, printer_id, printer_name, machine_id, machine_name, status, status_source)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+printJobById:
+SELECT print_job.*, project.name AS project_name, project_version.number AS version_number
+FROM print_job
+JOIN project ON project.id = print_job.project_id
+JOIN project_version ON project_version.id = print_job.version_id
+WHERE print_job.id = ?;
+
+-- Newest first, each filter left out when null. Active is true for jobs with a print that is neither done
+-- nor cancelled, as isActive has it for a job's overall status. With before, those after that job.
+printJobIds:
+SELECT print_job.id
+FROM print_job
+WHERE (:projectId IS NULL OR print_job.project_id = :projectId)
+  AND (:active IS NULL OR :active = EXISTS (
+    SELECT 1 FROM print_job_print WHERE print_job_print.print_job_id = print_job.id AND print_job_print.status NOT IN ('DONE', 'CANCELLED')
+  ))
+  AND (:beforeId IS NULL OR print_job.created_at < :beforeCreatedAt OR (print_job.created_at = :beforeCreatedAt AND print_job.id < :beforeId))
+ORDER BY print_job.created_at DESC, print_job.id DESC
+LIMIT :limit;
+
+-- A printer or machine that is still there goes by the name it has now.
+printsOf:
+SELECT
+  print_job_print.*,
+  job.name AS plate_name,
+  printer.name AS printer_name_now,
+  machine.name AS machine_name_now
+FROM print_job_print
+JOIN job ON job.id = print_job_print.plate_id
+LEFT JOIN printer ON printer.id = print_job_print.printer_id
+LEFT JOIN machine ON machine.id = print_job_print.machine_id
+WHERE print_job_print.print_job_id = ?
+ORDER BY print_job_print.number;
+
+updatePrintJob:
+UPDATE print_job SET name = ?, note = ?, order_ref = ?, updated_at = ? WHERE id = ?;
+
+touchPrintJob:
+UPDATE print_job SET updated_at = ? WHERE id = ?;
+
+updatePrint:
+UPDATE print_job_print SET
+  printer_id = ?, printer_name = ?, machine_id = ?, machine_name = ?,
+  status = ?, status_source = ?, progress = ?, message = ?,
+  seconds = ?, grams = ?, filament_grams_json = ?, fingerprint = ?, sliced_on = ?,
+  sent_at = ?, started_at = ?, finished_at = ?
+WHERE id = ?;
+
+deletePrintsOf:
+DELETE FROM print_job_print WHERE print_job_id = ?;
+
+deletePrintJob:
+DELETE FROM print_job WHERE id = ?;
+
+deletePrintsOfProject:
+DELETE FROM print_job_print WHERE print_job_id IN (SELECT id FROM print_job WHERE project_id = ?);
+
+deletePrintJobsOfProject:
+DELETE FROM print_job WHERE project_id = ?;

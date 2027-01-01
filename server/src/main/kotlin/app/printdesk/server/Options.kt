@@ -249,11 +249,7 @@ class Options(
   fun resolve(project: Project, request: ResolveRequest): Resolution {
     val version = project.latest()
     val options = optionsOf(project.id)
-    val saved = request.colorway?.let { id ->
-      colorwaysOf(project.id).firstOrNull { it.id == id } ?: throw InvalidException("this project has no such colorway")
-    }
-    val chosen = saved?.choices.orEmpty() + request.choices
-    validateChoices(chosen, options, complete = false)
+    val chosen = chosen(project, options, request)
 
     val problems = mutableListOf<String>()
     val jobNames = version.jobs.map { it.name }.toSet()
@@ -293,6 +289,21 @@ class Options(
     (request.printers.keys - jobNames).firstOrNull()?.let { throw InvalidException("this project has no plate named '$it'") }
 
     return Resolution(version.id, resolvedJobs, slots, problems, settingsProblems.distinct())
+  }
+
+  /** The colorway's choices and those made over it, without defaults. */
+  private fun chosen(project: Project, options: List<ProjectOption>, request: ResolveRequest): Map<String, String> {
+    val saved = request.colorway?.let { id ->
+      colorwaysOf(project.id).firstOrNull { it.id == id } ?: throw InvalidException("this project has no such colorway")
+    }
+    return (saved?.choices.orEmpty() + request.choices).also { validateChoices(it, options, complete = false) }
+  }
+
+  /** What [request] comes to for every option, with defaults for those it leaves open. Means the same later, whatever the defaults and colorways are then. */
+  fun everyChoice(project: Project, request: ResolveRequest): Map<String, String> {
+    val options = optionsOf(project.id)
+    val defaults = options.mapNotNull { option -> (option.defaultColor ?: option.defaultChoice)?.let { option.name to it } }.toMap()
+    return defaults + chosen(project, options, request)
   }
 
   /**

@@ -1,0 +1,56 @@
+-- Jobs: requests to print a project with chosen options, and the prints each is made of (D105).
+-- The older table named job holds the plates of a version.
+CREATE TABLE print_job (
+  id TEXT NOT NULL PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  project_id TEXT NOT NULL REFERENCES project(id),
+  version_id TEXT NOT NULL REFERENCES project_version(id),
+  name TEXT NOT NULL,
+  note TEXT,
+  order_ref TEXT,
+  quantity INTEGER NOT NULL,
+  -- The colorway may since have been changed or deleted, so this is no reference and its name is kept.
+  colorway_id TEXT,
+  colorway_name TEXT,
+  choices_json TEXT NOT NULL,
+  slots_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX print_job_by_project ON print_job(project_id);
+
+-- One copy of one plate. Status is a PrintStatus, and status_source a StatusSource.
+CREATE TABLE print_job_print (
+  id TEXT NOT NULL PRIMARY KEY,
+  print_job_id TEXT NOT NULL REFERENCES print_job(id),
+  -- From 1 across the job's prints. The print's code is the job's with this at the end.
+  number INTEGER NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  plate_id TEXT NOT NULL REFERENCES job(id),
+  copy INTEGER NOT NULL,
+  -- Jobs are history, so a printer or machine can be deleted from under one. The names are kept for then.
+  printer_id TEXT NOT NULL,
+  printer_name TEXT NOT NULL,
+  machine_id TEXT,
+  machine_name TEXT,
+  status TEXT NOT NULL,
+  status_source TEXT NOT NULL,
+  progress INTEGER,
+  message TEXT,
+  -- What the computer that sliced it reported: all five, or none.
+  seconds INTEGER,
+  grams REAL,
+  filament_grams_json TEXT,
+  fingerprint TEXT,
+  sliced_on TEXT,
+  sent_at INTEGER,
+  started_at INTEGER,
+  finished_at INTEGER,
+  UNIQUE (print_job_id, number)
+);
+
+-- Every code ever given out. A deleted job's stays, since its files may still be at a printer.
+CREATE TABLE print_job_code (
+  code TEXT NOT NULL PRIMARY KEY
+);

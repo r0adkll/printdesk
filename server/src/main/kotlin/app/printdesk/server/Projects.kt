@@ -190,12 +190,15 @@ class Projects(
   }
 
   /**
-   * Removes a project with its versions, options, colorways and recipe choices (D64). Colors,
+   * Removes a project with its versions, options, colorways and recipe choices (D64), and the jobs
+   * that were made from it (D105). Colors,
    * materials, recipes and printers are shared and stay. Stored files stay too: other projects
    * and import drafts may use the same bytes.
    */
   fun delete(id: String): Boolean = db.transactionWithResult {
     if (db.projectQueries.projectNameById(id).executeAsOneOrNull() == null) return@transactionWithResult false
+    db.printJobQueries.deletePrintsOfProject(id)
+    db.printJobQueries.deletePrintJobsOfProject(id)
     db.projectQueries.deleteJobRecipesOfProject(id)
     db.seamsQueries.deleteSeamsOfProject(id)
     db.projectQueries.deleteColorwaysOfProject(id)

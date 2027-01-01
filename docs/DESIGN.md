@@ -1324,6 +1324,58 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - It is only how projects are listed. The command line finds a project by
     its name, as before.
 
+- **D105. A job is a request to print, kept on the server** (2027-01-01,
+  owner's choice: slicing straight into a queue made the way from project to
+  printing disjointed). Supersedes the desktop's own queue (D82, D89) once the
+  desktop app moves over, and takes the place of the run in D9 and D30. This is
+  the server's part; the apps follow.
+  - The word changes. A job was one plate of a project; now it is one request
+    to print a project with chosen options, as a person would say it. What was
+    a job is a plate. Code, tables and the API keep the old name for plates
+    until they are renamed, so the new one is `PrintJob` in code, `print_job`
+    in the database and `/jobs` in the API.
+  - It is on the server, and not in the desktop app, so that both apps show the
+    same jobs (D11) and the server can follow the machines while no desktop is
+    open.
+  - A job has a name, and can have a note and an order reference. It holds some
+    or all of the plates its choices include, and a quantity from 1 to 50. Each
+    copy of each plate is a print of its own (D33), with its own machine and
+    status, so the copies of a plate can be spread over machines. A print with
+    no machine has only the printer it is sliced for.
+  - Every job has a code, such as `PD-7KX2MQ`, and a print has that and a
+    number: `PD-7KX2MQ-3`. It is to be put at the end of the sliced file's
+    name, since the file's name is what a machine says it is printing. Left out
+    are the characters that are easily mixed up (0, O, 1, I, L). A code is
+    never given out again, even after its job is deleted, as its file may
+    still be at a printer. Codes must be compared whole: `-1` also begins `-12`.
+  - What was asked for is fixed: the version, the choices, the plates and the
+    quantity. To print something else, make another job. Only the name, note
+    and order reference can be changed, and a print's machine until it is sent.
+    For another printer it has to be sliced again.
+  - The choices are kept for every option, those left at their default and
+    those of the colorway included, and the colors by name, material and shade.
+    So a job reads the same after any of them is changed or deleted. Printers
+    and machines can still be deleted; the prints keep their names.
+  - A print is slicing (or waiting for it), ready, sent, printing, done, failed
+    (it could not be sliced), attention (it stopped at the machine) or
+    cancelled, and says whether the desktop, the machine or a person said so.
+    The desktop reports slices and sends; a person can set any status at any
+    time, since a machine may be out of reach. Any other step from a status
+    that does not allow it is a 409, as someone else may have got there first.
+    A slice is reported with the printer it was made for, so that one begun
+    before the print was moved is not taken for the new printer's.
+  - A job's own status is worked out and not stored. What needs a person comes
+    first: attention, failed, ready, then slicing, printing, sent, and done
+    when nothing else is left. It is cancelled only when every print is. The
+    rule is in the shared module, and the server sends the answer too.
+  - Sliced files stay on the computer that sliced them (D13). The server has
+    their time, grams, fingerprint and the name of that computer.
+  - Jobs are kept until someone deletes them, which is always allowed. Deleting
+    a project deletes its jobs, like everything else that hangs off it (D64).
+  - Not done yet: following the machines. The database already has what that
+    needs, which is the code, progress, when a print started and finished, and
+    who said so.
+
 - **D106. In the apps, one plate is a "plate", and no longer a "job"**
   (2027-01-01, owner's decision). "Job" is to mean a request to print a
   project with chosen options (D105), so what the apps called a job, one plate
