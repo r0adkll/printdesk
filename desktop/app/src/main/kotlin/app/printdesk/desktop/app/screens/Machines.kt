@@ -438,7 +438,9 @@ private fun MachineForm(form: MachinesScreen.Form, printers: List<Printer>, even
   var serial by remember { mutableStateOf(machine?.serial.orEmpty()) }
   var code by remember { mutableStateOf("") }
   val idle = form.doing == null
-  val codeRequired = machine == null || form.codeNeeded != null
+  // Compared as the server keeps it. A different serial is a different physical printer (D96).
+  val otherSerial = machine != null && serial.trim().uppercase() != machine.serial
+  val codeRequired = machine == null || otherSerial || form.codeNeeded != null
   val addressed = host.isNotBlank() && serial.isNotBlank()
   val close = { eventSink(MachinesScreen.Event.Close) }
 
@@ -455,19 +457,17 @@ private fun MachineForm(form: MachinesScreen.Form, printers: List<Printer>, even
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
           Field("Address", host, { if (it != host) { host = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), placeholder = "192.0.2.10", enabled = idle)
-          if (machine == null) {
-            Field("Serial number", serial, { if (it != serial) { serial = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), placeholder = "01P00A000000000", enabled = idle)
-          } else {
-            // Another serial is another machine, so it is added as one.
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-              Text("Serial number", style = Type.label)
-              Text(serial, Modifier.padding(vertical = 9.dp), style = Type.mono.copy(color = Ink.muted), maxLines = 1)
-            }
-          }
+          Field("Serial number", serial, { if (it != serial) { serial = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), placeholder = "01P00A000000000", enabled = idle)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
           Field("Access code", code, { if (it != code) { code = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), secret = true, enabled = idle)
-          Text(if (machine == null) "Stored encrypted, and never shown again." else if (form.codeNeeded == null) "Leave empty to keep the current one." else "Needed again.", Modifier.weight(1f).padding(bottom = 9.dp), style = Type.muted)
+          val hint = when {
+            machine == null -> "Stored encrypted, and never shown again."
+            otherSerial -> "Needed: a different serial is a different printer."
+            form.codeNeeded != null -> "Needed again."
+            else -> "Leave empty to keep the current one."
+          }
+          Text(hint, Modifier.weight(1f).padding(bottom = 9.dp), style = Type.muted)
         }
         form.codeNeeded?.let { Notice(listOf(it), Tone.Warning) }
         if (machine == null) Text("The serial number and access code are in the printer's own settings. LAN Only mode does not need to be on.", style = Type.muted)

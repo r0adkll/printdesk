@@ -85,6 +85,7 @@ import com.slack.circuit.runtime.screen.Screen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -300,16 +301,16 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       listed = load to found
     }
 
-    // Reading connects to each machine, so it is done once for the printers in use, and again only when asked (D98).
+    // Reading connects to each machine, so each printer in use is read once in a visit, one chosen
+    // later when it is chosen, and all of those in use again only when asked (D98).
     var readings by remember { mutableStateOf(emptyMap<String, ProjectScreen.PrinterReading>()) }
     var reread by remember { mutableIntStateOf(0) }
-    LaunchedEffect(load, reread) {
-      val machines = snapshotFlow { listed }.first { it?.first == load }?.second
-      if (machines == null || machines.statusUnavailable != null) { readings = emptyMap(); return@LaunchedEffect }
-      val using = snapshotFlow { resolution }.filterNotNull().first().jobs.mapNotNull { printers[it.name] ?: it.printer?.id }.toSet()
-      val reading = using.filter { id -> machines.machines.any { it.printerId == id } }
-      readings = reading.associateWith { ProjectScreen.PrinterReading(true, readings[it]?.statuses) }
-      for (id in reading) launch {
+    // Outside the effect below, so that a reading is not given up when the printers in use change.
+    val reads = remember { HashMap<String, Job>() }
+    fun read(id: String) {
+      reads[id]?.cancel()
+      readings = readings + (id to ProjectScreen.PrinterReading(true, readings[id]?.statuses))
+      reads[id] = scope.launch {
         val result = try {
           ProjectScreen.PrinterReading(false, runInterruptible(services.io) { session.api.machineStatuses(id) }.orEmpty())
         } catch (e: CancellationException) {
@@ -318,6 +319,21 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
           ProjectScreen.PrinterReading(false, problem = e.message ?: "the server did not answer")
         }
         readings = readings + (id to result)
+      }
+    }
+    LaunchedEffect(load, reread) {
+      val machines = snapshotFlow { listed }.first { it?.first == load }?.second
+      if (machines == null || machines.statusUnavailable != null) {
+        reads.values.forEach { it.cancel() }
+        reads.clear()
+        readings = emptyMap()
+        return@LaunchedEffect
+      }
+      // The first round is the one asked for, so it reads every printer in use; later ones only the new.
+      var all = true
+      snapshotFlow { resolution?.jobs?.mapNotNull { printers[it.name] ?: it.printer?.id }?.toSet() }.filterNotNull().collect { using ->
+        for (id in using) if (machines.machines.any { it.printerId == id } && (all || id !in readings)) read(id)
+        all = false
       }
     }
 
