@@ -86,10 +86,22 @@ data class JobPrint(
   val finishedAtEpochMillis: Long?,
   /** The slicer its plate is sliced with, as it was when the job was made (D114). */
   val engine: SlicerId = SlicerId.BAMBU,
+  /** Whose it is to slice, now and when it is sliced again (D115). Only that one begins to. */
+  val sliceOn: SliceOn = SliceOn.DESKTOP,
+  /** It failed only because the server found its slice far lighter than an earlier one of the same plate. A person who knows that to be right can have it sliced at any weight. */
+  val tooLight: Boolean = false,
 )
 
+/** Where a print is sliced (D115). */
+enum class SliceOn {
+  SERVER,
+
+  /** On a computer with the desktop app. Which one, they settle among themselves (D107). */
+  DESKTOP,
+}
+
 enum class PrintStatus {
-  /** Waiting for a desktop to slice it, or being sliced. */
+  /** Waiting to be sliced, or being sliced, where [JobPrint.sliceOn] says. */
   SLICING,
 
   /** Sliced, and can be sent. */
@@ -108,9 +120,10 @@ enum class PrintStatus {
   CANCELLED,
 }
 
+/** [DESKTOP] stands for Printdesk itself, the server's slicing included: apps from before that know no other word. */
 enum class StatusSource { DESKTOP, MACHINE, MANUAL }
 
-/** A sliced file's numbers. The file itself stays on the computer that sliced it. */
+/** A sliced file's numbers. */
 @Serializable
 data class PrintSlice(
   val seconds: Long,
@@ -119,9 +132,44 @@ data class PrintSlice(
   val filamentGrams: List<Double>,
   /** SHA-256 of the sliced file, as lowercase hex. */
   val fingerprint: String,
-  /** The computer that has the file, as it calls itself. */
+  /** The computer that sliced it, as it calls itself. */
   val slicedOn: String,
+  /** The file as the server has it (D115). Null when it has none: it was sliced elsewhere, or was deleted some time after its job was done. Passed over in a report. */
+  val file: SlicedFile? = null,
 )
+
+/** A sliced file on the server. */
+@Serializable
+data class SlicedFile(
+  val sizeBytes: Long,
+  /** As lowercase hex, which is how printers are told of a file's content. */
+  val md5: String,
+)
+
+/** What a print's slice was made from, for whoever checks it before sending. */
+@Serializable
+data class SliceRecord(
+  val job: JobPackage,
+  /** True when the plate did not fit as laid out and the slicer placed the parts again. */
+  val rearranged: Boolean,
+)
+
+/** How the server slices, and with what (D115). */
+@Serializable
+data class Slicing(
+  /** Off, every print the server is asked to slice fails and says so. */
+  val enabled: Boolean,
+  /** How many plates it slices at once. */
+  val concurrency: Int,
+  /** The slicers it has. */
+  val engines: List<ServerSlicer>,
+)
+
+@Serializable
+data class ServerSlicer(val engine: SlicerId, val version: String?)
+
+@Serializable
+data class SaveSlicing(val enabled: Boolean, val concurrency: Int)
 
 /** The order in which a status speaks for a whole job: what needs a person first, then the least far along. */
 private val precedence = listOf(
@@ -152,6 +200,8 @@ data class CreatePrintJob(
   val adjustments: Map<String, AdjustmentValue> = emptyMap(),
   /** The slicer for a plate, by its name, where it is not to be its recipe's. */
   val engines: Map<String, SlicerId> = emptyMap(),
+  /** Who slices its prints. Left out, as desktop apps from before the server could do, a desktop does. */
+  val sliceOn: SliceOn? = null,
 )
 
 /** Where the copies of one plate are printed. They add up to the job's quantity. */

@@ -1,9 +1,11 @@
 package app.printdesk.desktop
 
+import app.printdesk.engine.SLICED_SUFFIX
 import app.printdesk.engine.SliceChanged
 import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.printFileName
 import app.printdesk.engine.requireIntact
-import app.printdesk.engine.safeFileName
+import app.printdesk.engine.sha256
 import app.printdesk.model.JobPackage
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
@@ -13,17 +15,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-
-private const val SLICED = ".gcode.3mf"
-
-/**
- * What a print's file is called (D107). A machine reports the name of the file it prints, so the
- * print's code is at the end, whole, whatever has to be cut from the names before it.
- */
-fun printFileName(project: String, plate: String, code: String): String {
-  fun clean(text: String, most: Int) = safeFileName(text).take(most).trim().ifEmpty { "print" }
-  return "${clean(project, 60)} - ${clean(plate, 40)} $code$SLICED"
-}
 
 /**
  * The prints' sliced files on this computer, for one server: each print has a copy of its slice
@@ -137,7 +128,7 @@ class PrintFiles(private val workRoot: File, server: String) {
   private fun unused(active: Set<String>): Pair<List<File>, List<File>> {
     val used = index.files.values.filter { it.jobId in active }
     val names = used.map { it.name }.toSet()
-    return used.map { File(File(workRoot, it.source), it.name) } to folder.listFiles().orEmpty().filter { it.name.endsWith(SLICED) && it.name !in names }
+    return used.map { File(File(workRoot, it.source), it.name) } to folder.listFiles().orEmpty().filter { it.name.endsWith(SLICED_SUFFIX) && it.name !in names }
   }
 }
 

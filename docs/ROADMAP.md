@@ -257,8 +257,10 @@ printer, shipped disabled.
 - Done: the slicer engines have a module of their own [D113], and OrcaSlicer is
   the second one, chosen on a recipe [D114]. Tried on real plates with one and
   two filaments through a local server and the command line; not yet printed.
-- Next: slicing on the server with the same engines [D13], and keeping the
-  sliced files there. Then direct LAN sending from the server.
+- Done: the server can slice with the same engines and keeps the sliced files
+  for a while [D115]. Switched off until its image has the slicers and the apps
+  leave slicing to it.
+- Next: direct LAN sending from the server, from the files it keeps.
 
 ## Later, unscheduled
 

@@ -15,6 +15,8 @@ import app.printdesk.model.ResolveRequest
 import app.printdesk.model.SavePrintJob
 import app.printdesk.model.SavePrintMachine
 import app.printdesk.model.SavePrintStatus
+import app.printdesk.model.SliceOn
+import app.printdesk.model.SlicedFile
 import app.printdesk.model.SlicerId
 import app.printdesk.model.StatusSource
 import app.printdesk.server.db.PrintJobById
@@ -26,6 +28,12 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+
+/** A print the server is to slice, and for which printer. No slice made before [since] will do, and with [anyWeight] it may be far lighter than earlier ones. */
+data class ServerSlice(val jobId: String, val printId: String, val plateId: String, val printerId: String, val since: Long, val anyWeight: Boolean) {
+  /** Whether one slice serves both. */
+  fun isCopyOf(other: ServerSlice) = jobId == other.jobId && plateId == other.plateId && printerId == other.printerId
+}
 
 /** Jobs: requests to print a project with chosen options, and the prints they are made of (D105). */
 class PrintJobs(
@@ -45,6 +53,9 @@ class PrintJobs(
   private val engineMap = MapSerializer(String.serializer(), SlicerId.serializer())
   private val slotList = ListSerializer(PrintJobSlot.serializer())
   private val gramsList = ListSerializer(Double.serializer())
+
+  /** The sliced files that prints of a project's jobs have, by their fingerprints. */
+  fun filesOfProject(projectId: String): List<String> = q.fingerprintsOfProject(projectId).executeAsList()
 
   fun get(id: String): PrintJob? = q.printJobById(id).executeAsOneOrNull()?.let(::job)
 
@@ -116,6 +127,7 @@ class PrintJobs(
             machine_name = target.machineName,
             status = PrintStatus.SLICING.name,
             status_source = StatusSource.DESKTOP.name,
+            slice_on = (request.sliceOn ?: SliceOn.DESKTOP).name,
           )
           number++
         }
@@ -128,7 +140,7 @@ class PrintJobs(
    * One at a time, as SQLite turns away a transaction that has read and then finds another writing.
    * With the machines followed, there is one writing at any moment.
    */
-  private fun <T> saving(block: () -> T): T = synchronized(this) { db.transactionWithResult { block() } }
+  internal fun <T> saving(block: () -> T): T = synchronized(this) { db.transactionWithResult { block() } }
 
   private fun checkPlates(request: CreatePrintJob, all: Set<String>, included: Set<String>) {
     if (request.plates.isEmpty()) throw InvalidException("choose at least one plate to print")
@@ -183,12 +195,37 @@ class PrintJobs(
     return change(id, printId) { it.sliceFailed(request.printerId, reason) }
   }
 
-  fun sliceAgain(id: String, printId: String): PrintJob? = change(id, printId) { it.sliceAgain() }
+  /**
+   * Has a print sliced anew, [on] the server or a desktop. One that only changes hands is not: a slice
+   * there is of the same will do. [anyWeight] is a person's word that it may be far lighter than before.
+   */
+  fun sliceAgain(id: String, printId: String, on: SliceOn, anyWeight: Boolean = false): PrintJob? = change(id, printId) { print ->
+    print.sliceAgain(on).also { if (print.status != PrintStatus.SLICING) q.sliceAfresh(clock(), if (anyWeight) 1 else 0, printId) }
+  }
 
   fun markSent(id: String, printId: String): PrintJob? = change(id, printId) { it.sent(clock()) }
 
   fun saveStatus(id: String, printId: String, request: SavePrintStatus): PrintJob? =
     change(id, printId) { it.setByHand(request.status, request.message.orNull(), clock()) }
+
+  // These are for the server's own slicing (D115). Each answers null too when the print is no longer the server's to slice.
+
+  /** What there is to slice here, the longest waiting first. */
+  fun forServer(): List<ServerSlice> = q.printsForServer { id, job, plate, printer, afresh, any -> ServerSlice(job, id, plate, printer, afresh ?: 0, any != 0L) }.executeAsList()
+
+  /** [slice] answers what was made, or null to leave the print waiting. It is asked while nothing else can change. */
+  fun slicedHere(what: ServerSlice, slice: () -> PrintSlice?): PrintJob? = unlessTaken {
+    change(what.jobId, what.printId) { print -> slice()?.let { print.sliced(what.printerId, it, SliceOn.SERVER) } }
+  }
+
+  fun failedHere(what: ServerSlice, reason: String, tooLight: Boolean = false): PrintJob? =
+    unlessTaken { change(what.jobId, what.printId) { it.sliceFailed(what.printerId, reason, SliceOn.SERVER, tooLight) } }
+
+  private fun unlessTaken(change: () -> PrintJob?): PrintJob? = try {
+    change()
+  } catch (_: PrintNotReadyException) {
+    null
+  }
 
   // And these are for following the machines (D108).
 
@@ -232,6 +269,8 @@ class PrintJobs(
       sent_at = after.sentAtEpochMillis,
       started_at = after.startedAtEpochMillis,
       finished_at = after.finishedAtEpochMillis,
+      slice_on = after.sliceOn.name,
+      too_light = if (after.tooLight) 1 else 0,
       id = printId,
     )
     q.touchPrintJob(clock(), id)
@@ -306,12 +345,14 @@ class PrintJobs(
     progress = row.progress?.toInt(),
     message = row.message,
     slice = row.fingerprint?.let {
-      PrintSlice(row.seconds!!, row.grams!!, Json.decodeFromString(gramsList, row.filament_grams_json!!), it, row.sliced_on!!)
+      PrintSlice(row.seconds!!, row.grams!!, Json.decodeFromString(gramsList, row.filament_grams_json!!), it, row.sliced_on!!, row.file_md5?.let { md5 -> SlicedFile(row.file_size!!, md5) })
     },
     sentAtEpochMillis = row.sent_at,
     startedAtEpochMillis = row.started_at,
     finishedAtEpochMillis = row.finished_at,
     engine = engine,
+    sliceOn = SliceOn.valueOf(row.slice_on),
+    tooLight = row.too_light != 0L,
   )
 
   companion object {

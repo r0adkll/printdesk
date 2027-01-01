@@ -30,7 +30,10 @@ interface SliceSource {
   fun ownSettings(ref: PresetRef): List<String> = emptyList()
 }
 
-class SliceFailed(message: String) : Exception(message)
+open class SliceFailed(message: String) : Exception(message)
+
+/** It was sliced, but weighs so much less than before that something is probably missing. Only a person can say that it is right. */
+class SliceTooLight(message: String) : SliceFailed(message)
 
 /** The slicers that can be run here. What a package is sliced with is looked up by what it is for. */
 class SlicerEngines(private val engines: List<SlicerEngine>) {
@@ -55,12 +58,21 @@ data class SlicerInstall(
   val systemPresets: File,
   /** Its own folder for a person's settings and presets. Only ever read, and not there on a server. */
   val dataDir: File?,
+  /** Its release, where that is known without running it. Null leaves it to the program's file to tell one from another. */
+  val version: String? = null,
 )
 
 /** Where slicers are on this kind of computer. One implementation per operating system. */
 fun interface SlicerLocator {
   /** Where [id] belongs, whether or not it is there. Null when this kind of computer has no place for it. */
   fun locate(id: SlicerId): SlicerInstall?
+}
+
+/** Every slicer Printdesk can run, as [locator] finds them. [programs] are other copies of them to run, by slicer. */
+fun slicerEngines(locator: SlicerLocator, programs: Map<SlicerId, File> = emptyMap(), runner: ProcessRunner = ProcessRunner.REAL): SlicerEngines {
+  fun engine(id: SlicerId, make: (SlicerInstall, ProcessRunner) -> SlicerEngine): SlicerEngine? =
+    locator.locate(id)?.let { found -> make(programs[id]?.let { found.copy(binary = it) } ?: found, runner) }
+  return SlicerEngines(listOfNotNull(engine(SlicerId.BAMBU, ::BambuStudioCli), engine(SlicerId.ORCA, ::OrcaSlicerCli)))
 }
 
 /** Runs a program and waits for it. Returns its exit code. Replaced in tests. */

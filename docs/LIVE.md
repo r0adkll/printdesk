@@ -45,7 +45,7 @@ protocol's number.
 | `projectsChanged` | | Read the list of projects again. |
 | `projectChanged` | `projectId`, `deleted` | Read the project again. When it was deleted, its jobs are gone too; there is no `jobChanged` for each. |
 | `machinesChanged` | | Read the list of machines again. Forget the status of those no longer in it. Names in jobs may have changed. |
-| `settingsChanged` | | Read printers, presets, materials, colors and recipes again. |
+| `settingsChanged` | | Read printers, presets, materials, colors, recipes and how the server slices again. |
 | `notification` | see below | Something a person may want to be told of. |
 
 A change you made yourself comes back to you as well.

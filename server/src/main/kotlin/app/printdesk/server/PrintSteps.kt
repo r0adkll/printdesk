@@ -3,6 +3,7 @@ package app.printdesk.server
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintSlice
 import app.printdesk.model.PrintStatus
+import app.printdesk.model.SliceOn
 import app.printdesk.model.StatusSource
 
 /** A print is not at a point where that can happen to it, perhaps since someone else changed it. The message says so. */
@@ -13,27 +14,32 @@ class PrintNotReadyException(message: String) : Exception(message)
  * it was to the print as it will be. Nothing else decides what may follow what.
  */
 
-/** The desktop sliced it for [printerId]. */
-fun JobPrint.sliced(printerId: String, result: PrintSlice): JobPrint {
-  requireSlicingFor(printerId)
-  return copy(status = PrintStatus.READY, statusSource = StatusSource.DESKTOP, message = null, slice = result)
+/**
+ * It was sliced for [printerId], [on] the server or a desktop. A desktop's is taken also when the print
+ * was the server's to slice: that is an app from before there was a choice (D115), and what it made is good.
+ */
+fun JobPrint.sliced(printerId: String, result: PrintSlice, on: SliceOn = SliceOn.DESKTOP): JobPrint {
+  requireSlicingFor(printerId, on)
+  return copy(status = PrintStatus.READY, statusSource = StatusSource.DESKTOP, message = null, slice = result, sliceOn = on, tooLight = false)
 }
 
-/** The desktop could not slice it for [printerId]. */
-fun JobPrint.sliceFailed(printerId: String, reason: String): JobPrint {
-  requireSlicingFor(printerId)
-  return copy(status = PrintStatus.FAILED, statusSource = StatusSource.DESKTOP, message = reason)
+/** It could not be sliced for [printerId], or only to something [tooLight] to be right. */
+fun JobPrint.sliceFailed(printerId: String, reason: String, on: SliceOn = SliceOn.DESKTOP, tooLight: Boolean = false): JobPrint {
+  requireSlicingFor(printerId, on)
+  return copy(status = PrintStatus.FAILED, statusSource = StatusSource.DESKTOP, message = reason, sliceOn = on, tooLight = tooLight)
 }
 
-private fun JobPrint.requireSlicingFor(printerId: String) {
+private fun JobPrint.requireSlicingFor(printerId: String, on: SliceOn) {
   requireStatus("is not waiting to be sliced", PrintStatus.SLICING)
+  if (on == SliceOn.SERVER && sliceOn != on) throw PrintNotReadyException("print $code is being sliced on a computer now")
   // A slice started before the print was moved would otherwise be sent to a printer it is not for.
   if (printerId != this.printerId) throw PrintNotReadyException("print $code is now for $printerName, so a slice for another printer is of no use to it")
 }
 
-fun JobPrint.sliceAgain(): JobPrint {
-  requireStatus("cannot be sliced again", PrintStatus.READY, PrintStatus.FAILED)
-  return toSlice()
+/** Has it sliced [on] the server or a desktop, anew or for the first time. One that is waiting to be sliced can only change hands. */
+fun JobPrint.sliceAgain(on: SliceOn = SliceOn.DESKTOP): JobPrint {
+  if (status != PrintStatus.SLICING || on == sliceOn) requireStatus("cannot be sliced again", PrintStatus.READY, PrintStatus.FAILED, PrintStatus.DONE, PrintStatus.CANCELLED)
+  return toSlice().copy(sliceOn = on)
 }
 
 /** Handed over to be printed, for the first time or again. */
@@ -58,14 +64,14 @@ fun JobPrint.setByHand(to: PrintStatus, message: String?, now: Long): JobPrint {
     PrintStatus.PRINTING -> copy(startedAtEpochMillis = startedAtEpochMillis ?: now, finishedAtEpochMillis = null)
     PrintStatus.DONE, PrintStatus.ATTENTION, PrintStatus.CANCELLED -> copy(finishedAtEpochMillis = finishedAtEpochMillis ?: now)
   }
-  return timed.copy(status = to, statusSource = StatusSource.MANUAL, progress = null, message = message)
+  return timed.copy(status = to, statusSource = StatusSource.MANUAL, progress = null, message = message, tooLight = false)
 }
 
 /** What a print is sliced for and, when one was chosen, the machine it goes to. */
 class PrintTarget(val printerId: String, val printerName: String, val machineId: String?, val machineName: String?)
 
 private fun JobPrint.toSlice() =
-  withoutTimes().copy(status = PrintStatus.SLICING, statusSource = StatusSource.DESKTOP, progress = null, message = null, slice = null)
+  withoutTimes().copy(status = PrintStatus.SLICING, statusSource = StatusSource.DESKTOP, progress = null, message = null, slice = null, tooLight = false)
 
 private fun JobPrint.withoutTimes() = copy(sentAtEpochMillis = null, startedAtEpochMillis = null, finishedAtEpochMillis = null)
 

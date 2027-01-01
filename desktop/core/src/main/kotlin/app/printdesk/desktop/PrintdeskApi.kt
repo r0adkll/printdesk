@@ -35,6 +35,7 @@ import app.printdesk.model.JobPackage
 import app.printdesk.model.PresetRef
 import app.printdesk.model.Preset
 import app.printdesk.model.PresetVersion
+import app.printdesk.model.ownSettings
 import app.printdesk.model.Printer
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter

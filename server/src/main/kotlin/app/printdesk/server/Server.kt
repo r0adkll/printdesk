@@ -1,6 +1,9 @@
 package app.printdesk.server
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import app.printdesk.engine.SlicerEngines
+import app.printdesk.engine.printFileName
+import app.printdesk.engine.slicerEngines
 import app.printdesk.live.LiveMessage
 import app.printdesk.model.AddCatalogColors
 import app.printdesk.model.AddVersion
@@ -10,6 +13,7 @@ import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.CreateToken
+import app.printdesk.model.JobPrint
 import app.printdesk.model.Me
 import app.printdesk.model.PreviewRequest
 import app.printdesk.model.PrintJob
@@ -32,13 +36,20 @@ import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SaveOptions
 import app.printdesk.model.SaveProjectName
 import app.printdesk.model.SaveProjectOrder
+import app.printdesk.model.SaveSlicing
+import app.printdesk.model.ServerSlicer
+import app.printdesk.model.SliceOn
+import app.printdesk.model.SliceRecord
+import app.printdesk.model.SlicerId
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.status.MachineNotRead
 import app.printdesk.status.SaveMachine
 import app.printdesk.status.TestMachine
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -49,12 +60,15 @@ import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.bearer
 import io.ktor.server.auth.principal
 import io.ktor.server.auth.session
+import io.ktor.server.http.content.LocalFileContent
 import io.ktor.server.http.content.react
 import io.ktor.server.http.content.singlePageApplication
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveChannel
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondRedirect
@@ -80,6 +94,8 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.LocalTime
 import java.util.Properties
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +120,12 @@ data class Config(
   val catalogUrl: String? = null,
   /** Encrypts the machines' access codes. Without a key everything else still works (D96). */
   val secrets: Secrets = Secrets.fromText(null),
+  /** Where the slicers are (D115). The image has them here; anywhere else there are none, unless someone puts them there. */
+  val slicersDir: File = File("/opt/slicers"),
+  /** Where a slicer works: room for a few hundred MB, emptied after each slice. */
+  val scratchDir: File = dataDir,
+  /** How long one slice can take. */
+  val sliceTimeout: Duration = 30.minutes,
 ) {
   companion object {
     fun fromEnv(env: Map<String, String> = System.getenv()): Config {
@@ -128,6 +150,11 @@ data class Config(
           else -> set
         },
         secrets = Secrets.fromText(env[Secrets.VARIABLE]),
+        slicersDir = File(env["PRINTDESK_SLICERS_DIR"]?.takeIf { it.isNotBlank() } ?: "/opt/slicers"),
+        scratchDir = File(env["PRINTDESK_SCRATCH_DIR"]?.takeIf { it.isNotBlank() } ?: env["PRINTDESK_DATA_DIR"] ?: "data"),
+        sliceTimeout = env["PRINTDESK_SLICE_TIMEOUT_MINUTES"]?.takeIf { it.isNotBlank() }?.let { text ->
+          (text.trim().toIntOrNull()?.takeIf { it > 0 } ?: throw IllegalStateException("PRINTDESK_SLICE_TIMEOUT_MINUTES must be a whole number of minutes; got '$text'")).minutes
+        } ?: 30.minutes,
       )
     }
   }
@@ -146,6 +173,8 @@ class ServerGraph(
   watchTiming: WatchTiming = WatchTiming(),
   /** Everyone told of changes as they happen (D108). */
   val live: LiveHub = LiveHub(clock),
+  /** What slices (D115); tests pass fakes. Left out, it is the slicers found on this computer. */
+  slicers: SlicerEngines? = null,
 ) {
   private val driver = run {
     File(config.dataDir, "db").mkdirs()
@@ -161,8 +190,18 @@ class ServerGraph(
   val settings = Settings(db, clock).also { projects.settings = it }
   val options = Options(db, clock, settings).also { projects.options = it; settings.materialUse = it::materialUse }
   val seams = Seams(db, files).also { projects.seams = it }
-  val printJobs = PrintJobs(db, clock, projects, options, settings, changed = live::jobChanged)
+  val printJobs = PrintJobs(db, clock, projects, options, settings, changed = ::jobChanged)
   val packages = Packages(db, files, options, settings, seams)
+  val slicedFiles = SlicedFiles(File(config.dataDir, "sliced"), db, printJobs, clock) { job, project -> live.publish(LiveMessage.JobChanged(job, project)) }
+  val slicing: Slicing = run {
+    val found = ServerSlicers(config.slicersDir)
+    Slicing(
+      db, printJobs, projects, settings, packages, files, slicedFiles,
+      engines = slicers ?: slicerEngines(found, runner = SlicerProcesses(config.sliceTimeout)),
+      versions = (slicers?.ids ?: SlicerId.all).mapNotNull { id -> if (slicers != null) ServerSlicer(id, null) else found.locate(id)?.let { ServerSlicer(id, it.version) } },
+      scratch = File(config.scratchDir, "slicing"),
+    )
+  }
   val previews = Previews(files, options)
   val snapshots = Snapshots(driver, config.dataDir, clock)
   val catalog = Catalog(File(config.dataDir, "catalog"), clock, catalogFetch ?: config.catalogUrl?.let(Catalog::fetcher), settings, options)
@@ -174,11 +213,27 @@ class ServerGraph(
   ).also { live.machineStatuses = it::statuses }
   val machines = Machines(db, clock, printerStatus, config.secrets, watch)
 
+  private fun jobChanged(before: PrintJob?, after: PrintJob?) {
+    live.jobChanged(before, after)
+    if (after == null) slicedFiles.deleteUnused(before?.prints.orEmpty().mapNotNull { it.slice?.fingerprint }.distinct())
+    slicing.look()
+  }
+
+  /** Deletes a project with its jobs and their sliced files. False when there is no such project. */
+  fun deleteProject(id: String): Boolean {
+    val sliced = printJobs.filesOfProject(id)
+    if (!projects.delete(id)) return false
+    slicedFiles.deleteUnused(sliced)
+    slicing.look()
+    return true
+  }
+
   /** Starts the work that runs on a clock. Not started in tests or for one-off commands. */
   fun startSchedules() {
     config.snapshotAt?.let { snapshots.schedule(background, it) }
     catalog.schedule(background)
     machines.startWatching()
+    slicing.start(background)
   }
   val tokens = Tokens(db, clock)
   val oidc: Oidc? = config.oidc?.let { Oidc(it, config.publicUrl, http ?: ownedHttp!!) }
@@ -200,7 +255,10 @@ class ServerGraph(
 
   fun close() {
     // Before the database goes, since what the machines say is written to it.
-    runBlocking { withTimeoutOrNull(5.seconds) { watch.stop() } }
+    runBlocking {
+      withTimeoutOrNull(5.seconds) { watch.stop() }
+      withTimeoutOrNull(5.seconds) { slicing.stop() }
+    }
     background.cancel()
     ownedHttp?.close()
     driver.close()
@@ -586,7 +644,7 @@ fun Application.printdesk(graph: ServerGraph) {
           call.respond(updated)
         }
 
-        delete("/projects/{id}") { call.deleted(graph.projects.delete(call.parameters["id"].orEmpty()), "project") }
+        delete("/projects/{id}") { call.deleted(graph.deleteProject(call.parameters["id"].orEmpty()), "project") }
 
         delete("/projects/{id}/colorways/{colorway}") {
           val project = call.project(graph) ?: return@delete
@@ -663,19 +721,49 @@ fun Application.printdesk(graph: ServerGraph) {
         route("/jobs/{id}/prints/{print}") {
           // What a desktop slices the print with: as the job was made, not as the project is now (D107).
           get("/package") {
-            val job = graph.printJobs.get(call.parameters["id"].orEmpty())
-            val print = job?.prints?.firstOrNull { it.id == call.parameters["print"] }
-            val project = job?.let { graph.projects.get(it.projectId) }
-            if (print == null || project == null) return@get call.respond(HttpStatusCode.NotFound, ApiError("no such print"))
-            call.respond(graph.packages.build(project, job, print))
+            val (job, print) = call.print(graph) ?: return@get
+            call.respond(graph.packages.build(graph.projects.get(job.projectId)!!, job, print))
           }
           put("/machine") { call.changePrint { id, print -> graph.printJobs.saveMachine(id, print, receive<SavePrintMachine>()) } }
           put("/slice") { call.changePrint { id, print -> graph.printJobs.reportSlice(id, print, receive<ReportSlice>()) } }
           put("/slice-failure") { call.changePrint { id, print -> graph.printJobs.reportSliceFailure(id, print, receive<ReportSliceFailure>()) } }
-          post("/reslice") { call.changePrint { id, print -> graph.printJobs.sliceAgain(id, print) } }
+          // Without `on` it is a desktop's from then on, as desktop apps from before the server could slice mean it.
+          post("/reslice") {
+            val on = when (val text = call.request.queryParameters["on"]?.lowercase()) {
+              null, "desktop" -> SliceOn.DESKTOP
+              "server" -> SliceOn.SERVER
+              else -> return@post call.respond(HttpStatusCode.UnprocessableEntity, ApiError("on must be 'server' or 'desktop', not '$text'"))
+            }
+            val anyWeight = call.request.queryParameters["anyWeight"] == "true"
+            call.changePrint { id, print -> graph.printJobs.sliceAgain(id, print, on, anyWeight) }
+          }
+          // What the slice was made from, for the check before sending.
+          get("/slice") {
+            val (job, print) = call.print(graph) ?: return@get
+            val fingerprint = print.slice?.fingerprint ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("print ${print.code} is not sliced"))
+            call.respond(graph.slicedFiles.record(fingerprint) ?: SliceRecord(graph.packages.build(graph.projects.get(job.projectId)!!, job, print), rearranged = false))
+          }
+          get("/sliced") {
+            val (job, print) = call.print(graph) ?: return@get
+            val file = print.slice?.let { graph.slicedFiles.find(it.fingerprint) }
+              ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("the server has no sliced file of print ${print.code}"))
+            val name = printFileName(job.projectName, print.plateName, print.code)
+            call.response.header(HttpHeaders.ContentDisposition, ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, name).toString())
+            call.respond(LocalFileContent(file, ContentType.Application.OctetStream))
+          }
+          // A desktop that sliced a print sends the file after its report, so that it is not only there.
+          put("/sliced") {
+            val (_, print) = call.print(graph) ?: return@put
+            val fingerprint = print.slice?.fingerprint ?: throw PrintNotReadyException("print ${print.code} is not sliced, so there is no file to expect")
+            graph.slicedFiles.receive(fingerprint, call.receiveChannel())
+            call.changePrint { id, _ -> graph.printJobs.get(id)?.also { graph.live.publish(LiveMessage.JobChanged(it.id, it.projectId)) } }
+          }
           post("/sent") { call.changePrint { id, print -> graph.printJobs.markSent(id, print) } }
           put("/status") { call.changePrint { id, print -> graph.printJobs.saveStatus(id, print, receive<SavePrintStatus>()) } }
         }
+
+        get("/slicing") { call.respond(graph.slicing.state()) }
+        put("/slicing") { call.respond(graph.slicing.save(call.receive<SaveSlicing>())) }
 
         get("/files/{hash}") {
           val bytes = graph.files.get(call.parameters["hash"].orEmpty())
@@ -693,6 +781,15 @@ private suspend fun ApplicationCall.project(graph: ServerGraph): Project? =
     respond(HttpStatusCode.NotFound, ApiError("no such project"))
     null
   }
+
+/** The print named in the path with its job, or null after answering 404. */
+private suspend fun ApplicationCall.print(graph: ServerGraph): Pair<PrintJob, JobPrint>? {
+  val job = graph.printJobs.get(parameters["id"].orEmpty())
+  return job?.prints?.firstOrNull { it.id == parameters["print"] }?.let { job to it } ?: run {
+    respond(HttpStatusCode.NotFound, ApiError("no such print"))
+    null
+  }
+}
 
 /** Answers the job, or not-found when there was no such [what]. */
 private suspend fun ApplicationCall.respondJob(job: PrintJob?, what: String) {

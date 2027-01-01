@@ -55,7 +55,7 @@ import app.printdesk.desktop.presetLibrary
 import app.printdesk.desktop.SlicerNotFound
 import app.printdesk.model.SlicerId
 import app.printdesk.desktop.MacSlicers
-import app.printdesk.desktop.slicerEngines
+import app.printdesk.engine.slicerEngines
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.desktop.app.screens.ConnectPresenter
 import app.printdesk.desktop.app.screens.ConnectScreen

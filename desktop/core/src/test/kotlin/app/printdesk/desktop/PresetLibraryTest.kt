@@ -1,5 +1,6 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.ownSettings
 import app.printdesk.model.Preset
 import app.printdesk.model.PresetVersion
 import app.printdesk.model.Printer

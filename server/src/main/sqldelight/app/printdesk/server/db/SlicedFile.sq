@@ -1,0 +1,68 @@
+-- The sliced files the server has (D115), under sliced/ in the data folder. Unlike those of stored_file they are deleted again.
+CREATE TABLE sliced_file (
+  -- The SHA-256 of its bytes, which is what prints know it by. Copies of a plate share one.
+  fingerprint TEXT NOT NULL PRIMARY KEY,
+  size_bytes INTEGER NOT NULL,
+  md5 TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  -- What it was made from, to find it again for the same plate. Null for one a desktop sent.
+  slice_key TEXT,
+  weighing TEXT,
+  grams REAL,
+  record_json TEXT
+);
+
+CREATE INDEX sliced_file_by_key ON sliced_file(slice_key);
+
+-- How the server is set up, where that is changed while it runs.
+CREATE TABLE server_setting (
+  key TEXT NOT NULL PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+insert:
+INSERT OR REPLACE INTO sliced_file (fingerprint, size_bytes, md5, created_at, slice_key, weighing, grams, record_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+byFingerprint:
+SELECT * FROM sliced_file WHERE fingerprint = ?;
+
+-- The newest slice of exactly the same, made no earlier than that.
+byKey:
+SELECT * FROM sliced_file WHERE slice_key = :key AND created_at >= :since ORDER BY created_at DESC LIMIT 1;
+
+lastWeight:
+SELECT grams FROM sliced_file WHERE weighing = ? AND grams IS NOT NULL ORDER BY created_at DESC LIMIT 1;
+
+all:
+SELECT fingerprint FROM sliced_file;
+
+isUsed:
+SELECT EXISTS (SELECT 1 FROM print_job_print WHERE fingerprint = ?);
+
+-- Files whose jobs were all over by then, and those that no print has had since a day before now.
+outdated:
+SELECT sliced_file.fingerprint FROM sliced_file
+WHERE CASE WHEN EXISTS (SELECT 1 FROM print_job_print WHERE print_job_print.fingerprint = sliced_file.fingerprint)
+  THEN NOT EXISTS (
+    SELECT 1 FROM print_job_print AS mine
+    JOIN print_job ON print_job.id = mine.print_job_id
+    JOIN print_job_print AS every ON every.print_job_id = mine.print_job_id
+    WHERE mine.fingerprint = sliced_file.fingerprint
+      AND (every.status NOT IN ('DONE', 'CANCELLED') OR coalesce(every.finished_at, print_job.updated_at) > :finishedBefore)
+  )
+  ELSE sliced_file.created_at < :unusedBefore
+END;
+
+jobsWith:
+SELECT DISTINCT print_job.id, print_job.project_id FROM print_job
+JOIN print_job_print ON print_job_print.print_job_id = print_job.id
+WHERE print_job_print.fingerprint = ?;
+
+delete:
+DELETE FROM sliced_file WHERE fingerprint = ?;
+
+setting:
+SELECT value FROM server_setting WHERE key = ?;
+
+saveSetting:
+INSERT OR REPLACE INTO server_setting (key, value) VALUES (?, ?);

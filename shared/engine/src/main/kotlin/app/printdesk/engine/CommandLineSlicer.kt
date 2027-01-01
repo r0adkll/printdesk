@@ -29,7 +29,7 @@ abstract class CommandLineSlicer(protected val install: SlicerInstall, private v
   protected abstract val handoff: String
   protected abstract val arranging: Arranging
 
-  final override val identity: String get() = "$program ${install.binary.length()} ${install.binary.lastModified()} $handoff"
+  final override val identity: String get() = "$program ${install.version ?: "${install.binary.length()} ${install.binary.lastModified()}"} $handoff"
 
   /** Writes the package's presets in [workDir] as this slicer wants them. */
   protected abstract fun writePresets(job: JobPackage, source: SliceSource, workDir: File): PresetFiles
