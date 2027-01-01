@@ -35,7 +35,7 @@ jobs:
       - { name: 5 limits, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} limits" }
       - { name: 6 two filaments, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} two" }
       - { name: 7 errors, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} errors" }
-      - { name: both in one image, if: "!cancelled() && matrix.slicer == 'orca'", run: "python3 spike.py orca both" }
+      - { name: both in one image, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} both" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

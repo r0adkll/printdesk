@@ -138,9 +138,9 @@ def prepare(name, job, filaments=1):
     return w
 
 
-def script(at, filaments=1, arrange=False, wrap=None, extra=(), kill=None):
+def script(at, filaments=1, arrange=False, wrap=None, extra=(), kill=None, older=False):
     """The shell line that slices in the folder `at`, in the shape Printdesk uses."""
-    cmd = ["/opt/slicer/AppRun"] + (["--datadir", f"{at}/data", "--allow-newer-file"] if SLICER == "orca" else []) + ["--slice", "1"]
+    cmd = ["/opt/slicer/AppRun"] + (["--datadir", f"{at}/data", *([] if older else ["--allow-newer-file"])] if SLICER == "orca" else []) + ["--slice", "1"]
     if arrange: cmd += ["--arrange", "1"]
     cmd += ["--load-settings", f"{at}/machine.json;{at}/process.json", "--load-filaments", ";".join(f"{at}/filament{n}.json" for n in range(1, filaments + 1))]
     cmd += ["--export-3mf", "out.gcode.3mf", "--outputdir", at, *extra, f"{at}/job.3mf"]
@@ -278,6 +278,7 @@ def step_two():
 
 
 def step_errors():
+    if SLICER == "orca": go("e-not-allowed-newer", "one.3mf", older=True)
     go("e-raw", "raw.3mf"); go("e-outside", "outside.3mf"); go("e-outside-arrange", "outside.3mf", arrange=True)
     w = prepare("e-no-preset", IN / "one.3mf"); (w / "process.json").unlink()
     sh(docker([(w, "/work")], script("/work"))); report(w)
@@ -289,6 +290,19 @@ def step_both():
     subprocess.run(["docker", "build", "-q", "-t", "both", "-f", str(HERE / "Dockerfile.both"), str(HERE)], check=True)
     say(f"both slicers with displays: {(size('both')-size(BASE))/1e6:.0f} MB over base, {(packed('both')-packed(BASE))/1e6:.0f} MB gzip over base")
     say("```\n" + sh(["docker", "history", "--format", "{{.Size}}  {{.CreatedBy}}", "both"]).stdout[:1500] + "```")
+    # This job's slicer, run from the image that holds both.
+    subprocess.run(["docker", "tag", "both", f"{SLICER}:both"], check=True)
+    wrap = SETUPS[0][1]; folder = {"bambu": "bambu-studio", "orca": "orca-slicer"}[SLICER]
+    w = prepare("both-two", IN / "two.3mf", 2)
+    sh(docker([(w, "/work")], script("/work", 2, wrap=wrap).replace("/opt/slicer/", f"/opt/{folder}/"), "both")); report(w)
+    for n, p in pictures(w).items(): say(f"  - {n}: {p}")
+    # A caller that stops only the process it started: does the slicer behind the display wrapper stop too?
+    alive = "for p in /proc/[0-9]*; do echo -n \"$(cat $p/comm 2>/dev/null) \"; done; echo"
+    for signal in ("TERM", "KILL"):
+        w = prepare(f"stop-{signal}", IN / "heavy.3mf")
+        inner = script("/work", wrap=wrap).split("; ", 1)[1].rsplit("; echo", 1)[0].replace("HOME=", "env HOME=", 1)
+        line = f"cd /work; {inner} & p=$!; sleep 6; echo -n 'before: '; {alive}; kill -{signal} $p; sleep 3; echo -n 'after: '; {alive}"
+        say(f"\n{signal} to the wrapper only:\n```\n" + sh(docker([(w, "/work")], line, "thumbs")).stdout + "```")
 
 
 say(f"\n## {SLICER}: {STEP}\n")
