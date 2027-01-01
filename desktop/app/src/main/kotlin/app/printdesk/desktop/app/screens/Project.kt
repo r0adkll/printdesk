@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import app.printdesk.desktop.app.Divider
+import app.printdesk.desktop.app.Rename
 import app.printdesk.desktop.app.Toolbar
 import app.printdesk.desktop.app.ui.Ink
 import androidx.compose.foundation.layout.Arrangement
@@ -131,6 +132,10 @@ data class ProjectScreen(val projectId: String) : Screen {
     val machines: Machines? = null,
     /** What the machines of each printer last said, by printer id. A printer not here has not been read. */
     val readings: Map<String, PrinterReading> = emptyMap(),
+    /** True while the name in the toolbar is a field to change it in. */
+    val renaming: Boolean = false,
+    /** Why the new name was not taken. */
+    val renameRefusal: String? = null,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -160,6 +165,9 @@ data class ProjectScreen(val projectId: String) : Screen {
 
   sealed interface Event : CircuitUiEvent {
     data class Colorway(val id: String?) : Event
+    /** Turn the name into a field, or with false back into the name as it was. */
+    data class Renaming(val on: Boolean) : Event
+    data class Rename(val name: String) : Event
     /** Answer one option for this run only. */
     data class Choose(val option: String, val value: String) : Event
     /** Print a job on this printer; null leaves the pick to the server. */
@@ -213,6 +221,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     var part by remember { mutableStateOf<ProjectScreen.Part?>(null) }
     var refusal by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableIntStateOf(0) }
+    var renaming by remember { mutableStateOf(false) }
+    var renameRefusal by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<Map<String, String>?>(null) }
     var picks by remember { mutableStateOf(left.picks) }
     var printers by remember { mutableStateOf(left.printers) }
@@ -239,6 +249,27 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
             withContext(services.io) { action(current) }?.let { project = it }
           } catch (e: Exception) {
             refusal = e.message ?: "The server did not take the change."
+          } finally {
+            saving--
+          }
+        }
+      }
+    }
+    fun rename(name: String) {
+      scope.launch {
+        changes.withLock {
+          val current = project ?: return@withLock
+          if (!renaming) return@withLock
+          if (name.trim() == current.name) { renaming = false; return@withLock }
+          saving++
+          renameRefusal = null
+          try {
+            val renamed = withContext(services.io) { session.editor.renameProject(current.id, name.trim()) }
+            project = renamed
+            services.learned(renamed)
+            renaming = false
+          } catch (e: Exception) {
+            renameRefusal = e.message ?: "The server did not take the name."
           } finally {
             saving--
           }
@@ -299,6 +330,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         val found = withContext(services.io) { session.api.projects() }.firstOrNull { it.id == screen.projectId }
         if (found == null) error = "This project is no longer on the server."
         project = found
+        found?.let(services::learned)
         if (found != null && found.colorways.none { it.id == colorway }) colorway = null
       } catch (e: Exception) {
         error = e.message ?: "The project could not be loaded."
@@ -350,7 +382,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     }
 
     // What would print, and its picture, follow the chosen colorway. A slice made for other colours no longer applies.
-    LaunchedEffect(project, colorway, draft, picks, printers) {
+    // A new name changes nothing of what would print, so a slice stays on the page through it.
+    LaunchedEffect(project?.copy(name = ""), colorway, draft, picks, printers) {
       val current = project ?: return@LaunchedEffect
       run = ProjectScreen.Run.Idle
       sent = emptySet()
@@ -384,8 +417,10 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       }
     }
 
-    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers, model, looking?.jobId, solid, modelNote, services::lookAtMachines, listed?.second, readings) { event ->
+    return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers, model, looking?.jobId, solid, modelNote, services::lookAtMachines, listed?.second, readings, renaming = renaming, renameRefusal = renameRefusal) { event ->
       when (event) {
+        is ProjectScreen.Event.Renaming -> { renaming = event.on; renameRefusal = null }
+        is ProjectScreen.Event.Rename -> rename(event.name)
         is ProjectScreen.Event.Model -> view = event.on
         // Asking for another job's model is asking for the model: it stays, whatever comes of it.
         is ProjectScreen.Event.ModelJob -> { modelJob = event.jobId; view = true }
@@ -506,6 +541,14 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
     },
     enabled = resolution?.ready == true && slicing == null && resolution.jobs.isNotEmpty(),
     onAction = { state.eventSink(ProjectScreen.Event.Slice()) },
+    rename = project?.let {
+      Rename(
+        state.renaming, state.renameRefusal,
+        start = { state.eventSink(ProjectScreen.Event.Renaming(true)) },
+        cancel = { state.eventSink(ProjectScreen.Event.Renaming(false)) },
+        save = { name -> state.eventSink(ProjectScreen.Event.Rename(name)) },
+      )
+    },
   )
   if (project == null) {
     Column(modifier.fillMaxSize().padding(Space.l)) {

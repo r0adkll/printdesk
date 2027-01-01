@@ -95,6 +95,18 @@ class Services(
   /** The projects last listed, for the sidebar. */
   var recent: List<Project> by mutableStateOf(emptyList())
 
+  /**
+   * A project as the server has it now. It may have been renamed, here or elsewhere (D102), so the
+   * sidebar and the queued jobs take its name; both know it by its id.
+   */
+  fun learned(project: Project) {
+    // In the server's order, which is by name.
+    recent = recent.map { if (it.id == project.id) project else it }.sortedBy { it.name.lowercase() }
+    for (i in queue.indices) {
+      if (queue[i].projectId == project.id && queue[i].project != project.name) queue[i] = queue[i].copy(project = project.name)
+    }
+  }
+
   /** Puts freshly sliced jobs in the queue, replacing an older slice of the same job for the same printer. */
   fun enqueue(project: Project, colorway: String?, jobs: List<SlicedJob>) {
     for (job in jobs) {
@@ -107,8 +119,9 @@ class Services(
   fun send(item: QueuedJob) {
     item.sliced.requireIntact()
     driver.send(item.sliced)
-    val at = queue.indexOf(item)
-    if (at >= 0) queue[at] = item.copy(sent = true)
+    // By the slice, since the entry's label can change while it is being handed over.
+    val at = queue.indexOfFirst { it.sliced === item.sliced }
+    if (at >= 0) queue[at] = queue[at].copy(sent = true)
   }
 
   /**

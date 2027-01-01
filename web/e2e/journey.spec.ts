@@ -349,6 +349,39 @@ test("a new version starts from the project's names and keeps its options", asyn
   await expect(page.getByRole("button", { name: "Colorway Royal", exact: true })).toBeVisible();
 });
 
+// Renamed back at the end, since the tests above find the project by its name and share one server.
+test("a project is renamed in place, and an empty name is refused", async ({ page }) => {
+  await signedIn(page, "/projects");
+  await page.getByRole("link", { name: /Pocket Case/ }).click();
+  const field = page.getByLabel("Project name");
+  const pencil = page.getByRole("button", { name: "Rename project" });
+
+  await pencil.click();
+  await expect(field).toHaveValue("Pocket Case");
+  await field.fill("Not this one");
+  await field.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Pocket Case" })).toBeVisible();
+
+  await pencil.click();
+  await field.fill("  ");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("the project needs a name");
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-rename.png` });
+  await field.fill("Travel Case");
+  await field.press("Enter");
+  await expect(page.getByRole("heading", { name: "Travel Case" })).toBeVisible();
+  await expect(field).toHaveCount(0);
+  await page.getByRole("navigation").getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(page.getByRole("link", { name: /Travel Case/ })).toBeVisible();
+
+  await page.getByRole("link", { name: /Travel Case/ }).click();
+  await pencil.click();
+  await field.fill("Pocket Case");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Pocket Case" })).toBeVisible();
+});
+
 test("deleting: refused while something depends on it, with the reason; done once nothing does", async ({ page }) => {
   await signedIn(page, "/materials");
   const remove = async (what: string) => {

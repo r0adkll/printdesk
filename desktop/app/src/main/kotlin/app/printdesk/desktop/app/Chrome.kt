@@ -4,6 +4,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -24,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +37,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,6 +66,8 @@ import app.printdesk.desktop.app.screens.ProjectsScreen
 import app.printdesk.desktop.app.screens.QueueScreen
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
+import app.printdesk.desktop.app.ui.Field
+import app.printdesk.desktop.app.ui.IconButton
 import app.printdesk.desktop.app.ui.Icons
 import app.printdesk.desktop.app.ui.Ink
 import app.printdesk.desktop.app.ui.Logo
@@ -61,6 +76,12 @@ import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Type
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.screen.Screen
+
+/**
+ * Changing the name of what is in front, which is the toolbar's last crumb: a pencil beside it, and
+ * while [editing] a field in its place. [refusal] says why the name was not taken.
+ */
+class Rename(val editing: Boolean, val refusal: String?, val start: () -> Unit, val cancel: () -> Unit, val save: (String) -> Unit)
 
 /**
  * What the window's toolbar shows. The window owns the toolbar; the screen in front says what
@@ -76,6 +97,8 @@ class Chrome {
   var actionEnabled by mutableStateOf(false)
     internal set
   internal var onAction: () -> Unit = {}
+  var rename by mutableStateOf<Rename?>(null)
+    internal set
 
   /** Does the toolbar's main action, as its button or its shortcut would. */
   fun act() {
@@ -87,7 +110,7 @@ val LocalChrome = staticCompositionLocalOf<Chrome?> { null }
 
 /** Called by a screen to fill in the window's toolbar while it is in front. */
 @Composable
-fun Toolbar(vararg crumbs: String, note: String? = null, action: String? = null, enabled: Boolean = true, onAction: () -> Unit = {}) {
+fun Toolbar(vararg crumbs: String, note: String? = null, action: String? = null, enabled: Boolean = true, onAction: () -> Unit = {}, rename: Rename? = null) {
   val chrome = LocalChrome.current ?: return
   val path = crumbs.toList()
   SideEffect {
@@ -96,6 +119,7 @@ fun Toolbar(vararg crumbs: String, note: String? = null, action: String? = null,
     chrome.actionLabel = action
     chrome.actionEnabled = enabled
     chrome.onAction = onAction
+    chrome.rename = rename
   }
 }
 
@@ -134,8 +158,12 @@ fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Mod
     chrome.crumbs.forEachIndexed { index, crumb ->
       val last = index == chrome.crumbs.lastIndex
       if (index > 0) Text("›", style = Type.toolbar.copy(color = Ink.subtle))
-      if (last) {
-        Text(crumb, style = Type.toolbar.copy(color = Ink.text, fontWeight = FontWeight.SemiBold), maxLines = 1)
+      val rename = chrome.rename.takeIf { last }
+      if (rename?.editing == true) {
+        NameEditor(crumb, rename)
+      } else if (last) {
+        Text(crumb, Modifier.weight(1f, fill = false), style = Type.toolbar.copy(color = Ink.text, fontWeight = FontWeight.SemiBold), maxLines = 1)
+        rename?.let { IconButton(Icons.pencil, "Rename $crumb", it.start) }
       } else {
         // An earlier part of the path goes back to it.
         Text(crumb, Modifier.clip(RoundedCornerShape(4.dp)).clickable(role = Role.Button, onClickLabel = "Back to $crumb") { navigator?.pop() }, style = Type.toolbar, maxLines = 1)
@@ -143,8 +171,41 @@ fun TitleBar(services: Services, navigator: Navigator?, modifier: Modifier = Mod
     }
     Spacer(Modifier.weight(1f))
     chrome.note?.let { Text(it, style = Type.muted, maxLines = 1) }
-    if (services.session != null) Button("Reload", { services.commands.tryEmit(Command.Reload) })
-    chrome.actionLabel?.let { Button(it, { chrome.act() }, kind = ButtonKind.Primary, enabled = chrome.actionEnabled) }
+    // While the name is a field the bar is its, so that Save, Cancel and a refusal have room.
+    if (chrome.rename?.editing != true) {
+      if (services.session != null) Button("Reload", { services.commands.tryEmit(Command.Reload) })
+      chrome.actionLabel?.let { Button(it, { chrome.act() }, kind = ButtonKind.Primary, enabled = chrome.actionEnabled) }
+    }
+  }
+}
+
+/** The name as a field. Return saves it, Escape leaves it as it was. */
+@Composable
+private fun NameEditor(name: String, rename: Rename) {
+  var typed by remember { mutableStateOf(name) }
+  val focus = remember { FocusRequester() }
+  LaunchedEffect(Unit) { focus.requestFocus() }
+  Row(
+    // A press in here is for the field: left alone, the title bar behind would take it to drag the window.
+    Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() } }
+      .onPreviewKeyEvent { event ->
+        val action = when (event.key) {
+          Key.Enter, Key.NumPadEnter -> ({ rename.save(typed) })
+          Key.Escape -> rename.cancel
+          else -> null
+        }
+        // Only a plain press: Command with Return is the menu's.
+        if (action == null || event.isMetaPressed) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyDown) action()
+        true
+      },
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(Space.s),
+  ) {
+    Field("", typed, { typed = it }, Modifier.width(260.dp).focusRequester(focus), description = "Project name")
+    Button("Save", { rename.save(typed) }, kind = ButtonKind.Primary)
+    Button("Cancel", rename.cancel)
+    rename.refusal?.let { Text(it, Modifier.widthIn(max = 320.dp), style = Type.label.copy(color = Ink.danger), maxLines = 2) }
   }
 }
 

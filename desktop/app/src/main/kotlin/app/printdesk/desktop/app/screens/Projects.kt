@@ -87,6 +87,7 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
         val found = withContext(services.io) { session.api.projects() }
         projects = found
         services.recent = found
+        found.forEach(services::learned)
         for (project in found) {
           withContext(services.io) { session.api.preview(project.id, null, ResolveRequest()) }?.let { pictures[project.id] = Picture(it) }
         }

@@ -8,6 +8,7 @@ import app.printdesk.model.JobChoice
 import app.printdesk.model.JobPart
 import app.printdesk.model.Project
 import app.printdesk.model.ProjectVersion
+import app.printdesk.model.SaveProjectName
 import app.printdesk.model.Slot
 import app.printdesk.model.SlotChoice
 import app.printdesk.server.db.Import_draft
@@ -140,7 +141,23 @@ class Projects(
     if (repeated.isNotEmpty()) throw InvalidConfirmationException("two ${what}s are both named '${repeated.first()}'")
   }
 
-  /** The slicer's picture of the plate a job of the latest version prints, taken from its template. */
+  /**
+   * Gives a project another name (D102). No other project may have it, ignoring case, since the
+   * command line and the desktop core find a project by name. Its own name again changes nothing.
+   */
+  fun rename(project: Project, request: SaveProjectName): Project {
+    val name = request.name.trim()
+    if (name.isEmpty()) throw InvalidException("the project needs a name")
+    if (name == project.name) return project
+    if (name.length > MAX_NAME) throw InvalidException("a project's name can be at most $MAX_NAME characters")
+    db.transaction {
+      val other = db.projectQueries.projects().executeAsList().firstOrNull { it.id != project.id && it.name.equals(name, ignoreCase = true) }
+      if (other != null) throw InvalidException("there is already a project named '${other.name}'")
+      db.projectQueries.renameProject(name, project.id)
+    }
+    return get(project.id)!!
+  }
+
   /**
    * Removes a project with its versions, options, colorways and recipe choices (D64). Colors,
    * materials, recipes and printers are shared and stay. Stored files stay too: other projects
@@ -159,6 +176,7 @@ class Projects(
     true
   }
 
+  /** The slicer's picture of the plate a job of the latest version prints, taken from its template. */
   fun thumbnail(project: Project, jobId: String, files: FileStore): ByteArray? {
     val version = project.versions.last()
     val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
@@ -214,5 +232,6 @@ class Projects(
   private companion object {
     /** A part with no slot of its own or its object's prints with the first filament. */
     const val DEFAULT_FILAMENT_SLOT = 1
+    const val MAX_NAME = 100
   }
 }

@@ -17,6 +17,8 @@ import app.printdesk.model.offered
  */
 interface ProjectEditor {
   fun project(id: String): Project
+  /** The project under another name (D102). */
+  fun renameProject(projectId: String, name: String): Project
   /** Replaces all of the project's options. */
   fun saveOptions(projectId: String, options: List<ProjectOption>): Project
   /** Replaces which recipe each job prints with, by job name. */
