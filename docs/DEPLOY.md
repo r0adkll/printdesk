@@ -12,6 +12,9 @@ version tags (`v0.1.0` gives `0.1.0` and `0.1`).
 | State | `/data` (`PRINTDESK_DATA_DIR`): `db/`, `files/`, `sliced/`, `backup/`, `session.key`. Back up all of it but `sliced/`, whose files can be made again. |
 | Health | `GET /healthz` answers `ok` |
 | User | Runs as uid 1001 by default; any uid works if it can write `/data` |
+| Memory | 2 GB for one plate at a time, and 1 GB more for each other one. The server itself needs about 500 MB; a slicer needs up to about 800 MB for a detailed plate, and is stopped when there is too little. |
+| Writable | `/data` and `/tmp`; the rest of the image can be read-only. With a read-only image, `/tmp` has to be a tmpfs that allows programs (`--tmpfs /tmp:exec`), as SQLite loads its library from there. |
+| Disk | About 2 GB for the image, and sliced files of 1 to 100 MB each until 30 days after their job is over |
 
 Losing `session.key` only signs everyone out. Losing `db` or `files` loses
 the library.
@@ -33,6 +36,20 @@ the library.
 
 At the provider, register a client with the redirect address
 `<PRINTDESK_PUBLIC_URL>/auth/callback` and the scopes `openid profile email`.
+
+## Slicing
+
+The image has Bambu Studio and OrcaSlicer on x86_64, and OrcaSlicer alone on
+arm64, for which there is no Bambu Studio (D115). `THIRD_PARTY.md` says which
+releases, and where their source is. Whether the server slices, and how many
+plates at once, is set through `/api/v1/slicing`; it is off at first.
+
+Slicers run as the server's user, without its environment. They also run without
+a network where the container may make a user namespace of its own; most do not
+allow that, and the log says at the first slice which it is. Nothing depends on it.
+
+Each slice works in a folder under `/data/slicing`, a few hundred MB at most, that
+is deleted after it. `PRINTDESK_SCRATCH_DIR` puts it elsewhere, such as on a tmpfs.
 
 ## First token
 

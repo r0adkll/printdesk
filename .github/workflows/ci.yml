@@ -115,7 +115,7 @@ jobs:
     needs: [test, web, e2e]
     runs-on: ubuntu-latest
     # On a pull request the image is built for one platform and not pushed, so a change that
-    # breaks the image is caught before it merges, not after.
+    # breaks the image is caught before it merges, not after. Either way it has to slice first (D115).
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -135,12 +135,57 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
+      # First for this runner alone, to see it slice. The build below then finds it all in the cache.
       - uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
-          push: ${{ github.event_name != 'pull_request' }}
+          load: true
+          tags: printdesk:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # The presets the slicers come with, as plain files: OrcaSlicer's own build has them packed.
+      - name: Get stock presets
+        run: |
+          get() { git clone -q --depth 1 --branch "$3" --filter=blob:none --sparse "https://github.com/$2" "$RUNNER_TEMP/profiles/$1" && git -C "$RUNNER_TEMP/profiles/$1" sparse-checkout set resources/profiles/BBL; }
+          get bambu bambulab/BambuStudio v02.09.02.65
+          get orca OrcaSlicer/OrcaSlicer v2.5.5
+      - name: Slice with both slicers in the image
+        run: |
+          # This runner's own rule against it, so that slicing without a network is tried too.
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker/smoke.sh printdesk:smoke "$RUNNER_TEMP/profiles" bambu orca
+      - uses: docker/build-push-action@v6
+        if: github.event_name != 'pull_request'
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # The arm64 image on a machine of that kind, since a slicer is too slow to try in an emulator.
+  image-arm64:
+    needs: [test, web, e2e]
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: printdesk:smoke
+          cache-from: type=gha,scope=arm64
+          cache-to: type=gha,mode=max,scope=arm64
+      # The presets the slicers come with, as plain files: OrcaSlicer's own build has them packed.
+      - name: Get stock presets
+        run: |
+          get() { git clone -q --depth 1 --branch "$3" --filter=blob:none --sparse "https://github.com/$2" "$RUNNER_TEMP/profiles/$1" && git -C "$RUNNER_TEMP/profiles/$1" sparse-checkout set resources/profiles/BBL; }
+          get orca OrcaSlicer/OrcaSlicer v2.5.5
+      - name: Slice with the slicer in the image
+        run: |
+          # This runner's own rule against it, so that slicing without a network is tried too.
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker/smoke.sh printdesk:smoke "$RUNNER_TEMP/profiles" orca

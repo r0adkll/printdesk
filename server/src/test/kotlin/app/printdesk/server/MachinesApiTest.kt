@@ -349,8 +349,12 @@ class MachinesApiTest {
       printer.hangUp()
       assertNull(status(machine.id).problem)
       eventually { true.takeIf { network.follows.get() == 2 && printer.listenerCount == 1 } }
-      printer.say("""{"print":{"mc_percent":50}}""")
-      assertNull(statusOnce(machine.id) { it.state?.progressPercent == 50 }.problem)
+      // Said until it is heard: the full state, which has just been asked for, can still come after it.
+      val heard = eventually {
+        printer.say("""{"print":{"mc_percent":50}}""")
+        status(machine.id).takeIf { it.state?.progressPercent == 50 }
+      }
+      assertNull(heard.problem)
 
       // Gone for longer, and then back.
       val closed = printer(serial = OTHER_SERIAL)
