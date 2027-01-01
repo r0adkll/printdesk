@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.printdesk.desktop.MachineLook
+import app.printdesk.desktop.MachineLooks
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
@@ -49,6 +50,7 @@ import app.printdesk.desktop.app.ui.Type
 import app.printdesk.desktop.best
 import app.printdesk.desktop.isBusy
 import app.printdesk.status.FilamentFit
+import app.printdesk.status.MachineStatus
 import app.printdesk.status.Tray
 import kotlinx.coroutines.CancellationException
 
@@ -56,10 +58,11 @@ import kotlinx.coroutines.CancellationException
  * The check before a job is handed to the printer app (D23, D90): what has to be loaded, each to be
  * ticked by the person. What [look] finds loaded is shown beside it and only informs: it ticks
  * nothing and holds nothing back (D97). The ticks go with the dialog. The machine the print is for is
- * the one shown, when it has one.
+ * the one shown, when it has one. What the server [told] of a machine since it was read takes the
+ * place of that, so that a spool put in now is seen now; while it is [live] no time is said.
  */
 @Composable
-internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (SlicedJob) -> List<MachineLook>?, machineId: String? = null, machineName: String? = null, onSend: () -> Unit, onClose: () -> Unit) {
+internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (SlicedJob) -> MachineLooks?, machineId: String? = null, machineName: String? = null, told: (String, MachineStatus?) -> MachineStatus? = { _, _ -> null }, live: Boolean = false, onSend: () -> Unit, onClose: () -> Unit) {
   val filaments = job.toLoad()
   var loaded by remember(job) { mutableStateOf(emptySet<Int>()) }
   val ready = filaments.all { it.first.position in loaded }
@@ -73,7 +76,7 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
     reading = true
     try {
       val found = look(job)
-      if (chosen == null) chosen = machineId?.takeIf { id -> found.orEmpty().any { it.status.machineId == id } } ?: found?.best()?.status?.takeIf { it.state != null }?.machineId
+      if (chosen == null) chosen = machineId?.takeIf { id -> found?.machines.orEmpty().any { it.status.machineId == id } } ?: found?.machines?.best()?.status?.takeIf { it.state != null }?.machineId
       printer = if (found == null) OnPrinter.Unsupported else OnPrinter.Read(found)
     } catch (e: CancellationException) {
       throw e
@@ -83,7 +86,8 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
     }
     reading = false
   }
-  val machine = (printer as? OnPrinter.Read)?.machines?.let { all -> all.firstOrNull { it.status.machineId == chosen } ?: all.best() }
+  val shown = (printer as? OnPrinter.Read)?.let { read -> read.found.machines.map { look -> told(look.status.machineId, look.status)?.takeIf { it != look.status }?.let(read.found.needs::look) ?: look } }
+  val machine = shown?.let { all -> all.firstOrNull { it.status.machineId == chosen } ?: all.best() }
   // Before the first answer the rows keep room for it, so that they do not move under the pointer.
   val waiting = reading && printer is OnPrinter.Unread
 
@@ -98,7 +102,7 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
       // Many filaments or long warnings scroll; the buttons below stay in reach.
       Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         Text("Sliced for ${job.job.printer.name} · ${duration(job.printSeconds)} · ${grams(job.grams.sum())}")
-        MachineArea(job.job.printer.name, printer, machine, reading, onChoose = { chosen = it }, onRefresh = { asked++ })
+        MachineArea(job.job.printer.name, printer, shown.orEmpty(), machine, reading, live, onChoose = { chosen = it }, onRefresh = { asked++ })
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
           Text("TICK EACH FILAMENT ONCE IT IS LOADED", style = Type.label)
           for ((filament, weight) in filaments) {
@@ -146,15 +150,14 @@ private sealed interface OnPrinter {
   data class Unread(val problem: String?) : OnPrinter
   /** The server is from before machines. */
   data object Unsupported : OnPrinter
-  /** [problem] is why reading again failed; [machines] are then from before. */
-  data class Read(val machines: List<MachineLook>, val problem: String? = null) : OnPrinter
+  /** [problem] is why reading again failed; [found] is then from before. */
+  data class Read(val found: MachineLooks, val problem: String? = null) : OnPrinter
 }
 
 /** The chosen machine's state, with a choice when the printer has several. */
 @Composable
-private fun MachineArea(printerName: String, printer: OnPrinter, machine: MachineLook?, reading: Boolean, onChoose: (String) -> Unit, onRefresh: () -> Unit) {
+private fun MachineArea(printerName: String, printer: OnPrinter, machines: List<MachineLook>, machine: MachineLook?, reading: Boolean, live: Boolean, onChoose: (String) -> Unit, onRefresh: () -> Unit) {
   if (printer == OnPrinter.Unsupported) return
-  val machines = (printer as? OnPrinter.Read)?.machines.orEmpty()
   if (printer is OnPrinter.Read && machine == null) {
     Text("No machine is set up for $printerName; add one under Machines to see what is loaded.", style = Type.muted)
     return
@@ -180,7 +183,7 @@ private fun MachineArea(printerName: String, printer: OnPrinter, machine: Machin
         Notice(listOf(machine.status.problem?.message ?: "This machine could not be read.", "Tried at $at."), Tone.Warning)
       } else {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-          Text("${state.words()} · read at $at", Modifier.weight(1f, fill = false), style = Type.muted, maxLines = 1)
+          Text("${state.words()} · ${if (live) "live" else "read at $at"}", Modifier.weight(1f, fill = false), style = Type.muted, maxLines = 1)
           if (state.isBusy) Text("This machine is printing now.", style = Type.body.copy(color = Ink.warn), maxLines = 1)
         }
       }

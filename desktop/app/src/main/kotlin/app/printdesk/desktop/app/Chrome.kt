@@ -87,6 +87,7 @@ import app.printdesk.desktop.app.screens.JobScreen
 import app.printdesk.desktop.app.screens.JobsScreen
 import app.printdesk.desktop.app.screens.MachinesScreen
 import app.printdesk.desktop.app.screens.MaterialsScreen
+import app.printdesk.desktop.app.screens.NotificationsDialog
 import app.printdesk.desktop.app.screens.PresetsScreen
 import app.printdesk.desktop.app.screens.ProjectScreen
 import app.printdesk.desktop.app.screens.ProjectsScreen
@@ -281,17 +282,28 @@ fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier
     }
     services.session?.let { session ->
       // The connection, as a card in the "all is well" color: where the app is talking to, and the way out.
+      val (said, tone) = when (services.live.link) {
+        Live.Link.None -> "Connected" to Ink.ok
+        Live.Link.Up -> "Connected · live" to Ink.ok
+        Live.Link.Down -> "Reconnecting…" to Ink.muted
+        Live.Link.Refused -> "Token not accepted" to Ink.warn
+      }
+      var notifications by remember { mutableStateOf(false) }
+      if (notifications) NotificationsDialog(services.notifications) { notifications = false }
       val shape = RoundedCornerShape(10.dp)
       Column(
         Modifier.fillMaxWidth().clip(shape).background(Ink.ok.copy(alpha = 0.10f)).border(1.dp, Ink.ok.copy(alpha = 0.35f), shape).padding(Space.m),
         verticalArrangement = Arrangement.spacedBy(Space.s),
       ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-          Box(Modifier.size(7.dp).clip(CircleShape).background(Ink.ok))
-          Text("Connected", style = Type.body.copy(color = Ink.ok, fontWeight = FontWeight.Medium))
+          Box(Modifier.size(7.dp).clip(CircleShape).background(tone))
+          Text(said, style = Type.body.copy(color = tone, fontWeight = FontWeight.Medium), maxLines = 1)
         }
         Text(session.connection.server.substringAfter("://"), style = Type.muted, maxLines = 1)
-        Button("Disconnect", { services.commands.tryEmit(Command.Disconnect) }, Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+          Button("Disconnect", { services.commands.tryEmit(Command.Disconnect) }, Modifier.weight(1f))
+          IconButton(Icons.bell, "Notifications", { notifications = true })
+        }
       }
     }
   }

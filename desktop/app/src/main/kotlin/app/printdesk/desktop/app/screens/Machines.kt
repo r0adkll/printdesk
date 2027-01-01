@@ -91,6 +91,8 @@ data object MachinesScreen : Screen {
     val busy: String?,
     val result: String?,
     val error: String?,
+    /** True while the server tells of every change, so that what is shown is how it is. */
+    val live: Boolean = false,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -136,7 +138,7 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
 
   @Composable
   override fun present(): MachinesScreen.State {
-    val session = services.session ?: return MachinesScreen.State(false, emptyList(), emptyList(), null, emptyMap(), null, null, null, "Not connected.") {}
+    val session = services.session ?: return MachinesScreen.State(false, emptyList(), emptyList(), null, emptyMap(), null, null, null, "Not connected.", eventSink = {})
     var found by remember { mutableStateOf<Found?>(null) }
     var readings by remember { mutableStateOf(emptyMap<String, MachinesScreen.Reading>()) }
     var form by remember { mutableStateOf<MachinesScreen.Form?>(null) }
@@ -169,13 +171,18 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
       }
     }
 
-    // Every machine is read when the screen opens and on Reload, and never by a clock: some allow few connections.
-    LaunchedEffect(load) {
+    // Every machine is read when the screen opens and on Reload. Those the server tells of are read only when asked.
+    var answered by remember { mutableIntStateOf(0) }
+    LaunchedEffect(load, services.live.isUp, services.live.machines, services.live.settings) {
+      val again = load > answered
+      answered = load
       error = null
       try {
         list()
         val machines = found?.machines
-        if (machines != null && machines.statusUnavailable == null) machines.machines.forEach { read(it.id) }
+        if (machines != null && machines.statusUnavailable == null) {
+          for (machine in machines.machines) if (again || !services.live.isUp || services.watch.newer(machine.id, null) == null) read(machine.id)
+        }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -222,11 +229,16 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
       printers = current?.printers.orEmpty(),
       machines = machines?.machines.orEmpty(),
       unavailable = if (current != null && machines == null) "This server is older than the app and has no machines yet. Update the server, then reload." else machines?.statusUnavailable,
-      readings = readings,
+      readings = machines?.machines.orEmpty().mapNotNull { machine ->
+        val read = readings[machine.id]
+        val told = services.watch.newer(machine.id, read?.status)
+        (if (told == null) read else MachinesScreen.Reading(read?.reading == true, told))?.let { machine.id to it }
+      }.toMap(),
       form = form,
       busy = busy,
       result = result,
       error = error,
+      live = services.live.isUp,
     ) { event ->
       when (event) {
         is MachinesScreen.Event.Refresh -> read(event.id)
@@ -358,7 +370,7 @@ private fun MachineRow(machine: Machine, state: MachinesScreen.State) {
         Text("${machine.host} · ${shortSerial(machine.serial)}", style = Type.mono.copy(color = Ink.muted), maxLines = 1)
       }
       if (readable) {
-        if (status != null) Text((if (status.state == null) "Tried at " else "Read at ") + timeOf(status.readAtEpochMillis), style = Type.label, maxLines = 1)
+        if (status != null) Text(if (state.live && status.state != null) "Live" else (if (status.state == null) "Tried at " else "Read at ") + timeOf(status.readAtEpochMillis), style = Type.label, maxLines = 1)
         val busy = reading?.reading == true
         Button(if (busy) "Reading…" else "Refresh", { state.eventSink(MachinesScreen.Event.Refresh(machine.id)) }, Modifier.semantics { contentDescription = "Refresh ${machine.name}" }, enabled = !busy)
       }

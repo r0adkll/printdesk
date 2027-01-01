@@ -26,15 +26,22 @@ data class MachineLook(
 val PrinterState.isBusy: Boolean
   get() = activity == PrinterActivity.PREPARING || activity == PrinterActivity.PRINTING || activity == PrinterActivity.PAUSED
 
+/** What a job needs loaded, to compare a machine with whenever what it says changes. */
+class JobNeeds internal constructor(private val needed: Map<Int, NeededFilament?>) {
+  fun look(status: MachineStatus) = MachineLook(status, status.state?.let { compare(needed, it) }.orEmpty())
+}
+
+/** The [machines] of a job's printer, and what the job [needs] of them. */
+class MachineLooks(val machines: List<MachineLook>, val needs: JobNeeds)
+
 /**
- * Has the server read the machines of the job's printer, and compares each with the job. Null when
- * the server is too old to have machines. Throws when the server cannot be asked or refuses.
+ * Asks the server for the status of the machines of the job's printer, and compares each with the
+ * job. Null when the server is too old to have machines. Throws when it cannot be asked or refuses.
  */
-fun lookAtMachines(job: JobPackage, api: PrintdeskApi, materials: () -> List<Material>): List<MachineLook>? {
+fun lookAtMachines(job: JobPackage, api: PrintdeskApi, materials: () -> List<Material>): MachineLooks? {
   val statuses = api.machineStatuses(job.printer.id) ?: return null
-  if (statuses.none { it.state != null }) return statuses.map { MachineLook(it, emptyMap()) }
-  val needed = neededFilaments(job, api, materials)
-  return statuses.map { status -> MachineLook(status, status.state?.let { compare(needed, it) }.orEmpty()) }
+  val needs = JobNeeds(neededFilaments(job, api, materials))
+  return MachineLooks(statuses.map(needs::look), needs)
 }
 
 /**

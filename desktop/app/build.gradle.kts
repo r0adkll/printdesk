@@ -18,6 +18,9 @@ kotlin {
 
 dependencies {
   implementation(projects.desktop.core)
+  implementation(projects.shared.live)
+  // Only to call the Mac's own notification centre (D110).
+  implementation(libs.jna)
   implementation(libs.compose.desktop)
   implementation(libs.compose.foundation)
   implementation(libs.compose.unstyled)

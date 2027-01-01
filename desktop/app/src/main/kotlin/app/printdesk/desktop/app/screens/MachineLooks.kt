@@ -80,11 +80,16 @@ internal fun MachinePick(watch: MachineWatch, label: String, chosen: Target?, on
   }
 }
 
-/** When the machines were read, or that they are being read. */
+/** When the machines were read, that they are being read, or that what is shown is how they are. */
+internal fun MachineWatch.age(): String? = when {
+  reading -> "reading machines…"
+  isLive -> "machines live"
+  else -> readAt?.let { "machines read at ${timeOf(it)}" }
+}
+
 @Composable
 internal fun ReadAt(watch: MachineWatch) {
-  val at = watch.readAt
-  if (watch.reading) Text("reading machines…", style = Type.label, maxLines = 1) else if (at != null) Text("machines read at ${timeOf(at)}", style = Type.label, maxLines = 1)
+  watch.age()?.let { Text(it, style = Type.label, maxLines = 1) }
 }
 
 /** A [mark] drawn. */

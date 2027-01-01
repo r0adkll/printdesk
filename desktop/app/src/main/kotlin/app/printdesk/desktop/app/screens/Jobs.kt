@@ -127,12 +127,15 @@ internal suspend fun Navigator.answer(command: Command, services: Services) {
   }
 }
 
-/** Finds out which machines there are when a screen with jobs opens, and has them read; all of them again when [asked] goes up. */
+/** Finds out which machines there are when a screen with jobs opens, and has those read that the server does not tell of; all of them again when [asked] goes up. */
 @Composable
 internal fun KeepMachinesRead(services: Services, asked: Int) {
-  LaunchedEffect(services.session, asked) {
+  var answered by remember { mutableIntStateOf(0) }
+  LaunchedEffect(services.session, asked, services.live.isUp, services.live.machines) {
+    val again = asked > answered
+    answered = asked
     services.learnMachines()
-    services.watch.read(services.watch.printers.map { it.id }, again = asked > 0)
+    services.watch.read(services.watch.printers.map { it.id }, again)
   }
 }
 
@@ -218,8 +221,8 @@ fun JobsUi(state: JobsScreen.State, modifier: Modifier = Modifier) {
   }
 }
 
-/** When the machines were read, for the toolbar. */
-internal fun machinesNote(services: Services): String? = if (services.watch.reading) "reading machines…" else services.watch.readAt?.let { "machines read at ${timeOf(it)}" }
+/** How old what is said of the machines is, for the toolbar. */
+internal fun machinesNote(services: Services): String? = services.watch.age()
 
 /** Why the jobs could not be read, and why the last thing asked of one was not done. */
 @Composable

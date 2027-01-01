@@ -50,6 +50,7 @@ import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -82,15 +83,30 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
     val pictures = remember { mutableStateMapOf<String, Picture>() }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(load) {
+    // What each picture is of, so that only those of projects that changed are asked for again.
+    val pictured = remember { HashMap<String, Any>() }
+    LaunchedEffect(load, services.live.rounds) {
       error = null
       try {
-        val found = withContext(services.io) { session.api.projects() }
-        services.listed(found)
+        services.listed(withContext(services.io) { session.api.projects() })
         listed = true
-        for (project in found) {
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        error = e.message ?: "The projects could not be loaded."
+      }
+    }
+    LaunchedEffect(listed, services.recent, load, services.live.settings) {
+      if (!listed) return@LaunchedEffect
+      try {
+        for (project in services.recent) {
+          val of = Triple(project.copy(name = ""), load, services.live.settings)
+          if (pictured[project.id] == of) continue
           withContext(services.io) { session.api.preview(project.id, null, ResolveRequest()) }?.let { pictures[project.id] = Picture(it) }
+          pictured[project.id] = of
         }
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         error = e.message ?: "The projects could not be loaded."
       }

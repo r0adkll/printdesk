@@ -282,7 +282,7 @@ internal fun PrintActions(services: Services, job: PrintJob, print: JobPrint, mo
   // The check is of the slice it was opened for; another one, or none, closes it.
   var checking by remember(print.id, print.slice, print.status) { mutableStateOf(false) }
   if (checking && made != null) {
-    PreflightDialog(made, services.driver.name, services::lookAtMachines, print.machineId, print.machineName, onSend = { checking = false; jobs.send(job, print) }, onClose = { checking = false })
+    PreflightDialog(made, services.driver.name, services::lookAtMachines, print.machineId, print.machineName, told = services.watch::newer, live = services.live.isUp, onSend = { checking = false; jobs.send(job, print) }, onClose = { checking = false })
   }
   Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
     if (made != null) Button("Show file", { services.reveal(made.file) }, Modifier.semantics { contentDescription = "Show the file of $name" })
