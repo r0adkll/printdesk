@@ -9,6 +9,7 @@ import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintSlice
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.Printer
+import app.printdesk.model.printCodeIn
 import app.printdesk.model.StatusSource
 import java.io.File
 import java.lang.reflect.Proxy
@@ -52,6 +53,13 @@ class PrintFilesTest {
     for (name in listOf(printFileName("A/B:C", "Lid\\top", "PD-7K3F2A-3"), printFileName("", "///", "PD-7K3F2A-3"), printFileName("x".repeat(300), "y".repeat(300), "PD-7K3F2A-3"))) {
       assertTrue(name.endsWith(" PD-7K3F2A-3.gcode.3mf"), name)
       assertTrue(name.none { it in "/\\:" } && name.length < 200, name)
+    }
+  }
+
+  @Test
+  fun `the server finds a print by the name of its file, whatever the project and plate are called`() {
+    for ((project, plate) in listOf("Pocket Case" to "Lid", "PD-AAAAAA-1" to "x".repeat(90), "a_b" to "Lid 2.0")) {
+      assertEquals("PD-7KX2MQ-3", printCodeIn(printFileName(project, plate, "PD-7KX2MQ-3")))
     }
   }
 

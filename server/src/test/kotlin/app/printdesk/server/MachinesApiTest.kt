@@ -97,6 +97,9 @@ class MachinesApiTest {
     suspend fun list() = get("/machines").read(MachineList.serializer())
     suspend fun status(id: String) = get("/machines/$id/status").read(MachineStatus.serializer())
 
+    /** The status once it is as [expected], which takes the watch a moment. */
+    suspend fun statusOnce(id: String, expected: (MachineStatus) -> Boolean): MachineStatus = eventually { status(id).takeIf(expected) }
+
     fun sql(statement: String) = DriverManager.getConnection("jdbc:sqlite:${File(graph.config.dataDir, "db/printdesk.db").path}").use { connection ->
       connection.createStatement().use { it.executeUpdate(statement) }
     }
@@ -109,7 +112,7 @@ class MachinesApiTest {
     secrets: Secrets = Secrets.fromText(Secrets.newKey()),
     clock: () -> Long = { TEST_NOW },
     block: suspend Scene.() -> Unit,
-  ) = withServer(secrets = secrets, printers = network, clock = clock) {
+  ) = withServer(secrets = secrets, printers = network, clock = clock, watch = QUICK) {
     val scene = Scene(this)
     scene.block()
     assertTrue(scene.answers.none { TEST_CODE in it }, "an answer held the access code")
@@ -286,11 +289,13 @@ class MachinesApiTest {
       assertEquals(false, save(machine.id, name = "Right", host = OTHER_HOST, code = null).read(Machine.serializer()).issuerVerified)
 
       // A code typed again is a first contact again.
-      val before = printer.passwords.size
-      assertEquals(Kind.UNKNOWN_ISSUER, save(machine.id, host = OTHER_HOST).read(MachineNotRead.serializer()).test.problem?.kind)
-      assertEquals(before, printer.passwords.size)
+      val again = save(machine.id, host = OTHER_HOST).read(MachineNotRead.serializer()).test
+      assertEquals(Kind.UNKNOWN_ISSUER to false, again.problem?.kind to again.signedIn)
+      // The watch goes on with the certificate that was accepted before.
+      assertNull(status(machine.id).problem)
       network.move(printer(), OTHER_HOST)
-      assertEquals(Kind.CERTIFICATE_CHANGED, status(machine.id).problem?.kind)
+      printer.hangUp()
+      assertEquals(Kind.CERTIFICATE_CHANGED, statusOnce(machine.id) { it.problem != null }.problem?.kind)
       assertEquals(true, save(machine.id, host = OTHER_HOST).read(Machine.serializer()).issuerVerified)
     }
   }
@@ -312,45 +317,89 @@ class MachinesApiTest {
   }
 
   @Test
-  fun `status is read, kept for a few seconds, then read again`() {
-    val now = AtomicLong(TEST_NOW)
-    val network = FakeNetwork(HOST to printer())
-    scene(network, clock = now::get) {
+  fun `status comes from the one connection that is kept, however often it is asked for`() {
+    val printer = printer()
+    val network = FakeNetwork(HOST to printer)
+    scene(network) {
       val machine = added()
-      val before = network.readings.get()
-
       val first = status(machine.id)
       assertNull(first.problem)
-      assertEquals(machine.id to "Left", first.machineId to first.machineName)
-      assertEquals(TEST_NOW, first.readAtEpochMillis)
-      assertEquals(42, first.state?.progressPercent)
+      assertEquals(listOf(machine.id, "Left", TEST_NOW, 42), listOf(first.machineId, first.machineName, first.readAtEpochMillis, first.state?.progressPercent))
 
-      now.addAndGet(4_999)
-      assertEquals(first, status(machine.id))
-      assertEquals(before + 1, network.readings.get())
-
-      now.addAndGet(1)
-      assertEquals(TEST_NOW + 5_000, status(machine.id).readAtEpochMillis)
-      assertEquals(before + 2, network.readings.get())
-
+      printer.say("""{"print":{"mc_percent":43}}""")
+      assertEquals(PrinterActivity.PRINTING, statusOnce(machine.id) { it.state?.progressPercent == 43 }.state?.activity)
+      repeat(5) { status(machine.id) }
       save(machine.id, name = "Right", code = null)
       assertEquals("Right", status(machine.id).machineName)
+
+      assertEquals(1 to 1, network.readings.get() to network.follows.get(), "one to add it, and one that stays")
+      assertEquals(1, printer.listenerCount)
+      assertEquals(2, printer.requests.size, "the full state is asked for once for each connection")
+    }
+  }
+
+  @Test
+  fun `a broken connection is made again, and a short break is not a problem`() {
+    val printer = printer()
+    val network = FakeNetwork(HOST to printer)
+    scene(network) {
+      val machine = added()
+      status(machine.id)
+
+      printer.hangUp()
+      assertNull(status(machine.id).problem)
+      eventually { true.takeIf { network.follows.get() == 2 && printer.listenerCount == 1 } }
+      printer.say("""{"print":{"mc_percent":50}}""")
+      assertNull(statusOnce(machine.id) { it.state?.progressPercent == 50 }.problem)
+
+      // Gone for longer, and then back.
+      val closed = printer(serial = OTHER_SERIAL)
+      network.move(closed, HOST)
+      printer.hangUp()
+      assertEquals(Kind.WRONG_PRINTER, statusOnce(machine.id) { it.problem != null }.problem?.kind)
+      assertEquals(emptyList(), closed.passwords)
+      network.move(printer, HOST)
+      assertEquals(42, statusOnce(machine.id) { it.problem == null }.state?.progressPercent)
+    }
+  }
+
+  @Test
+  fun `a machine is let go of when it is deleted, and connected to again when it is changed`() {
+    val printer = printer()
+    val network = FakeNetwork(HOST to printer)
+    scene(network) {
+      val machine = added()
+      status(machine.id)
+      save(machine.id, name = "Right", code = null)
+      assertEquals(1, network.follows.get())
+
+      network.move(printer, OTHER_HOST)
+      save(machine.id, host = OTHER_HOST, code = null)
+      assertNull(status(machine.id).problem)
+      assertEquals(2, network.follows.get())
+      assertEquals(1, printer.listenerCount)
+
+      delete("/machines/${machine.id}")
+      eventually { true.takeIf { printer.listenerCount == 0 } }
+      assertEquals(emptyList(), graph.live.machineStatuses())
+      assertEquals(2, network.follows.get())
     }
   }
 
   @Test
   fun `a machine that cannot be read says so in its status`() {
-    val printer = printer(reports = emptyList())
-    val network = FakeNetwork(HOST to printer())
+    val talking = printer()
+    val network = FakeNetwork(HOST to talking)
     scene(network) {
       val machine = added()
-      network.move(printer, HOST)
+      status(machine.id)
+      network.move(printer(reports = emptyList()), HOST)
+      talking.hangUp()
 
-      val silent = get("/machines/${machine.id}/status")
-      assertEquals(HttpStatusCode.OK, silent.status)
-      val status = silent.read(MachineStatus.serializer())
+      val status = statusOnce(machine.id) { it.problem != null }
       assertNull(status.state)
       assertEquals(Kind.NO_REPORT, status.problem?.kind)
+      assertEquals(HttpStatusCode.OK, get("/machines/${machine.id}/status").status)
     }
   }
 
@@ -359,29 +408,33 @@ class MachinesApiTest {
     val network = FakeNetwork(HOST to printer())
     scene(network) {
       val machine = added()
-      val before = network.readings.get()
 
       coroutineScope {
         val statuses = List(5) { async { status(machine.id) } }
         val tests = List(3) { async { test() } }
-        assertEquals(1, statuses.awaitAll().toSet().size)
+        assertTrue(statuses.awaitAll().all { it.problem == null })
         assertTrue(tests.awaitAll().all { it.problem == null })
       }
+      save(machine.id)
+      assertNull(status(machine.id).problem)
 
       assertEquals(1, network.mostAtOnce.get())
-      assertEquals(before + 1 + 3, network.readings.get(), "those that waited share one reading")
+      assertEquals(1 + 3 + 1, network.readings.get())
     }
   }
 
   @Test
   fun `a changed certificate is refused before the code is sent`() {
+    val real = printer()
     val impostor = printer(certificate = "another")
-    val network = FakeNetwork(HOST to printer())
+    val network = FakeNetwork(HOST to real)
     scene(network) {
       val machine = added()
+      status(machine.id)
       network.move(impostor, HOST)
+      real.hangUp()
 
-      val problem = assertNotNull(status(machine.id).problem)
+      val problem = assertNotNull(statusOnce(machine.id) { it.problem != null }.problem)
       assertEquals(Kind.CERTIFICATE_CHANGED, problem.kind)
       assertContains(problem.message, "This is not the printer that was added (its certificate changed)")
       assertEquals(emptyList(), impostor.passwords)
@@ -397,13 +450,17 @@ class MachinesApiTest {
       assertEquals(listOf(left.id), get("/printers/$printerId/status").read(ListSerializer(MachineStatus.serializer())).map { it.machineId })
       assertEquals(HttpStatusCode.NotFound, get("/printers/nope/status").status)
     }
-    val network = FakeNetwork(HOST to printer(), OTHER_HOST to printer(serial = OTHER_SERIAL))
+    val second = printer(serial = OTHER_SERIAL)
+    val network = FakeNetwork(HOST to printer(), OTHER_HOST to second)
     scene(network) {
       added("Left")
-      added("Right", OTHER_HOST, OTHER_SERIAL)
+      status(added("Right", OTHER_HOST, OTHER_SERIAL).id)
       network.move(printer(serial = OTHER_SERIAL, certificate = "another"), OTHER_HOST)
+      second.hangUp()
 
-      val (left, right) = get("/printers/$printerId/status").read(ListSerializer(MachineStatus.serializer()))
+      val (left, right) = eventually {
+        get("/printers/$printerId/status").read(ListSerializer(MachineStatus.serializer())).takeIf { it[1].problem != null }
+      }
       assertEquals("Left" to "Right", left.machineName to right.machineName)
       assertNotNull(left.state)
       assertEquals(Kind.CERTIFICATE_CHANGED, right.problem?.kind)
@@ -436,6 +493,7 @@ class MachinesApiTest {
 
       sql("UPDATE machine SET sealed_code = '${leftRow["sealed_code"]}' WHERE id = '${right.id}'")
 
+      graph.machines.startWatching() // looks at the rows again
       assertEquals(listOf(left.id to true, right.id to false), list().machines.map { it.id to it.hasCode })
       assertEquals(Kind.CODE_NEEDED, status(right.id).problem?.kind)
       assertNull(status(left.id).problem)
@@ -466,6 +524,7 @@ class MachinesApiTest {
       fun <T> started(secrets: Secrets, block: suspend (ServerGraph) -> T): T {
         val graph = ServerGraph(Config(dir, 0, secrets = secrets), { TEST_NOW }, printerStatus = network)
         return try {
+          graph.machines.startWatching()
           runBlocking { block(graph) }
         } finally {
           graph.close()

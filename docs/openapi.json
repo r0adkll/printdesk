@@ -1784,6 +1784,44 @@
         }
       }
     },
+    "/api/v1/live": {
+      "get": {
+        "operationId": "getLive",
+        "summary": "Listen for changes over a WebSocket. Each text frame the server sends is one LiveMessage; see docs/LIVE.md",
+        "responses": {
+          "101": {
+            "description": "The connection is now a WebSocket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session used from a page that is not this server's own",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/machines": {
       "get": {
         "operationId": "getMachines",
@@ -2096,7 +2134,7 @@
     "/api/v1/machines/{id}/status": {
       "get": {
         "operationId": "getMachinesByIdStatus",
-        "summary": "Read a machine now: its state, or why there is none",
+        "summary": "A machine as the server last heard it: its state, or why there is none",
         "parameters": [
           {
             "name": "id",
@@ -2789,7 +2827,7 @@
     "/api/v1/printers/{id}/status": {
       "get": {
         "operationId": "getPrintersByIdStatus",
-        "summary": "Read every machine of a printer now, each with its state or why there is none",
+        "summary": "Every machine of a printer as the server last heard it, each with its state or why there is none",
         "parameters": [
           {
             "name": "id",
@@ -5665,6 +5703,238 @@
           "corner"
         ]
       },
+      "LiveMessage": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LiveMessageHello"
+          },
+          {
+            "$ref": "#/components/schemas/LiveMessageJobChanged"
+          },
+          {
+            "$ref": "#/components/schemas/LiveMessageMachineStatus"
+          },
+          {
+            "$ref": "#/components/schemas/LiveMessageMachinesChanged"
+          },
+          {
+            "$ref": "#/components/schemas/LiveMessageNotification"
+          },
+          {
+            "$ref": "#/components/schemas/LiveMessageProjectChanged"
+          },
+          {
+            "$ref": "#/components/schemas/LiveMessageProjectsChanged"
+          },
+          {
+            "$ref": "#/components/schemas/LiveMessageSettingsChanged"
+          }
+        ]
+      },
+      "LiveMessageHello": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "hello"
+          },
+          "serverTimeEpochMillis": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "protocol": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "type",
+          "serverTimeEpochMillis",
+          "protocol"
+        ]
+      },
+      "LiveMessageJobChanged": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "jobChanged"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "jobId",
+          "projectId",
+          "deleted"
+        ]
+      },
+      "LiveMessageMachineStatus": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "machineStatus"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MachineStatus"
+          }
+        },
+        "required": [
+          "type",
+          "status"
+        ]
+      },
+      "LiveMessageMachinesChanged": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "machinesChanged"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "LiveMessageNotification": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "notification"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NotificationKind"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "jobName": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "printId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plateName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copy": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "machineName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "atEpochMillis": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "kind",
+          "jobId",
+          "jobName",
+          "projectId",
+          "printId",
+          "plateName",
+          "copy",
+          "machineName",
+          "message",
+          "atEpochMillis"
+        ]
+      },
+      "LiveMessageProjectChanged": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "projectChanged"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "projectId",
+          "deleted"
+        ]
+      },
+      "LiveMessageProjectsChanged": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "projectsChanged"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "LiveMessageSettingsChanged": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "settingsChanged"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
       "Machine": {
         "type": "object",
         "properties": {
@@ -5933,6 +6203,14 @@
         "required": [
           "name",
           "via"
+        ]
+      },
+      "NotificationKind": {
+        "type": "string",
+        "enum": [
+          "PRINT_FINISHED",
+          "PRINT_NEEDS_ATTENTION",
+          "JOB_FINISHED"
         ]
       },
       "Nozzle": {
@@ -6560,6 +6838,16 @@
           "updatedAtEpochMillis": {
             "type": "integer",
             "format": "int64"
+          },
+          "fileName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6573,7 +6861,8 @@
           "nozzles",
           "amsUnits",
           "externalSpools",
-          "updatedAtEpochMillis"
+          "updatedAtEpochMillis",
+          "fileName"
         ]
       },
       "Project": {

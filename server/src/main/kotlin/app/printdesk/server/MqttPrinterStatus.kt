@@ -33,11 +33,15 @@ import javax.net.ssl.TrustManagerFactorySpi
 import javax.net.ssl.X509ExtendedTrustManager
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -45,7 +49,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Reads status over the printer's own MQTT service on the local network.
  *
  * The one message ever published asks the printer to send its full state, at most once per
- * reading. If the printer closes the connection over it, a second connection only listens.
+ * reading, or per [follow]. If the printer closes the connection over it, a second connection only listens.
  */
 class MqttPrinterStatus(
   /** Applies to each step on its own: the socket, the TLS handshake, the sign-in, the subscription. */
@@ -56,32 +60,46 @@ class MqttPrinterStatus(
 ) : PrinterStatusSource {
 
   override suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean): StatusReading {
-    val address = try {
-      withContext(Dispatchers.IO) { InetAddress.getByName(target.host) }
-    } catch (_: UnknownHostException) {
-      val problem = StatusProblem(Kind.UNKNOWN_HOST, "There is no address for the name '${target.host}'.")
-      return Session(target).reading(FullStateRequest.NOT_SENT, problem)
-    }
+    val address = addressOf(target) ?: return Session(target).reading(FullStateRequest.NOT_SENT, unknownHost(target))
 
     val first = Session(target)
-    val problem = first.run(address, listenFor, untilFull, askForFullState = true)
+    val problem = first.run(address, askForFullState = true) { first.listen(listenFor, untilFull) }
     if (!first.wasClosedAfterAsking || first.hasFullReport) {
       return first.reading(if (first.hasAsked) FullStateRequest.SENT else FullStateRequest.NOT_SENT, problem)
     }
 
     val second = Session(target)
-    val secondProblem = second.run(address, listenFor, untilFull, askForFullState = false)
+    val secondProblem = second.run(address, askForFullState = false) { second.listen(listenFor, untilFull) }
     // Whatever little the first connection gave is still better than nothing.
     val best = if (second.state == null && first.state != null) first else second
-    val refused = secondProblem?.takeIf { best.state == null }?.let {
-      StatusProblem(
-        Kind.REQUEST_REFUSED,
-        "The printer closed the connection when asked for its full state. It may refuse requests unless it is in " +
-          "Developer Mode. Connecting again only to listen did not help: ${it.message}",
-      )
-    }
+    val refused = secondProblem?.takeIf { best.state == null }?.let(::requestRefused)
     return best.reading(FullStateRequest.CONNECTION_CLOSED, refused)
   }
+
+  override suspend fun follow(target: PrinterTarget, fullWithin: Duration, heard: suspend (Heard) -> Unit): StatusProblem {
+    val address = addressOf(target) ?: return unknownHost(target)
+    val first = Session(target)
+    val problem = first.run(address, askForFullState = true) { first.followReports(fullWithin, heard) }
+    if (!first.wasClosedAfterAsking || first.hasFullReport) return checkNotNull(problem)
+
+    val second = Session(target)
+    val secondProblem = checkNotNull(second.run(address, askForFullState = false) { second.followReports(fullWithin, heard) })
+    return if (first.state == null && second.state == null) requestRefused(secondProblem) else secondProblem
+  }
+
+  private suspend fun addressOf(target: PrinterTarget): InetAddress? = try {
+    withContext(Dispatchers.IO) { InetAddress.getByName(target.host) }
+  } catch (_: UnknownHostException) {
+    null
+  }
+
+  private fun unknownHost(target: PrinterTarget) = StatusProblem(Kind.UNKNOWN_HOST, "There is no address for the name '${target.host}'.")
+
+  private fun requestRefused(afterwards: StatusProblem) = StatusProblem(
+    Kind.REQUEST_REFUSED,
+    "The printer closed the connection when asked for its full state. It may refuse requests unless it is in " +
+      "Developer Mode. Connecting again only to listen did not help: ${afterwards.message}",
+  )
 
   /** One connection, from opening it to closing it. */
   private inner class Session(private val target: PrinterTarget) {
@@ -97,13 +115,15 @@ class MqttPrinterStatus(
       private set
     var wasClosedAfterAsking = false
       private set
-    val hasFullReport get() = reports.any { it.kind == ReportKind.FULL }
+    var hasFullReport = false
+      private set
     val state get() = merger.state
 
     fun reading(request: FullStateRequest, problem: StatusProblem?) =
       StatusReading(trust.presented, tlsVersion, isSignedIn, request, reports.toList(), merger.state, problem)
 
-    suspend fun run(address: InetAddress, listenFor: Duration, untilFull: Boolean, askForFullState: Boolean): StatusProblem? {
+    /** Signs in and then does [listening], unless it gets no further than a problem. */
+    suspend fun run(address: InetAddress, askForFullState: Boolean, listening: suspend () -> StatusProblem?): StatusProblem? {
       val client = client(address)
       try {
         try {
@@ -122,7 +142,7 @@ class MqttPrinterStatus(
 
         subscribe(client)?.let { return it }
         if (askForFullState) ask(client)
-        return listen(listenFor, untilFull)
+        return listening()
       } finally {
         withContext(NonCancellable) { close(client) }
       }
@@ -194,13 +214,16 @@ class MqttPrinterStatus(
       }
     }
 
-    private suspend fun listen(listenFor: Duration, untilFull: Boolean): StatusProblem? {
+    private fun accept(message: Event.Message): ReportKind =
+      merger.accept(message.text, now()).also { if (it == ReportKind.FULL) hasFullReport = true }
+
+    suspend fun listen(listenFor: Duration, untilFull: Boolean): StatusProblem? {
       var isClosed = false
       withTimeoutOrNull(listenFor) {
         for (event in events) {
           when (event) {
             is Event.Message -> {
-              val kind = merger.accept(event.text, now())
+              val kind = accept(event)
               reports += ReceivedReport(event.text, kind)
               if (untilFull && kind == ReportKind.FULL) break
             }
@@ -208,6 +231,7 @@ class MqttPrinterStatus(
               isClosed = true
               break
             }
+            Event.WaitedLongEnough -> Unit
           }
         }
       }
@@ -221,6 +245,48 @@ class MqttPrinterStatus(
         )
         else -> StatusProblem(Kind.NO_REPORT, "Signed in, but the printer sent no report within $listenFor.")
       }
+    }
+
+    /** Passes on each state until the connection ends. Keeps no reports, as this can go on for weeks. */
+    suspend fun followReports(fullWithin: Duration, heard: suspend (Heard) -> Unit): StatusProblem = coroutineScope {
+      // An event like the others, as a timeout around receiving could lose one that arrived just then.
+      val timer = launch {
+        delay(fullWithin)
+        events.trySend(Event.WaitedLongEnough)
+      }
+      val started = TimeSource.Monotonic.markNow()
+      var hasWaited = false
+      var isFirst = true
+      suspend fun pass() {
+        val state = merger.state ?: return
+        heard(Heard.State(state, isFirst))
+        isFirst = false
+      }
+      for (event in events) {
+        when (event) {
+          is Event.Message -> {
+            val kind = accept(event)
+            val isStatus = kind == ReportKind.FULL || kind == ReportKind.PARTIAL
+            if (isStatus && (hasFullReport || hasWaited)) pass()
+          }
+          Event.WaitedLongEnough -> {
+            hasWaited = true
+            if (merger.state == null) {
+              heard(Heard.Silence(StatusProblem(Kind.NO_REPORT, "Signed in, but the printer sent no report within $fullWithin.")))
+            } else if (isFirst) {
+              pass()
+            }
+          }
+          Event.Closed -> {
+            if (isFirst) pass()
+            break
+          }
+        }
+      }
+      timer.cancel()
+      // Later than this it is a connection that broke, not an answer to having been asked.
+      wasClosedAfterAsking = hasAsked && started.elapsedNow() < OVER_ASKING
+      closed(if (merger.state == null) "before sending a status report" else "while it was being read")
     }
 
     private fun closed(whenItWas: String) =
@@ -300,6 +366,7 @@ class MqttPrinterStatus(
   private sealed interface Event {
     class Message(val text: String) : Event
     data object Closed : Event
+    data object WaitedLongEnough : Event
   }
 
   private companion object {
@@ -308,6 +375,7 @@ class MqttPrinterStatus(
     const val KEEP_ALIVE_SECONDS = 30
     const val MAX_CAUSES = 10
     val CLOSE_TIMEOUT = 2.seconds
+    val OVER_ASKING = 10.seconds
   }
 }
 

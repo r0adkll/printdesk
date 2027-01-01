@@ -1,5 +1,6 @@
 package app.printdesk.server
 
+import app.printdesk.status.StatusProblem
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
@@ -51,6 +52,16 @@ class FakePrinter(
     .apply { enabledProtocols = protocols.toTypedArray() }
   val port: Int = server.localPort
 
+  /** Connections that are listening for reports. */
+  private val listening: MutableList<SSLSocket> = Collections.synchronizedList(mutableListOf())
+  val listenerCount get() = listening.size
+
+  /** Sends a report to whoever is listening now. */
+  fun say(json: String) = listening.toList().forEach { socket -> synchronized(socket) { socket.outputStream.report(json) } }
+
+  /** Breaks every connection, as when the printer is switched off. New ones are still accepted. */
+  fun hangUp() = listening.toList().forEach { it.close() }
+
   private val acceptor = thread(isDaemon = true, name = "fake-printer") {
     while (!server.isClosed) {
       val socket = try {
@@ -63,6 +74,8 @@ class FakePrinter(
           socket.use(::serve)
         } catch (_: IOException) {
           // The client went away, or the handshake failed; the test looks at the client's side.
+        } finally {
+          listening -= socket
         }
       }
     }
@@ -101,7 +114,10 @@ class FakePrinter(
           val id = body.bytes(2)
           val isKnown = !refusesSubscription && body.text() == "device/$certificateSerial/report"
           output.packet(0x90, id + (if (isKnown) 0 else 0x80).toByte())
-          if (isKnown) unprompted.forEach { output.report(it) }
+          if (isKnown) {
+            unprompted.forEach { output.report(it) }
+            listening += socket
+          }
         }
         PUBLISH -> {
           val topic = body.text()
@@ -109,7 +125,7 @@ class FakePrinter(
           if (header and 0x06 != 0) body.skip(2) // a packet id, when a receipt is wanted
           requests += body.rest().decodeToString()
           if (dropsOnRequest) return
-          onRequest.forEach { output.report(it) }
+          synchronized(socket) { onRequest.forEach { output.report(it) } }
         }
         PINGREQ -> output.packet(0xD0, ByteArray(0))
         DISCONNECT -> {
@@ -177,7 +193,7 @@ class FakePrinter(
 
 /**
  * Leads made-up addresses to fake printers, so that no test touches the network outside this
- * machine. An address with no printer is a closed port. Also counts the readings.
+ * machine. An address with no printer is a closed port. Also counts the connections.
  */
 class FakeNetwork(vararg printers: Pair<String, FakePrinter>) : PrinterStatusSource {
   private val ports = ConcurrentHashMap(printers.associate { (host, printer) -> host to printer.port })
@@ -185,7 +201,9 @@ class FakeNetwork(vararg printers: Pair<String, FakePrinter>) : PrinterStatusSou
   private val source = MqttPrinterStatus(stepTimeout = 3.seconds, now = { TEST_NOW }, authorities = TestCertificates.authorities)
   private val open = AtomicInteger()
 
+  /** One-off readings, and connections made to stay. */
   val readings = AtomicInteger()
+  val follows = AtomicInteger()
   val mostAtOnce = AtomicInteger()
 
   fun move(printer: FakePrinter, host: String) {
@@ -194,10 +212,20 @@ class FakeNetwork(vararg printers: Pair<String, FakePrinter>) : PrinterStatusSou
 
   override suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean): StatusReading {
     readings.incrementAndGet()
+    return counted { source.read(target.here(), minOf(listenFor, 2.seconds), untilFull) }
+  }
+
+  override suspend fun follow(target: PrinterTarget, fullWithin: Duration, heard: suspend (Heard) -> Unit): StatusProblem {
+    follows.incrementAndGet()
+    return counted { source.follow(target.here(), fullWithin, heard) }
+  }
+
+  private fun PrinterTarget.here() = PrinterTarget("127.0.0.1", serial, accessCode, ports[host] ?: closedPort, pinnedSha256, acceptedSha256)
+
+  private suspend fun <T> counted(connect: suspend () -> T): T {
     mostAtOnce.accumulateAndGet(open.incrementAndGet(), ::maxOf)
     try {
-      val port = ports[target.host] ?: closedPort
-      return source.read(PrinterTarget("127.0.0.1", target.serial, target.accessCode, port, target.pinnedSha256, target.acceptedSha256), minOf(listenFor, 2.seconds), untilFull)
+      return connect()
     } finally {
       open.decrementAndGet()
     }

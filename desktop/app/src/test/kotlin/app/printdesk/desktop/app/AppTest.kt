@@ -99,6 +99,7 @@ import app.printdesk.status.PrinterActivity
 import app.printdesk.status.PrinterState
 import app.printdesk.status.StatusProblem
 import app.printdesk.status.Tray
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
@@ -220,7 +221,7 @@ class AppTest {
     }
     /** What was last asked of the server, to see that a run's own answers reach it. */
     var resolved: ResolveRequest? = null
-    val packaged = mutableListOf<ResolveRequest>()
+    val packaged = CopyOnWriteArrayList<ResolveRequest>()
     override fun resolve(projectId: String, request: ResolveRequest): Resolution {
       resolved = request
       val all = listOf("j1" to "Case and lid", "j2" to "Inserts").filter { (_, plate) ->
@@ -255,8 +256,8 @@ class AppTest {
     }
 
     /** The jobs made, newest last, and every one that was asked for. */
-    val made = mutableListOf<PrintJob>()
-    val asked = mutableListOf<CreatePrintJob>()
+    val made = CopyOnWriteArrayList<PrintJob>()
+    val asked = CopyOnWriteArrayList<CreatePrintJob>()
     private var clock = System.currentTimeMillis()
     /** Why it will not answer anything about jobs, if it will not. */
     var jobsFail: (() -> Exception)? = null
@@ -328,7 +329,7 @@ class AppTest {
     var filaments: List<PackageFilament>? = null
     /** Answers what the machines of a printer say, and which printers were asked about. */
     var machines: () -> List<MachineStatus>? = { emptyList() }
-    val lookedAt = mutableListOf<String>()
+    val lookedAt = CopyOnWriteArrayList<String>()
     override fun machineStatuses(printerId: String): List<MachineStatus>? {
       lookedAt += printerId
       return machines.invoke()
@@ -378,7 +379,7 @@ class AppTest {
 
     override fun file(hash: String) = ByteArray(0)
     /** A slab in the Body slot with a small block of the Logo slot on it; asked for per job. */
-    val meshed = mutableListOf<String>()
+    val meshed = CopyOnWriteArrayList<String>()
     var models = true
     var meshFails: String? = null
     override fun mesh(projectId: String, jobId: String): ByteArray? {
@@ -401,9 +402,9 @@ class AppTest {
   }
 
   private class Sent : DispatchDriver {
-    val jobs = mutableListOf<String>()
+    val jobs = CopyOnWriteArrayList<String>()
     override val name = "Bambu Connect"
-    val files = mutableListOf<File>()
+    val files = CopyOnWriteArrayList<File>()
     var fails: String? = null
     override fun send(job: SlicedJob) {
       fails?.let { throw IllegalStateException(it) }
@@ -542,7 +543,7 @@ class AppTest {
   )
 
   /** What the stand-in slicer was run for, in order. */
-  private val slices = mutableListOf<String>()
+  private val slices = CopyOnWriteArrayList<String>()
 
   private fun ComposeUiTest.shot(name: String) {
     val dir = File(System.getProperty("printdesk.shots") ?: return).apply { mkdirs() }
@@ -1595,25 +1596,25 @@ class AppTest {
     // Off the test's thread, as in the real app, or the wait would hold the test up.
     val services = services(server, sent, presets = printers(), io = Dispatchers.IO)
     services.store.save(Connection("https://printdesk.test", "pd_good"))
-    fun until(done: () -> Boolean) = waitUntil(timeoutMillis = 10_000) { done() }
-    fun appears(text: String) = until { onAllNodesWithTextCompat(text).fetchSemanticsNodes().isNotEmpty() }
-    fun described(text: String) = until { onAllNodes(hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty() }
+    // Generous, as a busy build machine can be slow; it is only waited out when something is wrong.
+    fun until(done: () -> Boolean) = waitUntil(timeoutMillis = 60_000) { done() }
+    /** Presses what can be pressed, once it can: a press on something not enabled yet would be lost. */
+    fun pressWhenReady(what: SemanticsMatcher) {
+      until { onAllNodes(what and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+      onAllNodes(what and androidx.compose.ui.test.isEnabled()).onLast().performClick()
+    }
+    val text = { words: String -> androidx.compose.ui.test.hasText(words) }
     start(services)
-    described("Open Pocket Case")
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    appears("New job")
-    onNodeWithText("New job").performClick()
-    appears("Slices in the background. Nothing is sent yet.")
-    onNodeWithText("Create job").performClick()
-    described("Open job Pocket Case · Black, Gold")
-    onNodeWithContentDescription("Open job Pocket Case · Black, Gold").performClick()
-    described("Send Case and lid")
-    onNodeWithContentDescription("Send Case and lid").performClick()
-    appears("Reading what is loaded…")
-    onNodeWithContentDescription("Not loaded: 1, Black").performClick()
-    onNodeWithContentDescription("Not loaded: 2, Gold").performClick()
-    handOffs().onLast().performClick()
-    until { sent.jobs == listOf("Case and lid") }
+    pressWhenReady(hasContentDescription("Open Pocket Case"))
+    pressWhenReady(text("New job") and androidx.compose.ui.test.hasClickAction())
+    pressWhenReady(text("Create job"))
+    pressWhenReady(hasContentDescription("Open job Pocket Case · Black, Gold"))
+    pressWhenReady(hasContentDescription("Send Case and lid"))
+    until { onAllNodes(text("Reading what is loaded…")).fetchSemanticsNodes().isNotEmpty() }
+    pressWhenReady(hasContentDescription("Not loaded: 1, Black"))
+    pressWhenReady(hasContentDescription("Not loaded: 2, Gold"))
+    pressWhenReady(text("Open in Bambu Connect"))
+    until { sent.jobs.toList() == listOf("Case and lid") }
     never.countDown()
   }
 

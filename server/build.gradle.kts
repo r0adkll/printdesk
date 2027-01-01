@@ -28,6 +28,7 @@ application {
 dependencies {
   implementation(projects.shared.model)
   implementation(projects.shared.status)
+  implementation(projects.shared.live)
   implementation(projects.shared.threemf)
 
   implementation(libs.kotlinx.coroutines.core)
@@ -39,6 +40,7 @@ dependencies {
   implementation(libs.ktor.serialization.kotlinx.json)
   implementation(libs.ktor.server.auth)
   implementation(libs.ktor.server.sessions)
+  implementation(libs.ktor.server.websockets)
   implementation(libs.ktor.client.core)
   implementation(libs.ktor.client.cio)
   implementation(libs.sqldelight.sqlite.driver)

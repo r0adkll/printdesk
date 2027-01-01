@@ -3,12 +3,32 @@ package app.printdesk.server
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.request.bearerAuth
 import io.ktor.server.testing.testApplication
 import java.nio.file.Files
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** A running test server. [client] carries a valid API token; [anonymous] carries nothing but keeps cookies. */
-class TestServer(val graph: ServerGraph, val client: HttpClient, val anonymous: HttpClient)
+/** A running test server. [client] carries a valid API token; [anonymous] carries nothing but keeps cookies. [listening] is [client] for the live connection. */
+class TestServer(val graph: ServerGraph, val client: HttpClient, val anonymous: HttpClient, val listening: HttpClient)
+
+/** Fails whoever connects. */
+object NoPrinters : PrinterStatusSource {
+  override suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean) = error("this test has no printers")
+  override suspend fun follow(target: PrinterTarget, fullWithin: Duration, heard: suspend (Heard) -> Unit) = error("this test has no printers")
+}
+
+/** A watch in a hurry. */
+val QUICK = WatchTiming(
+  fullWithin = 700.milliseconds, retryFirst = 50.milliseconds, retryAtMost = 200.milliseconds, retryRefused = 200.milliseconds,
+  pushEvery = 20.milliseconds, pushProgressEvery = 40.milliseconds, firstAnswerWithin = 5.seconds,
+)
 
 const val TEST_NOW = 1_700_000_000_000
 
@@ -20,24 +40,46 @@ fun withServer(
   catalog: (() -> ByteArray)? = null,
   secrets: Secrets = Secrets.fromText(null),
   /** Left out, reading a printer fails the test: nothing here may reach a real network. */
-  printers: PrinterStatusSource = PrinterStatusSource { _, _, _ -> error("this test has no printers") },
+  printers: PrinterStatusSource = NoPrinters,
+  /** Given, every machine is watched from the start. */
+  watch: WatchTiming? = null,
+  live: LiveHub = LiveHub(clock),
   block: suspend TestServer.() -> Unit,
 ) {
   val dir = Files.createTempDirectory("printdesk-test").toFile()
-  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers)
+  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers, watch ?: WatchTiming(), live)
   try {
+    if (watch != null) graph.machines.startWatching()
     val secret = graph.tokens.create("test").secret
     testApplication {
       application { printdesk(graph) }
       val authed = createClient { defaultRequest { bearerAuth(secret) } }
+      // Apart from the other, as with this plugin a client writes what it sends to its log.
+      val listening = createClient {
+        install(WebSockets)
+        defaultRequest { bearerAuth(secret) }
+      }
       val anonymous = createClient {
+        install(WebSockets)
         followRedirects = false
         install(HttpCookies)
       }
-      TestServer(graph, authed, anonymous).block()
+      TestServer(graph, authed, anonymous, listening).block()
     }
   } finally {
     graph.close()
     dir.deleteRecursively()
   }
+}
+
+/** What [look] finds once it finds something. */
+suspend fun <T : Any> eventually(look: suspend () -> T?): T = withContext(Dispatchers.Default) {
+  withTimeoutOrNull(10.seconds) {
+    var found = look()
+    while (found == null) {
+      delay(10)
+      found = look()
+    }
+    found
+  } ?: throw AssertionError("it did not happen within ten seconds")
 }

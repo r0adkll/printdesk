@@ -43,6 +43,7 @@ import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintJobSlot
 import app.printdesk.model.PrintStatus
+import app.printdesk.model.printCodeIn
 import app.printdesk.status.FilamentFit
 import java.time.Instant
 import java.time.LocalDate
@@ -261,7 +262,7 @@ internal fun PrintNote(services: Services, job: PrintJob, print: JobPrint, modif
     }
     PrintStatus.SENT -> Text(print.sentAtEpochMillis?.let { "Sent ${moment(it, services.now())}" } ?: "Sent", modifier, style = muted, maxLines = 1)
     PrintStatus.PRINTING -> Text(
-      print.machineId?.let(services.watch::state)?.takeIf { print.code in it.jobName.orEmpty().split(' ', '.', '_') }?.remainingMinutes?.let { "Ends about ${timeOf(services.now() + it * 60_000L)}" }
+      print.machineId?.let(services.watch::state)?.takeIf { printCodeIn(it.jobName.orEmpty()) == print.code }?.remainingMinutes?.let { "Ends about ${timeOf(services.now() + it * 60_000L)}" }
         ?: print.startedAtEpochMillis?.let { "Started ${moment(it, services.now())}" } ?: "On the printer",
       modifier, style = muted, maxLines = 1,
     )

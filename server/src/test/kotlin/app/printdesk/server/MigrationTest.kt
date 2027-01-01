@@ -147,6 +147,7 @@ class MigrationTest {
         val upgraded = ServerGraph(config, { TEST_NOW }, printerStatus = network)
         try {
           assertEquals(listOf(machine.copy(issuerVerified = null)), upgraded.machines.list().machines)
+          upgraded.machines.startWatching()
           assertNull(upgraded.machines.status(machine.id)!!.problem)
           assertNull(upgraded.machines.list().machines.single().issuerVerified)
         } finally {

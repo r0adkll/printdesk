@@ -118,6 +118,7 @@ private fun readState(print: JsonObject, at: Long): PrinterState {
     amsUnits = readAms(print.obj("ams")),
     externalSpools = readExternal(print),
     updatedAtEpochMillis = at,
+    fileName = print.text("gcode_file"),
   )
 }
 

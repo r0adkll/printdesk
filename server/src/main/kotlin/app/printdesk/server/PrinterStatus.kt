@@ -8,12 +8,26 @@ import java.time.Instant
 import kotlin.time.Duration
 
 /** Reads what a printer says about itself (D23, D95). Never changes anything on the printer. */
-fun interface PrinterStatusSource {
+interface PrinterStatusSource {
   /**
    * Listens for [listenFor] and gives back everything learned, including how far it got if it
    * failed. With [untilFull], stops as soon as a full report has arrived.
    */
   suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean): StatusReading
+
+  /**
+   * Stays connected and passes on what the printer says until the connection ends, and then answers
+   * why it did (D108). The first state is held back until it is complete, or for [fullWithin]. A
+   * printer that says nothing for that long is reported as a [Heard.Silence], and still listened to.
+   */
+  suspend fun follow(target: PrinterTarget, fullWithin: Duration, heard: suspend (Heard) -> Unit): StatusProblem
+}
+
+/** What following a printer brings. */
+sealed interface Heard {
+  /** [isFirst] on each new connection, when what led up to this state may have been missed. */
+  class State(val state: PrinterState, val isFirst: Boolean) : Heard
+  class Silence(val problem: StatusProblem) : Heard
 }
 
 /** Not a data class, so that the access code cannot end up in a log through `toString`. */

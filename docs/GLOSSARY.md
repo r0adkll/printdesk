@@ -16,6 +16,10 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
   code is the job's and a number (`PD-7KX2MQ-3`), and goes at the end of the
   sliced file's name, so that what a machine says it is printing can be
   matched to the print.
+- **Watch**: the server's standing connections to the machines, one each. It
+  hears what they report and follows prints by their code (D108).
+- **Live connection**: the WebSocket over which the server tells clients what
+  changed, as it happens (`docs/LIVE.md`).
 - **Part**: a named piece of geometry within a plate that can take its own color.
 - **Slot**: a color role in a project (Body, Logo, Insert). Parts are assigned to slots.
 - **Option**: a choice made per job. A *shape option* selects plates or objects; a
