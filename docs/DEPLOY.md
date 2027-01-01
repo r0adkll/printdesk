@@ -13,7 +13,7 @@ version tags (`v0.1.0` gives `0.1.0` and `0.1`).
 | Health | `GET /healthz` answers `ok` |
 | User | Runs as uid 1001 by default; any uid works if it can write `/data` |
 | Memory | 2 GB for one plate at a time, and 1 GB more for each other one. The server itself needs about 500 MB; a slicer needs up to about 800 MB for a detailed plate, and is stopped when there is too little. |
-| Writable | `/data` and `/tmp`; the rest of the image can be read-only. With a read-only image, `/tmp` has to be a tmpfs. |
+| Writable | `/data` and `/tmp`; the rest of the image can be read-only. With a read-only image, `/tmp` has to be a tmpfs that allows programs (`--tmpfs /tmp:exec`), as SQLite loads its library from there. |
 | Disk | About 2 GB for the image, and sliced files of 1 to 100 MB each until 30 days after their job is over |
 
 Losing `session.key` only signs everyone out. Losing `db` or `files` loses

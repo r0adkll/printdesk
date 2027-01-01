@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the server image as it is meant to be run (its own user, nothing writable but /data and /tmp) and
 # has it slice. smoke.sh <image> <folder with the slicers' stock profiles, by slicer> <slicer>...
+# /tmp has to allow programs, which Docker's own default for a tmpfs does not: SQLite loads its library from there.
 # The container is only reachable from this computer, and is removed again.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,8 +11,9 @@ declare -A folders=([bambu]=bambu-studio [orca]=orca-slicer)
 slice() { # <name> <more docker options>
   local name=$1 wanted=() token slicer release; shift
   echo "== $name"
-  docker run -d --name smoke --read-only --tmpfs /tmp --memory 3g --memory-swap 3g -v smoke-data:/data -p 127.0.0.1:18080:8080 -e PRINTDESK_CATALOG_URL=off "$@" "$image" > /dev/null
+  docker run -d --name smoke --read-only --tmpfs /tmp:exec --memory 3g --memory-swap 3g -v smoke-data:/data -p 127.0.0.1:18080:8080 -e PRINTDESK_CATALOG_URL=off "$@" "$image" > /dev/null
   for _ in $(seq 60); do curl -fsS http://127.0.0.1:18080/healthz > /dev/null 2>&1 && break; sleep 1; done
+  curl -fsS http://127.0.0.1:18080/healthz > /dev/null || { echo "WRONG: the server did not start"; return 1; }
   token=$(docker exec smoke printdesk create-token smoke | tail -1)
   for slicer in "${slicers[@]}"; do
     release=$(docker exec smoke cat "/opt/slicers/${folders[$slicer]}/version")
