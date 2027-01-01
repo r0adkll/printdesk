@@ -1,0 +1,109 @@
+package app.printdesk.model
+
+import kotlin.jvm.JvmInline
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/**
+ * What an adjustment is set to. Plain text when sent and stored, so that one with a number or a
+ * choice can come later and an older app still reads the job that has it.
+ */
+@JvmInline
+@Serializable
+value class AdjustmentValue(val text: String) {
+  companion object {
+    val ON = AdjustmentValue("ON")
+    val OFF = AdjustmentValue("OFF")
+  }
+}
+
+/** One setting of a slicer's preset, and the value it is looked at for. */
+@Serializable
+data class SettingIs(val key: String, val value: String)
+
+/**
+ * Something Printdesk sets on top of the presets when a plate is sliced (D112). It is all data, so
+ * an app can show and weigh one it was not built with.
+ */
+@Serializable
+data class Adjustment(
+  /** Kept by jobs, so it never changes. */
+  val id: String,
+  val label: String,
+  /** What it does and what it costs, for the person deciding. */
+  val explanation: String,
+  /** What it is set to where a job does not say. */
+  val default: AdjustmentValue,
+  /** It does something only for a plate whose process settings have this. */
+  val needs: SettingIs,
+  /** Which plates those are, to be read after "for". */
+  val appliesTo: String,
+  /** Why it does nothing for the others. */
+  val notApplicable: String,
+  /** What it sets in the printer's settings when on. */
+  val machineSettings: JsonObject,
+)
+
+/** Whether this does anything for a plate with these process settings, every inherited one filled in. */
+fun Adjustment.isFor(process: JsonObject): Boolean = process[needs.key].text() == needs.value
+
+/** A setting's own value, or that of its first nozzle where there is one for each. */
+private fun JsonElement?.text(): String? = when (this) {
+  is JsonPrimitive -> contentOrNull
+  is JsonArray -> firstOrNull().text()
+  else -> null
+}
+
+enum class AdjustmentOutcome { APPLIED, OFF, NOT_APPLICABLE }
+
+/** What became of one adjustment in a job package. */
+@Serializable
+data class PackageAdjustment(
+  val id: String,
+  val outcome: AdjustmentOutcome,
+  /** To be laid over the machine preset before the slicer gets it. Empty unless applied. */
+  val machineSettings: JsonObject = JsonObject(emptyMap()),
+)
+
+/** Every adjustment there is. This is the only list: the server sends it to the apps. */
+object Adjustments {
+  val all: List<Adjustment> = listOf(
+    Adjustment(
+      id = "route-layer-starts",
+      label = "Route layer starts around walls",
+      explanation = "Bambu Studio forgets where the nozzle is at every layer change, so the first move of each layer flies straight over open space and can leave strings, even with Avoid crossing walls on. " +
+        "This moves its timelapse command into the layer, and the first move then goes around. " +
+        "If you record timelapses, the picture is taken partway along a wall and may leave a small mark on each layer.",
+      default = AdjustmentValue.ON,
+      needs = SettingIs("reduce_crossing_wall", "1"),
+      appliesTo = "plates whose recipe avoids crossing walls",
+      notApplicable = "Avoid crossing walls is off in this recipe",
+      machineSettings = JsonObject(mapOf("farthest_point_timelapse" to JsonPrimitive("1"))),
+    ),
+  )
+
+  /** What becomes of each for a plate with these [process] settings, as [chosen] by its id or else by default. */
+  fun settle(process: JsonObject, chosen: Map<String, AdjustmentValue> = emptyMap(), from: List<Adjustment> = all): List<PackageAdjustment> = from.map { each ->
+    when {
+      !each.isFor(process) -> PackageAdjustment(each.id, AdjustmentOutcome.NOT_APPLICABLE)
+      (chosen[each.id] ?: each.default) == AdjustmentValue.ON -> PackageAdjustment(each.id, AdjustmentOutcome.APPLIED, each.machineSettings)
+      else -> PackageAdjustment(each.id, AdjustmentOutcome.OFF)
+    }
+  }
+
+  /** Why [chosen] cannot be kept with a job, or null when it can. */
+  fun problem(chosen: Map<String, AdjustmentValue>): String? = chosen.firstNotNullOfOrNull { (id, value) ->
+    when {
+      all.none { it.id == id } -> "there is no adjustment '$id'"
+      value != AdjustmentValue.ON && value != AdjustmentValue.OFF -> "adjustment '$id' can be ON or OFF, not '${value.text}'"
+      else -> null
+    }
+  }
+}
+
+/** What the applied ones set in the printer's settings, all together. */
+val List<PackageAdjustment>.machineSettings: JsonObject get() = JsonObject(flatMap { it.machineSettings.entries }.associate { it.key to it.value })

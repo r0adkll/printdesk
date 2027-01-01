@@ -2,6 +2,7 @@ package app.printdesk.desktop
 
 import app.printdesk.model.JobPackage
 import app.printdesk.model.PackageFilament
+import app.printdesk.model.machineSettings
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -104,14 +105,16 @@ class BambuStudioCli(
     // it, opening the sliced file in the slicer shows the parent presets' values under the
     // owner's presets' names, though the G-code was made with the right ones (D86).
     fun differences(ref: app.printdesk.model.PresetRef) = api.ownSettings(ref).joinToString(";")
-    fun preset(name: String, ref: app.printdesk.model.PresetRef, differences: List<String>? = null): File {
-      val settings = api.flattenedPreset(ref)
+    fun preset(name: String, ref: app.printdesk.model.PresetRef, differences: List<String>? = null, adjusted: JsonObject = JsonObject(emptyMap())): File {
+      val settings = api.flattenedPreset(ref).let { if (adjusted.isEmpty()) it else JsonObject(it + adjusted) }
       val noted = if (differences == null || differences.all { it.isEmpty() }) settings else JsonObject(settings + (DIFFERENCES to JsonArray(differences.map(::JsonPrimitive))))
       return File(workDir, name).apply { writeText(Json.encodeToString(JsonObject.serializer(), noted)) }
     }
     val inOrder = job.filaments.sortedBy { it.position }
     val ofFilaments = inOrder.map { differences(it.preset) }
-    val machine = preset("machine.json", job.machine)
+    // What the package's adjustments set is laid over the printer's preset (D112). No note goes with
+    // it, since the slicer never keeps a printer's differences (below); its window does not show these settings.
+    val machine = preset("machine.json", job.machine, adjusted = job.adjustments.machineSettings)
     // The process file's note is taken whole, for every preset of the run in the sliced file's
     // order: the process, each filament, then the printer, whose differences the slicer never keeps.
     val process = preset("process.json", job.process, listOf(differences(job.process)) + ofFilaments + "")

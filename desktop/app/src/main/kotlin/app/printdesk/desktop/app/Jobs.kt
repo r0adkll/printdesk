@@ -16,6 +16,7 @@ import app.printdesk.desktop.SliceUsage
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.requireIntact
 import app.printdesk.desktop.sliceInputs
+import app.printdesk.model.Adjustment
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPackage
 import app.printdesk.model.JobPrint
@@ -28,6 +29,7 @@ import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.SavePrintJob
 import app.printdesk.model.SavePrintMachine
 import app.printdesk.model.isActive
+import app.printdesk.model.machineSettings
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -69,6 +71,10 @@ class Jobs(private val services: Services) {
     private set
   private var working: String? by mutableStateOf(null)
 
+  /** What can be set on top of the presets when slicing, as the server has it (D112). Null until it could be read. */
+  var adjustments: List<Adjustment>? by mutableStateOf(null)
+    private set
+
   private val wake = Channel<Unit>(Channel.CONFLATED)
   /** The slicer runs once at a time, also when a connection ended while it ran and another began. */
   private val slicing = Mutex()
@@ -100,6 +106,7 @@ class Jobs(private val services: Services) {
     refusal = null
     sending = null
     working = null
+    adjustments = null
   }
 
   // What there is
@@ -170,6 +177,19 @@ class Jobs(private val services: Services) {
       if (services.session === session) unread = if (e is ServerRefusal && e.status == 404) "This server has no jobs yet. Update it to make them." else "The jobs could not be read: ${e.message ?: "the server did not answer"}"
       false
     }
+  }
+
+  /** Reads the adjustments again. When that fails, those read before stand. */
+  suspend fun learnAdjustments() {
+    val session = services.session ?: return
+    val found = try {
+      withContext(services.io) { session.jobs.adjustments() }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      return
+    }
+    if (services.session === session) adjustments = found
   }
 
   suspend fun refreshJob(id: String): Boolean = reading { changed(id) }
@@ -446,7 +466,7 @@ class Jobs(private val services: Services) {
 
   private fun inputsOf(pkg: JobPackage, job: PrintJob): String {
     val seams = services.recent.firstOrNull { it.id == job.projectId }?.seams.orEmpty().filter { it.job == pkg.jobName }
-    return sliceInputs(pkg.jobId, pkg.printer.id, pkg.machine, pkg.process, pkg.filaments.map { InputFilament(it.slot, it.color.hex, it.preset) }, seams, services.slicer)
+    return sliceInputs(pkg.jobId, pkg.printer.id, pkg.machine, pkg.process, pkg.filaments.map { InputFilament(it.slot, it.color.hex, it.preset) }, seams, services.slicer, pkg.adjustments.machineSettings)
   }
 
   private companion object {

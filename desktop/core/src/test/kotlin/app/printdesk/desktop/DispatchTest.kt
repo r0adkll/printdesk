@@ -1,9 +1,11 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.Color
 import app.printdesk.model.Colorway
 import app.printdesk.model.Job
 import app.printdesk.model.JobPackage
+import app.printdesk.model.PackageAdjustment
 import app.printdesk.model.PackageFilament
 import app.printdesk.model.PresetRef
 import app.printdesk.model.Printer
@@ -262,6 +264,33 @@ class DispatchTest {
 
     assertFalse(again(reuse = false).reused)
     assertEquals(4, studio.commands.size)
+  }
+
+  private fun adjusted(outcome: AdjustmentOutcome, vararg settings: Pair<String, String>) =
+    casePackage.copy(adjustments = listOf(PackageAdjustment("some-adjustment", outcome, JsonObject(settings.associate { (key, value) -> key to JsonPrimitive(value) }))))
+
+  @Test
+  fun `what an adjustment sets is laid over the printer's preset, and over nothing else`() {
+    slicer(FakeStudio()).slice(adjusted(AdjustmentOutcome.APPLIED, "version" to "9", "extra" to "1"), FakeApi(), File(root, "work"))
+
+    assertEquals("""{"name":"P2S 0.4","version":"9","extra":"1"}""", File(root, "work/machine.json").readText())
+    assertEquals("""{"name":"Case 0.20","version":2}""", File(root, "work/process.json").readText())
+  }
+
+  @Test
+  fun `an adjustment that changes something slices again, and one that does not leaves the earlier slice good`() {
+    val api = FakeApi()
+    fun again() = Dispatcher(api, slicer(FakeStudio()), root).prepare(RunRequest("Pocket Case", jobs = listOf("Case / lid"))).single()
+    assertFalse(again().reused)
+    api.case = adjusted(AdjustmentOutcome.NOT_APPLICABLE)
+    assertTrue(again().reused)
+    api.case = adjusted(AdjustmentOutcome.APPLIED, "extra" to "1")
+    assertFalse(again().reused)
+    assertTrue(again().reused)
+    api.case = adjusted(AdjustmentOutcome.APPLIED, "extra" to "2")
+    assertFalse(again().reused)
+    api.case = adjusted(AdjustmentOutcome.OFF)
+    assertFalse(again().reused)
   }
 
   @Test

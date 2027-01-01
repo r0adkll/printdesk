@@ -4,6 +4,7 @@ import app.printdesk.model.JobSeam
 import app.printdesk.model.PresetRef
 import java.io.File
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -46,10 +47,10 @@ data class InputFilament(val slot: String, val hex: String, val preset: PresetRe
 /**
  * A name for everything a slice of a plate is made from that is known before its job file is built,
  * so that an earlier slice's time and weight can be told while a job is still being put together.
- * It decides nothing about reuse: that goes by the built file (see [Dispatcher]).
+ * [adjusted] is what adjustments set over the presets. It decides nothing about reuse: that goes by the built file (see [Dispatcher]).
  */
-fun sliceInputs(plateId: String, printerId: String, machine: PresetRef, process: PresetRef, filaments: List<InputFilament>, seams: List<JobSeam>, slicer: SlicerEngine): String =
-  sha256((listOf(plateId, printerId, machine, process) + filaments.sortedBy { it.slot } + seams.sortedBy { "$it" } + slicer.identity).joinToString("\n"))
+fun sliceInputs(plateId: String, printerId: String, machine: PresetRef, process: PresetRef, filaments: List<InputFilament>, seams: List<JobSeam>, slicer: SlicerEngine, adjusted: JsonObject = JsonObject(emptyMap())): String =
+  sha256((listOf(plateId, printerId, machine, process) + filaments.sortedBy { it.slot } + seams.sortedBy { "$it" } + slicer.identity + listOfNotNull(adjusted.takeIf { it.isNotEmpty() })).joinToString("\n"))
 
 /** The slices on disk made from any of [inputs], by those. */
 fun earlierSlices(workRoot: File, inputs: Set<String>): Map<String, SliceNumbers> =

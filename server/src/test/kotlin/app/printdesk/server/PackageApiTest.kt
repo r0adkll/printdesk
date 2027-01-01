@@ -1,5 +1,7 @@
 package app.printdesk.server
 
+import app.printdesk.model.AdjustmentOutcome
+import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.AddVersion
 import app.printdesk.model.AddedVersion
 import app.printdesk.model.ApiError
@@ -11,6 +13,7 @@ import app.printdesk.model.ImportDraft
 import app.printdesk.model.JobChoice
 import app.printdesk.model.JobPackage
 import app.printdesk.model.Material
+import app.printdesk.model.PackageAdjustment
 import app.printdesk.model.OptionKind
 import app.printdesk.model.PlateCopies
 import app.printdesk.model.PresetKind
@@ -229,11 +232,53 @@ class PackageApiTest {
     assertEquals(HttpStatusCode.NotFound, unknown.status)
   }
 
+  // Adjustments (D112)
+
+  private val timelapse = JsonObject(mapOf("farthest_point_timelapse" to JsonPrimitive("1")))
+  /** Retunes the recipe's process preset to avoid crossing walls, or not to. */
+  private suspend fun Scene.avoidWalls(on: Boolean) {
+    val flattened = json("""{"name":"Case 0.20","type":"process","layer_height":"0.2","reduce_crossing_wall":"${if (on) 1 else 0}"}""")
+    server.post("/api/v1/presets", SavePreset.serializer(), SavePreset(PresetKind.PROCESS, "Case 0.20", "bambu", "2.9.2", JsonObject(emptyMap()), flattened))
+  }
+  private fun outcome(outcome: AdjustmentOutcome) = listOf(PackageAdjustment("route-layer-starts", outcome, if (outcome == AdjustmentOutcome.APPLIED) timelapse else JsonObject(emptyMap())))
+
+  @Test
+  fun `layer starts are routed around walls where the recipe avoids crossing them, and nowhere else`() = scene {
+    assignRecipes()
+    avoidWalls(false)
+    val without = request("Case").read(JobPackage.serializer())
+    assertEquals(outcome(AdjustmentOutcome.NOT_APPLICABLE), without.adjustments)
+    assertEquals(null, file(without).settings()["farthest_point_timelapse"])
+
+    avoidWalls(true)
+    val with = request("Case").read(JobPackage.serializer())
+    assertEquals(outcome(AdjustmentOutcome.APPLIED), with.adjustments)
+    assertEquals(JsonPrimitive("1"), file(with).settings()["farthest_point_timelapse"])
+    // The preset itself is as the owner has it.
+    assertEquals(1, with.machine.version)
+  }
+
+  @Test
+  fun `a job with the adjustment off is packaged without it, and one that says nothing goes by the default`() = scene {
+    assignRecipes()
+    avoidWalls(true)
+    val off = makeJob("Case", adjustments = mapOf("route-layer-starts" to AdjustmentValue.OFF))
+    val on = makeJob("Case")
+
+    val offPackage = packageOf(off).read(JobPackage.serializer())
+    val onPackage = packageOf(on).read(JobPackage.serializer())
+    assertEquals(outcome(AdjustmentOutcome.OFF), offPackage.adjustments)
+    assertEquals(null, file(offPackage).settings()["farthest_point_timelapse"])
+    assertEquals(outcome(AdjustmentOutcome.APPLIED), onPackage.adjustments)
+    assertEquals(request("Case").read(JobPackage.serializer()), onPackage)
+    assertTrue(offPackage.file != onPackage.file)
+  }
+
   // A print of a job (D107)
 
-  private suspend fun Scene.makeJob(vararg plates: String, choices: Map<String, String> = emptyMap()): PrintJob = server.post(
+  private suspend fun Scene.makeJob(vararg plates: String, choices: Map<String, String> = emptyMap(), adjustments: Map<String, AdjustmentValue> = emptyMap()): PrintJob = server.post(
     "/api/v1/jobs", CreatePrintJob.serializer(),
-    CreatePrintJob(project.id, "For the shop", 1, plates.map { PlateCopies(it, listOf(CopiesOn(1, printerId = printer.id))) }, choices = choices),
+    CreatePrintJob(project.id, "For the shop", 1, plates.map { PlateCopies(it, listOf(CopiesOn(1, printerId = printer.id))) }, choices = choices, adjustments = adjustments),
   ).also { assertEquals(HttpStatusCode.Created, it.status, it.bodyAsText()) }.read(PrintJob.serializer())
   private suspend fun Scene.packageOf(job: PrintJob, at: Int = 0) = server.client.get("/api/v1/jobs/${job.id}/prints/${job.prints[at].id}/package")
   private suspend fun HttpResponse.refusal() = also { assertEquals(HttpStatusCode.UnprocessableEntity, status, bodyAsText()) }.read(ApiError.serializer()).error

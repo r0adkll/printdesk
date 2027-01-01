@@ -10,6 +10,7 @@ import app.printdesk.model.CatalogLinePlan
 import app.printdesk.model.CatalogStatus
 import app.printdesk.model.CatalogType
 import app.printdesk.model.AddedVersion
+import app.printdesk.model.Adjustment
 import app.printdesk.model.ApiError
 import app.printdesk.model.ApiToken
 import app.printdesk.model.Color
@@ -186,6 +187,7 @@ object OpenApi {
     Operation("PUT", "$P/recipes/{id}", "Change a recipe", SaveRecipe.serializer(), Recipe.serializer()),
     Operation("DELETE", "$P/recipes/{id}", "Delete a recipe no job prints with", status = 204, alsoAnswers = mapOf(409 to "A job still prints with the recipe")),
 
+    Operation("GET", "$P/adjustments", "What Printdesk can set on top of the presets when slicing, with its default, its explanation and the plates it is for", response = list(Adjustment.serializer())),
     Operation("GET", "$P/jobs", "List jobs, the requests to print a project, newest first. Active ones have a print that is neither done nor cancelled. At most 50, or limit up to 200; for the next page, before is the last job's id", response = list(PrintJob.serializer()), alsoAnswers = mapOf(422 to "A filter makes no sense; the error says why"), optionalQuery = listOf("projectId", "active", "limit", "before")),
     Operation("POST", "$P/jobs", "Make a job: a print for each copy of each plate, waiting to be sliced", CreatePrintJob.serializer(), PrintJob.serializer(), 201),
     Operation("GET", "$P/jobs/{id}", "One job with its prints", response = PrintJob.serializer()),
@@ -329,6 +331,8 @@ object OpenApi {
     if (serialName == "kotlinx.serialization.json.JsonObject") {
       return buildJsonObject { put("type", "object"); put("additionalProperties", true) }
     }
+    // A value class is sent as what it holds.
+    if (descriptor.isInline) return nonNull(descriptor.getElementDescriptor(0), schemas)
     return when (descriptor.kind) {
       PrimitiveKind.STRING, PrimitiveKind.CHAR -> buildJsonObject { put("type", "string") }
       PrimitiveKind.BOOLEAN -> buildJsonObject { put("type", "boolean") }

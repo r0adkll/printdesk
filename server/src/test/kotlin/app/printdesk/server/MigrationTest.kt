@@ -1,5 +1,6 @@
 package app.printdesk.server
 
+import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
@@ -254,6 +255,39 @@ class MigrationTest {
         upgraded.printJobs.reportSlice(job.id, print.id, ReportSlice(p1s.id, PrintSlice(60, 1.5, listOf(1.5), "a".repeat(64), "desk")))
         val sent = upgraded.printJobs.markSent(job.id, print.id)!!
         assertEquals(listOf(sent), upgraded.printJobs.list(project.id, active = true))
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `jobs from before adjustments have none set, and new ones keep theirs`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val project = before.projects.confirm(before.imports.create("a.3mf", BareMeshUpload.bytes).id, ConfirmImport("Thing", listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
+      val color = before.options.createColor(SaveColor("Black", "#000000"))
+      before.options.saveOptions(project, SaveOptions(listOf(ProjectOption("Main", OptionKind.COLOR, slot = "Main", allowedColors = listOf(color.id), defaultColor = color.id))))
+      val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+      val request = CreatePrintJob(project.id, "First", 1, listOf(PlateCopies("Plate", listOf(CopiesOn(1, printerId = p1s.id)))))
+      val job = before.printJobs.create(request)
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.executeUpdate("ALTER TABLE print_job DROP COLUMN adjustments_json")
+          it.executeUpdate("PRAGMA user_version = 7")
+        }
+      }
+
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        assertEquals(job, upgraded.printJobs.get(job.id))
+        assertEquals(emptyMap(), upgraded.printJobs.get(job.id)!!.adjustments)
+        val off = mapOf("route-layer-starts" to AdjustmentValue.OFF)
+        assertEquals(off, upgraded.printJobs.get(upgraded.printJobs.create(request.copy(adjustments = off)).id)!!.adjustments)
       } finally {
         upgraded.close()
       }

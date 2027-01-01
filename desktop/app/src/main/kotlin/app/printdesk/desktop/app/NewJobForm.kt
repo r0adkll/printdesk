@@ -11,6 +11,9 @@ import app.printdesk.desktop.earlierSlices
 import app.printdesk.desktop.fitOf
 import app.printdesk.desktop.isBusy
 import app.printdesk.desktop.sliceInputs
+import app.printdesk.model.Adjustment
+import app.printdesk.model.AdjustmentValue
+import app.printdesk.model.Adjustments
 import app.printdesk.model.Color
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
@@ -24,6 +27,8 @@ import app.printdesk.model.ProjectOption
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
+import app.printdesk.model.isFor
+import app.printdesk.model.machineSettings
 import app.printdesk.model.offered
 import app.printdesk.status.FilamentFit
 import kotlinx.coroutines.CancellationException
@@ -41,6 +46,16 @@ data class CopyRow(val count: Int, val target: Target?)
 
 /** What can be said of a filament that a machine has to have for a job. */
 class Needed(val color: Color, val materialName: String?, val fit: FilamentFit?)
+
+/** An adjustment as a job being put together has it. */
+class Adjusting(
+  val about: Adjustment,
+  val on: Boolean,
+  /** The plates it does something for, or null while that is not known of every one. */
+  val plates: List<String>?,
+) {
+  val isApplicable get() = plates == null || plates.isNotEmpty()
+}
 
 /**
  * A job being put together (D107). Everything is worked out again from what was chosen, by the same
@@ -68,6 +83,9 @@ class NewJobForm(private val services: Services, private val session: Session, p
     private set
   /** The plates that are not to be printed, by name. */
   private var leftOut by mutableStateOf(emptySet<String>())
+  /** What adjustments were set to, by id. One the person left alone is not here, and goes by its default. */
+  var adjusted: Map<String, AdjustmentValue> by mutableStateOf(seed.from?.adjustments.orEmpty())
+    private set
   /** Where a plate's copies go, by its name, once that was chosen. Until then it is the best there is. */
   private val placed = mutableStateMapOf<String, List<CopyRow>>()
 
@@ -101,6 +119,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
   /** Reads what there is to choose among. */
   suspend fun load() {
     services.learnMachines()
+    services.jobs.learnAdjustments()
     // Every machine is offered, each with what it is doing.
     services.watch.read(services.watch.printers.map { it.id })
     trying("The colors could not be loaded") {
@@ -260,6 +279,21 @@ class NewJobForm(private val services: Services, private val session: Session, p
   }
   val name: String get() = ownName ?: autoName
 
+  // Slicing adjustments (D112)
+
+  /** Every one there is, or null when the server could not say. */
+  val adjustments: List<Adjusting>? get() = services.jobs.adjustments?.map { each ->
+    val processes = ticked.associateWith { plate -> rowsOf(plate).map { row -> row.target?.let { processOn(plate, it.printerId) } } }
+    Adjusting(
+      each, (adjusted[each.id] ?: each.default) == AdjustmentValue.ON,
+      processes.filterValues { found -> found.any { it != null && each.isFor(it) } }.keys.toList().takeIf { processes.values.none { null in it } },
+    )
+  }
+  fun adjust(id: String, on: Boolean) { adjusted = adjusted + (id to if (on) AdjustmentValue.ON else AdjustmentValue.OFF) }
+
+  /** The process settings a plate is sliced with for a printer, or null when they are not known. */
+  private fun processOn(plate: String, printerId: String): JsonObject? = facts[on(plate, printerId)?.process]?.takeIf { it.isNotEmpty() }
+
   // What it comes to
 
   /** What a plate prints with on a machine, each color once, with how the machine has it. */
@@ -288,7 +322,9 @@ class NewJobForm(private val services: Services, private val session: Session, p
     val job = on(plate, printerId)?.takeIf { it.isComplete } ?: return null
     val slots = resolution?.slots.orEmpty().associateBy { it.slotId }
     val filaments = job.filaments.map { InputFilament(slots[it.slotId]?.name ?: return null, slots[it.slotId]?.color?.hex ?: return null, it.preset!!) }
-    return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, services.slicer)
+    val process = processOn(plate, printerId) ?: return null
+    val settled = Adjustments.settle(process, adjusted, services.jobs.adjustments.orEmpty())
+    return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, services.slicer, settled.machineSettings)
   }
 
   /** The time and weight of the whole job, when every plate of it was sliced before just like this. */
@@ -338,7 +374,10 @@ class NewJobForm(private val services: Services, private val session: Session, p
     error = null
     try {
       val plates = ticked.map { plate -> PlateCopies(plate, rowsOf(plate).map { CopiesOn(it.count, it.target!!.machineId, it.target.printerId.takeIf { _ -> it.target.machineId == null }) }) }
-      return services.jobs.create(CreatePrintJob(project.id, name.trim(), quantity, plates, colorway, picks, note.trim().ifEmpty { null }, orderRef.trim().ifEmpty { null }))
+      // One the server no longer has would be refused, as from a job that is duplicated.
+      val known = services.jobs.adjustments?.map { it.id }
+      val adjustments = adjusted.filterKeys { known == null || it in known }
+      return services.jobs.create(CreatePrintJob(project.id, name.trim(), quantity, plates, colorway, picks, note.trim().ifEmpty { null }, orderRef.trim().ifEmpty { null }, adjustments))
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

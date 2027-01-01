@@ -1,5 +1,6 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.Adjustment
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
@@ -145,6 +146,11 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
     get("/jobs/$id", PrintJob.serializer())
   } catch (e: ServerRefusal) {
     if (e.status == 404) null else throw e
+  }
+  override fun adjustments(): List<Adjustment> = try {
+    get("/adjustments", ListSerializer(Adjustment.serializer()))
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) emptyList() else throw e
   }
   override fun createPrintJob(job: CreatePrintJob) = send("/jobs", CreatePrintJob.serializer(), job, PrintJob.serializer())
   override fun savePrintJob(id: String, details: SavePrintJob) = send("/jobs/$id", SavePrintJob.serializer(), details, PrintJob.serializer(), put = true)

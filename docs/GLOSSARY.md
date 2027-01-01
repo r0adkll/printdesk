@@ -28,6 +28,9 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
 - **Material**: a filament that is stocked. Carries one preset per printer.
 - **Color**: a material plus a shade.
 - **Recipe**: process settings for a kind of plate, per printer.
+- **Adjustment**: something Printdesk sets on top of the presets when it slices,
+  such as routing layer starts around walls. Each has a default, does something
+  only for the plates it is for, and can be set per job (D112).
 - **Seam corner**: the upright corner of an object where its seam is hidden,
   chosen per object of a plate. By the object's own axes, so turning it on the
   plate does not change it.

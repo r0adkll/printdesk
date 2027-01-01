@@ -57,6 +57,7 @@ Printer ─ machine Preset, dispatch driver, plate type
 Printer 1─* Machine (address, serial, pinned certificate, whether its issuer was verified, encrypted access code) [D96, D101]
 PrintJob (project version, every option choice, colors as they were, quantity, code) 1─* JobPrint
 JobPrint ─ plate (a Job of the version), copy, code, printer, machine, status, slice numbers [D105]
+PrintJob ─ adjustments it sets, by id; the list of them is in code (`Adjustments`) [D112]
 Preset: slicer flavor, system base version, document, version history [D4, D29]
 ```
 
@@ -67,7 +68,7 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
 - Files (plate templates, sliced files, preview layers, imported originals) are
   stored once by content hash [D17].
 - A sliced file's cache key is the hash of plate template + flattened presets
-  + colors + purge matrix + engine version [D13].
+  + what adjustments set [D112] + colors + purge matrix + engine version [D13].
 
 ## Flow: import
 
@@ -91,7 +92,8 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
    with their codes [D105]. Every print starts as slicing.
 3. The desktop's worker asks for each print's package: the job file built for
    the job's version and colors (template + colors + slot mapping + seam
-   corners [D103]) and the presets to load. It reuses an earlier slice of
+   corners [D103]), the presets to load, and what adjustments set over them
+   [D112]. It reuses an earlier slice of
    exactly the same [D70] or runs the slicer engine, gives the print its own
    named file, and reports the numbers. The file stays on that computer [D13].
 4. Send opens the check of what has to be loaded, beside what the machine says

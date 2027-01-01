@@ -45,6 +45,8 @@ import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Swatch
 import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Type
+import app.printdesk.model.Adjustment
+import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
@@ -77,6 +79,7 @@ class JobPresenter(private val screen: JobScreen, private val navigator: Navigat
     LaunchedEffect(Unit) {
       services.jobs.refreshJob(screen.jobId)
       looked = true
+      services.jobs.learnAdjustments()
     }
     LaunchedEffect(Unit) {
       services.commands.collect { command -> if (command == Command.Reload) asked++ else navigator.answer(command, services) }
@@ -292,6 +295,7 @@ private fun Rail(state: JobScreen.State, job: PrintJob) {
         Text(slot.slot, style = Type.muted, maxLines = 1)
       }
     }
+    for (each in services.jobs.adjustments.orEmpty()) Fact(each.label, job.says(each))
     Divider()
     job.totals()?.let { (seconds, weight) ->
       Row {
@@ -301,6 +305,13 @@ private fun Rail(state: JobScreen.State, job: PrintJob) {
     }
     Button("Open project", state.openProject, Modifier.fillMaxWidth())
   }
+}
+
+/** What the job has an adjustment set to. Which plates it changes depends on their recipes, so that is said along with it. */
+private fun PrintJob.says(adjustment: Adjustment): String {
+  val own = adjustments[adjustment.id]
+  val on = (own ?: adjustment.default) == AdjustmentValue.ON
+  return (if (on) "On" else "Off") + (if (own == null) " by default" else "") + if (on) ", for ${adjustment.appliesTo}" else ""
 }
 
 /** Whether an answer names a shape, such as a variant. A color's answer is an id, which says nothing to a person. */

@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
 import { Check, ChevronDown, Pencil } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
-import type { JobPrint, PrintJob, PrintStatus } from "@/lib/api";
+import type { Adjustment, JobPrint, PrintJob, PrintStatus } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Swatch } from "@/components/ui";
 import { StatusPill, pill, statusLook } from "@/components/jobs";
 import { clock, count, duration, grams, isUnfinished, jobKeys, jobStatusLabel, statusWords, statuses, summary, totals, unique, useRefreshInterval, where } from "@/lib/jobs";
@@ -256,7 +256,15 @@ function Details({ job, onSaved }: { job: PrintJob; onSaved: (job: PrintJob) => 
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** What the job has an adjustment set to. Which plates it changes depends on their recipes, so that is said along with it. */
+function adjusted(job: PrintJob, adjustment: Adjustment) {
+  const own = job.adjustments[adjustment.id];
+  const on = (own ?? adjustment.default) === "ON";
+  return `${on ? "On" : "Off"}${own ? "" : " by default"}${on ? `, for ${adjustment.appliesTo}` : ""}`;
+}
+
 function Options({ job }: { job: PrintJob }) {
+  const adjustments = useQuery({ queryKey: ["adjustments"], queryFn: api.adjustments }).data ?? [];
   // A color choice holds a color's id: those are shown as the colors the job kept, below.
   const chosen = Object.entries(job.choices).filter(([, value]) => !UUID.test(value));
   return (
@@ -273,6 +281,11 @@ function Options({ job }: { job: PrintJob }) {
           </li>
         ))}
       </ul>
+      {adjustments.length > 0 && (
+        <dl aria-label="Slicing adjustments" className="mt-1 flex flex-col gap-3 text-sm">
+          {adjustments.map((each) => <Fact key={each.id} term={each.label}><span title={each.explanation}>{adjusted(job, each)}</span></Fact>)}
+        </dl>
+      )}
     </section>
   );
 }

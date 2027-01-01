@@ -1,5 +1,7 @@
 package app.printdesk.server
 
+import app.printdesk.model.AdjustmentValue
+import app.printdesk.model.Adjustments
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPrint
@@ -38,6 +40,7 @@ class PrintJobs(
 ) {
   private val q get() = db.printJobQueries
   private val stringMap = MapSerializer(String.serializer(), String.serializer())
+  private val adjustmentMap = MapSerializer(String.serializer(), AdjustmentValue.serializer())
   private val slotList = ListSerializer(PrintJobSlot.serializer())
   private val gramsList = ListSerializer(Double.serializer())
 
@@ -55,6 +58,7 @@ class PrintJobs(
   fun create(request: CreatePrintJob): PrintJob {
     val name = cleanName(request.name)
     if (request.quantity !in 1..MAX_QUANTITY) throw InvalidException("the quantity must be from 1 to $MAX_QUANTITY")
+    Adjustments.problem(request.adjustments)?.let { throw InvalidException(it) }
     return saving {
       val project = projects.get(request.projectId) ?: throw InvalidException("the job is for a project that does not exist")
       val version = project.versions.last()
@@ -89,6 +93,7 @@ class PrintJobs(
         slots_json = Json.encodeToString(slotList, slots),
         created_at = now,
         updated_at = now,
+        adjustments_json = Json.encodeToString(adjustmentMap, request.adjustments),
       )
       var number = 1L
       for ((plate, wanted) in plates) {
@@ -280,6 +285,7 @@ class PrintJobs(
     prints = q.printsOf(row.id).executeAsList().map(::print),
     createdAtEpochMillis = row.created_at,
     updatedAtEpochMillis = row.updated_at,
+    adjustments = Json.decodeFromString(adjustmentMap, row.adjustments_json),
   )
 
   private fun print(row: PrintsOf) = JobPrint(

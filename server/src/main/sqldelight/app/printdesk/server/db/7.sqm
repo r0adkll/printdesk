@@ -1,0 +1,3 @@
+-- What a job's slicing adjustments were set to, by their ids (D112). Jobs already here chose nothing,
+-- so they go by the defaults.
+ALTER TABLE print_job ADD COLUMN adjustments_json TEXT NOT NULL DEFAULT '{}';

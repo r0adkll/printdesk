@@ -1,5 +1,6 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.Colorway
 import app.printdesk.model.JobPackage
 import app.printdesk.model.Project
@@ -170,11 +171,12 @@ class Dispatcher(
 
   /**
    * Everything the sliced result depends on, as one hash: the job file, the plate, the printer,
-   * every preset with its version, the colours and their order, and the slicer itself. The server
+   * every preset with its version, what adjustments set over them, the colours and their order, and
+   * the slicer itself. An adjustment that sets nothing leaves the key as it is. The server
    * gives a changed preset a new version, so tuning a preset changes the key.
    */
   private fun keyOf(pkg: JobPackage): String {
-    return sha256(Json.encodeToString(JobPackage.serializer(), pkg.copy(warnings = emptyList())) + "\n" + slicer.identity)
+    return sha256(Json.encodeToString(JobPackage.serializer(), pkg.copy(warnings = emptyList(), adjustments = pkg.adjustments.filter { it.outcome == AdjustmentOutcome.APPLIED })) + "\n" + slicer.identity)
   }
 
   /** The slice made earlier for exactly this key, if its record is there and its file is still as it was sliced. */
