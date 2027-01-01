@@ -1141,3 +1141,5 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - The owner has read three real machines through the server, a P2S and two
     P1S, in their normal cloud-connected mode. These screens were only tried
     against stand-ins in the tests.
+  - 2026-12-31: a printer first chosen after the page was read has its machines read then, once; Reload and Refresh are the only rereads.
+  - 2026-12-31: a machine's serial can be changed in the desktop app, as in the web app, but only together with its access code.

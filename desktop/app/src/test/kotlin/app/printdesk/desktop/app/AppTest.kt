@@ -195,6 +195,8 @@ class AppTest {
       val all = kept ?: throw ServerRefusal(404, "no such thing")
       val old = all.firstOrNull { it.id == id }
       if (machine.code == null && old?.host != machine.host && !codesUsable) throw ServerRefusal(409, "The access code must be entered again.")
+      if (machine.code == null && old != null && old.serial != machine.serial) throw ServerRefusal(422, "another serial is another machine, so its access code is needed too")
+      all.firstOrNull { it.id != id && it.serial == machine.serial && machine.serial != old?.serial }?.let { throw ServerRefusal(422, "the machine with that serial is already here, as '${it.name}'") }
       if (machine.code != null) tried().let { test -> test.problem?.let { throw MachineUnread(it.message, test) } }
       saves += id to (machine.code != null)
       val saved = Machine(id ?: "m${all.size + 1}", machine.name, machine.printerId, machine.host, machine.serial, "ab", true)
@@ -1809,7 +1811,7 @@ class AppTest {
       shot("27-project-machines-menu-$width")
       onNodeWithText("P2S · no machine set up").performClick()
       waitForIdle()
-      // Choosing another printer reads nothing: with neither job on a P1S there is only the way to add one.
+      // A printer without machines is not asked about: with neither job on a P1S there is only the way to add one.
       assertEquals(listOf("p1s"), server.lookedAt)
       onNodeWithText("No machine set up yet. Add one under Machines.").assertExists()
       shot("27-project-machines-none-$width")
@@ -1837,17 +1839,53 @@ class AppTest {
   }
 
   @Test
-  fun `a printer chosen after the page was read says it was not read, until asked`() = runComposeUiTest {
-    val server = twoMachines()
+  fun `a printer chosen after the page was read is read once, and again only when asked`() = runComposeUiTest {
+    val server = twoMachines().apply { kept!!.add(machine("m3", "Bench P2S", p2s)) }
     openProject(services(server, presets = printers()))
-    assertEquals(emptyList(), server.lookedAt)
-    press("Printer for Inserts")
-    onNodeWithText("P1S · Left P1S, Right P1S").performClick()
-    waitForIdle()
-    assertMachine("Left P1S", "not read yet")
+    assertEquals(listOf(p2s.id), server.lookedAt)
+    fun pick(item: String) {
+      press("Printer for Inserts")
+      onNodeWithText(item).performClick()
+      waitForIdle()
+    }
+    pick("P1S · Left P1S, Right P1S")
+    assertEquals(listOf(p2s.id, "p1s"), server.lookedAt)
+    assertMachine("Left P1S", "printing 43%")
+    pick("P2S · Bench P2S")
+    pick("P1S · Left P1S, Right P1S")
+    assertEquals(listOf(p2s.id, "p1s"), server.lookedAt)
     onNodeWithText("Refresh").performClick()
     waitForIdle()
-    assertMachine("Left P1S", "printing 43%")
+    assertEquals(listOf(p2s.id, "p1s", p2s.id, "p1s"), server.lookedAt)
+  }
+
+  @Test
+  fun `changing picks while a printer is being read starts no second reading of it`() = runComposeUiTest {
+    val answer = CountDownLatch(1)
+    val server = twoMachines().apply { machines = { answer.await(); emptyList() } }
+    val services = services(server, presets = printers(), io = Dispatchers.IO)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    fun until(done: () -> Boolean) = waitUntil(timeoutMillis = 10_000) { done() }
+    until { onAllNodes(hasContentDescription("Open Pocket Case")).fetchSemanticsNodes().isNotEmpty() }
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    until { onAllNodes(hasContentDescription("Printer for Inserts")).fetchSemanticsNodes().isNotEmpty() }
+    fun pick(item: String) {
+      onNodeWithContentDescription("Printer for Inserts").performClick()
+      until { onAllNodesWithTextCompat(item).fetchSemanticsNodes().isNotEmpty() }
+      onNodeWithText(item).performClick()
+      waitForIdle()
+    }
+    pick("P1S · Left P1S, Right P1S")
+    until { server.lookedAt.isNotEmpty() }
+    pick("P2S · no machine set up")
+    pick("P1S · Left P1S, Right P1S")
+    // Slicing does not wait for the reading.
+    onNodeWithText("Slice 2 jobs").performClick()
+    until { handOffs().fetchSemanticsNodes().size == 2 }
+    assertEquals(listOf("p1s"), server.lookedAt)
+    answer.countDown()
+    until { onAllNodesWithTextCompat("Reading…").fetchSemanticsNodes().isEmpty() }
     assertEquals(listOf("p1s"), server.lookedAt)
   }
 
@@ -2054,6 +2092,46 @@ class AppTest {
     assertEquals("m1" to true, server.saves.last())
     assertEquals("192.0.2.11", server.kept!!.first().host)
     assertNeverShown("12345678")
+  }
+
+  @Test
+  fun `a machine given another serial needs that printer's access code`() = runComposeUiTest {
+    val server = twoMachines()
+    openMachines(server)
+    val hint = "Needed: a different serial is a different printer."
+    fun serial(text: String) {
+      onNodeWithContentDescription("Serial number").performTextClearance()
+      onNodeWithContentDescription("Serial number").performTextInput(text)
+      waitForIdle()
+    }
+    press("Edit Left P1S")
+    onNodeWithText(hint).assertDoesNotExist()
+    serial("01P00A000000001")
+    onNodeWithText(hint).assertExists()
+    onNodeWithText("Save").assertIsNotEnabled()
+    shot("26-machine-edit-serial")
+    // Put back, it is the same printer again.
+    serial("01P00A000000000")
+    onNodeWithText(hint).assertDoesNotExist()
+    onNodeWithText("Save").assertIsEnabled()
+    serial("01P00A000000001")
+    onNodeWithContentDescription("Access code").performTextInput("12345678")
+    waitForIdle()
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    assertEquals(listOf<Pair<String?, Boolean>>("m1" to true), server.saves)
+    assertEquals("01P00A000000001", server.kept!!.first().serial)
+    assertNeverShown("12345678")
+
+    // What the server refuses is said in the form, which stays open.
+    press("Edit Right P1S")
+    serial("01P00A000000001")
+    onNodeWithContentDescription("Access code").performTextInput("12345678")
+    waitForIdle()
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    onNodeWithText("the machine with that serial is already here, as 'Left P1S'").assertExists()
+    assertEquals(1, server.saves.size)
   }
 
   @Test
