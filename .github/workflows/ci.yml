@@ -150,7 +150,10 @@ jobs:
           get bambu bambulab/BambuStudio v02.09.02.65
           get orca OrcaSlicer/OrcaSlicer v2.5.5
       - name: Slice with both slicers in the image
-        run: docker/smoke.sh printdesk:smoke "$RUNNER_TEMP/profiles" bambu orca
+        run: |
+          # This runner's own rule against it, so that slicing without a network is tried too.
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker/smoke.sh printdesk:smoke "$RUNNER_TEMP/profiles" bambu orca
       - uses: docker/build-push-action@v6
         if: github.event_name != 'pull_request'
         with:
@@ -182,4 +185,7 @@ jobs:
           get() { git clone -q --depth 1 --branch "$3" --filter=blob:none --sparse "https://github.com/$2" "$RUNNER_TEMP/profiles/$1" && git -C "$RUNNER_TEMP/profiles/$1" sparse-checkout set resources/profiles/BBL; }
           get orca OrcaSlicer/OrcaSlicer v2.5.5
       - name: Slice with the slicer in the image
-        run: docker/smoke.sh printdesk:smoke "$RUNNER_TEMP/profiles" orca
+        run: |
+          # This runner's own rule against it, so that slicing without a network is tried too.
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker/smoke.sh printdesk:smoke "$RUNNER_TEMP/profiles" orca
