@@ -535,6 +535,49 @@ class AppTest {
   }
 
   @Test
+  fun `a token left behind by changing servers is warned of once connected, until dismissed`() = runComposeUiTest {
+    val vault = FakeVault()
+    val services = services(FakeServer(), vault = vault)
+    services.store.save(Connection("https://old.test", "pd_old"))
+    // The saved token cannot be read, so the app asks to connect, and another server is given.
+    vault.refuseRead = "User interaction is not allowed."
+    vault.refuseDelete = "the macOS Keychain did not delete the API token: User interaction is not allowed."
+    start(services)
+    onNodeWithContentDescription("Server address").performTextClearance()
+    connect()
+
+    val warning = "Connected, but the API token for https://old.test could not be removed from the macOS Keychain. Remove it in Keychain Access: search for Printdesk." +
+      " The reason given: ${vault.refuseDelete}"
+    onNodeWithContentDescription("Open Pocket Case").assertExists()
+    onNodeWithText(warning).assertExists()
+    shot("2-switch-token-left")
+
+    // It stays over other screens until it is dismissed.
+    onNodeWithContentDescription("Open Pocket Case").performClick()
+    waitForIdle()
+    onNodeWithText(warning).assertExists()
+    onNodeWithText("Dismiss").performClick()
+    waitForIdle()
+    onNodeWithText(warning).assertDoesNotExist()
+  }
+
+  @Test
+  fun `changing servers with a token that deletes says nothing`() = runComposeUiTest {
+    val vault = FakeVault()
+    val services = services(FakeServer(), vault = vault)
+    services.store.save(Connection("https://old.test", "pd_old"))
+    vault.refuseRead = "User interaction is not allowed."
+    start(services)
+    onNodeWithContentDescription("Server address").performTextClearance()
+    connect()
+
+    onNodeWithContentDescription("Open Pocket Case").assertExists()
+    onNodeWithText("could not be removed", substring = true).assertDoesNotExist()
+    onNodeWithText("Dismiss").assertDoesNotExist()
+    assertEquals(listOf("https://old.test"), vault.deletes.toList())
+  }
+
+  @Test
   fun `a project is sliced in a chosen colorway and each job handed to the printer app`() = runComposeUiTest {
     val sent = Sent()
     val services = services(FakeServer(), sent)

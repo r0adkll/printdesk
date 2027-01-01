@@ -19,11 +19,15 @@ internal class FakeVault : TokenVault {
   var garbles = false
   /** Why deleting alone fails, when it should. */
   var refuseDelete: String? = null
+  /** Why reading alone fails, when it should. */
+  var refuseRead: String? = null
+  /** Every server a delete was asked for. */
+  val deletes = mutableListOf<String>()
 
   private fun check() { refuse?.let { throw KeychainRefusal(it) } }
-  override fun read(server: String): String? { check(); return tokens[server] }
+  override fun read(server: String): String? { check(); refuseRead?.let { throw KeychainRefusal(it) }; return tokens[server] }
   override fun write(server: String, token: String) { check(); tokens[server] = if (garbles) "$token?" else token }
-  override fun delete(server: String) { check(); refuseDelete?.let { throw KeychainRefusal(it) }; tokens.remove(server) }
+  override fun delete(server: String) { deletes += server; check(); refuseDelete?.let { throw KeychainRefusal(it) }; tokens.remove(server) }
 }
 
 /** Where the connection and its token are kept (D91). Nothing here touches a real Keychain. */
@@ -106,6 +110,30 @@ class ConnectionTest {
     assertFalse(file.exists())
     assertNull(store.load())
     assertEquals("pd_secret", vault.tokens["https://printdesk.test"])
+  }
+
+  @Test
+  fun `another server is saved even when the last one's token will not delete, and that is reported`() {
+    assertNull(store.save(connection))
+    vault.refuseDelete = "locked"
+    val other = Connection("https://other.test", "pd_other")
+
+    val left = store.save(other)
+
+    assertEquals("https://printdesk.test", left?.server)
+    assertEquals("locked", left?.reason)
+    assertEquals(other, store.load())
+    assertEquals("pd_secret", vault.tokens["https://printdesk.test"])
+  }
+
+  @Test
+  fun `saving the same server again deletes nothing, and a token that does delete is not reported`() {
+    store.save(connection)
+    assertNull(store.save(Connection("https://printdesk.test", "pd_new")))
+    assertTrue(vault.deletes.isEmpty())
+
+    assertNull(store.save(Connection("https://other.test", "pd_other")))
+    assertEquals(listOf("https://printdesk.test"), vault.deletes.toList())
   }
 
   @Test

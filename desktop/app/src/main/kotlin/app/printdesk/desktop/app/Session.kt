@@ -66,13 +66,25 @@ class Services(
   /** What the Connect screen has to warn of after a disconnect, until there is a connection again. */
   var disconnectWarning: String? by mutableStateOf(null)
 
+  /** What the window has to warn of after connecting, until it is dismissed or the connection ends. */
+  var connectWarning: String? by mutableStateOf(null)
+
+  /** Starts the session [opened], once its connection is saved. [left] is a token that saving it could not remove. */
+  fun connected(opened: Session, left: TokenLeft?) {
+    disconnectWarning = null
+    connectWarning = left?.let { tokenLeft("Connected, but the API token for ${it.server}", it) }
+    session = opened
+  }
+
+  private fun tokenLeft(what: String, left: TokenLeft) =
+    "$what could not be removed from the macOS Keychain. Remove it in Keychain Access: search for Printdesk." +
+      left.reason?.let { " The reason given: $it" }.orEmpty()
+
   /** Forgets the connection and ends the session. The screen that calls this then goes to Connect. */
   suspend fun disconnect() {
     val left = withContext(io) { store.forget() }
-    disconnectWarning = left?.let {
-      "Disconnected, but the API token could not be removed from the macOS Keychain. Remove it in Keychain Access: search for Printdesk." +
-        it.reason?.let { reason -> " The reason given: $reason" }.orEmpty()
-    }
+    disconnectWarning = left?.let { tokenLeft("Disconnected, but the API token", it) }
+    connectWarning = null
     session = null
   }
 
