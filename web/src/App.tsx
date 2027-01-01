@@ -5,6 +5,8 @@ import { Shell } from "@/components/Shell";
 import { SignIn } from "@/pages/SignIn";
 import { Projects } from "@/pages/Projects";
 import { ProjectDetail } from "@/pages/ProjectDetail";
+import { Jobs } from "@/pages/Jobs";
+import { JobDetail } from "@/pages/JobDetail";
 import { Imports } from "@/pages/Imports";
 import { Tokens } from "@/pages/Tokens";
 import { Presets, Printers, Recipes } from "@/pages/Setup";
@@ -32,6 +34,8 @@ export default function App() {
         <Route path="/" element={<Navigate to="/projects" replace />} />
         <Route path="/projects" element={<Projects />} />
         <Route path="/projects/:id" element={<ProjectDetail />} />
+        <Route path="/jobs" element={<Jobs />} />
+        <Route path="/jobs/:id" element={<JobDetail />} />
         {/* Colors live with their materials now; old links land on the ones that have none. */}
         <Route path="/colors" element={<Navigate to="/materials?view=loose" replace />} />
         <Route path="/materials" element={<Materials />} />

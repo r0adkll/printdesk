@@ -1386,3 +1386,23 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     plate, as does the command line's `--job`. They are renamed later, in a
     separate mechanical pass. Until then the entries above use "job" in the
     old sense.
+
+- **D109. The web app shows jobs, and changes little about them** (2027-01-01).
+  Builds on D105. Jobs are made, sliced and sent in the desktop app, which has
+  the slicer and the files; the web app says so.
+  - Jobs is a place in the sidebar, with the number of jobs waiting for a
+    person (ready, failed or needing attention). Active jobs are grouped into
+    those, those on the machines and those slicing; finished ones are on a tab
+    of their own. A project's page lists its jobs.
+  - On the web a job's name, order reference and note can be changed, a print
+    can be given any status by hand, the whole job can be marked done (every
+    print not done or cancelled is set done by hand, one request each), and a
+    job can be deleted.
+  - The pages ask again every 15 seconds while visible, until the server can
+    say what changed. One job and the lists are cached apart, so that news of
+    one job can refresh just those.
+  - Every active job is read at once, and finished ones a page at a time. The
+    machine filter and the search look through what has been read, and the
+    Done count says "+" while there is more.
+  - On a narrow screen the sidebar lies across the top, so that jobs can be
+    looked at from a phone.

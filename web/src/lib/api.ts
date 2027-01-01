@@ -3,6 +3,10 @@ import type { components } from "./api.gen";
 
 type Schemas = components["schemas"];
 export type Me = Schemas["Me"];
+export type PrintJob = Schemas["PrintJob"];
+export type JobPrint = Schemas["JobPrint"];
+export type PrintStatus = Schemas["PrintStatus"];
+export type SavePrintJob = Schemas["SavePrintJob"];
 export type SignInOptions = Schemas["SignInOptions"];
 export type ImportDraft = Schemas["ImportDraft"];
 export type DraftPlate = Schemas["DraftPlate"];
@@ -106,6 +110,17 @@ export const api = {
   renameProject: (id: string, name: string) => json<Project>("PUT", `${v1}/projects/${id}/name`, { name }),
   deleteProject: (id: string) => json<void>("DELETE", `${v1}/projects/${id}`),
   deleteColorway: (projectId: string, id: string) => json<void>("DELETE", `${v1}/projects/${projectId}/colorways/${id}`),
+
+  // Jobs in the glossary's sense (D105). They are made and sliced in the desktop app.
+  printJobs: (filter: { active?: boolean; projectId?: string; limit: number; before?: string }) => {
+    const query = new URLSearchParams(Object.entries(filter).flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]])));
+    return json<PrintJob[]>("GET", `${v1}/jobs?${query}`);
+  },
+  printJob: (id: string) => json<PrintJob>("GET", `${v1}/jobs/${id}`),
+  savePrintJob: (id: string, details: SavePrintJob) => json<PrintJob>("PUT", `${v1}/jobs/${id}`, details),
+  savePrintStatus: (jobId: string, printId: string, status: PrintStatus) =>
+    json<PrintJob>("PUT", `${v1}/jobs/${jobId}/prints/${printId}/status`, { status }),
+  deletePrintJob: (id: string) => json<void>("DELETE", `${v1}/jobs/${id}`),
 
   tokens: () => json<ApiToken[]>("GET", `${v1}/tokens`),
   createToken: (name: string) => json<CreatedToken>("POST", `${v1}/tokens`, { name }),

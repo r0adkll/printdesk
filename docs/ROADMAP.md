@@ -172,9 +172,9 @@ Milestone 3 progress:
 - An earlier slice is reused when nothing has changed (D70).
 - An object's seam can be hidden at a chosen corner (D103). Not printed yet.
 - Jobs are kept on the server, with their prints and codes, behind an API
-  (D105). Next: making and following them in the desktop and web apps, in
-  place of the desktop's queue, and a watcher on the server that follows the
-  machines.
+  (D105). Next: making and following them in the desktop app, in place of the
+  desktop's queue, and a watcher on the server that follows the machines.
+- The web app lists jobs and shows each one (D109).
 - The server keeps a copy of the Open Filament Database to browse and
   add colors from (D72).
 - A slot is printed in materials and offers their colors (D76); the web's
