@@ -348,6 +348,20 @@ test("setup: printers, materials and recipes take the project to ready", async (
 test("a new version starts from the project's names and keeps its options", async ({ page }) => {
   await signedIn(page, "/imports");
   await page.getByLabel("Slicer file").setInputFiles({ name: "Pocket_Case-v3.3mf", mimeType: "application/octet-stream", buffer: slicerFile("12") });
+
+  // As a new project it cannot take the name there is; what was typed stays, and the draft with it.
+  const name = page.getByLabel("Project name");
+  await name.fill("pocket case");
+  await page.getByPlaceholder("Case and lid").nth(1).fill("Inserts");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("alert")).toHaveText("there is already a project named 'Pocket Case'");
+  await expect(name).toHaveValue("pocket case");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/web-import-name-taken.png` });
+  await name.fill("Pocket Case 3");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
   await page.getByLabel("Import as").selectOption({ label: "Version 2 of Pocket Case" });
   await expect(page.getByPlaceholder("Case and lid").first()).toHaveValue("Case and lid");
   await expect(page.getByPlaceholder("Slot name, such as Body").first()).toHaveValue("Body");

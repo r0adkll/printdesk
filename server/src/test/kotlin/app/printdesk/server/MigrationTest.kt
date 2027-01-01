@@ -181,8 +181,12 @@ class MigrationTest {
       val before = ServerGraph(Config(dir, 0), { TEST_NOW })
       fun ServerGraph.add(name: String) =
         projects.confirm(imports.create("a.3mf", BareMeshUpload.bytes).id, ConfirmImport(name, listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
-      // Two can share a name, since import does not check (D102); those went by their ids.
-      val added = listOf("pocket", "Zebra", "apple", "Pocket", "Banana").map { before.add(it) }
+      // Two can share a name, as import left them before it checked (D102); those went by their ids.
+      val added = listOf("pocket", "Zebra", "apple", "Pocket 2", "Banana").map { before.add(it) }.map { project ->
+        if (project.name != "Pocket 2") return@map project
+        before.db.projectQueries.renameProject("Pocket", project.id)
+        project.copy(name = "Pocket")
+      }
       before.close()
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {

@@ -37,6 +37,7 @@ class Projects(
   /**
    * Second step of import (D3): turn a reviewed draft into a project with its first version.
    * Returns null when there is no such draft. Either everything is created or nothing is.
+   * No other project may have the name (D102).
    */
   fun confirm(draftId: String, answers: ConfirmImport): Project? {
     val (row, draft) = openDraft(draftId) ?: return null
@@ -44,8 +45,10 @@ class Projects(
     validate(draft, answers.slots, answers.jobs)
 
     val projectId = newId()
+    val name = answers.projectName.trim()
     db.transaction {
-      db.projectQueries.insertProject(projectId, answers.projectName.trim(), clock())
+      requireFreeName(name)
+      db.projectQueries.insertProject(projectId, name, clock())
       insertVersion(projectId, 1, row, draft, answers.slots, answers.jobs)
     }
     return get(projectId)
@@ -146,8 +149,8 @@ class Projects(
   }
 
   /**
-   * Gives a project another name (D102). No other project may have it, ignoring case, since the
-   * command line and the desktop core find a project by name. Its own name again changes nothing.
+   * Gives a project another name (D102). No other project may have it; its own name again changes
+   * nothing.
    */
   fun rename(project: Project, request: SaveProjectName): Project {
     val name = request.name.trim()
@@ -155,11 +158,20 @@ class Projects(
     if (name == project.name) return project
     if (name.length > MAX_NAME) throw InvalidException("a project's name can be at most $MAX_NAME characters")
     db.transaction {
-      val other = db.projectQueries.projects().executeAsList().firstOrNull { it.id != project.id && it.name.equals(name, ignoreCase = true) }
-      if (other != null) throw InvalidException("there is already a project named '${other.name}'")
+      requireFreeName(name, except = project.id)
       db.projectQueries.renameProject(name, project.id)
     }
     return get(project.id)!!
+  }
+
+  /**
+   * Refuses a name another project has, ignoring case, since the command line and the desktop core
+   * find a project by name (D102). [except] is the project that is taking the name. Call inside a
+   * transaction.
+   */
+  private fun requireFreeName(name: String, except: String? = null) {
+    val other = db.projectQueries.projects().executeAsList().firstOrNull { it.id != except && it.name.equals(name, ignoreCase = true) }
+    if (other != null) throw InvalidException("there is already a project named '${other.name}'")
   }
 
   /**

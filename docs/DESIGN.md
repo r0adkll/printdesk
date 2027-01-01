@@ -1236,6 +1236,12 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     until then a rename made elsewhere shows the old name there.
   - `printdesk-cli print --project` takes the new name from then on, so a
     script with the old one is refused, with the names there are.
+  - 2027-01-01: import now has the same rule, replacing the second point. A
+    new project under a taken name is refused and the draft is left to be
+    confirmed under another. A new version of a project is not affected.
+    Projects that already share a name are left as they are: they list and
+    open as before, the command line says how many have the name, and
+    renaming one to a free name settles it.
 
 - **D103. An object's seam is hidden at a corner the owner chooses**
   (2026-12-31, owner's request: the seam often runs up the middle of a flat

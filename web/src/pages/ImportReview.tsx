@@ -69,6 +69,9 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
   const needed = [...new Set(keptPlates.flatMap((plate) => [...filamentsOn(plate)]))].sort((a, b) => a - b);
   const filament = (slot: number) => draft.filaments.find((f) => f.slot === slot);
 
+  // A name another project has is the one refusal that belongs to the name field (D102).
+  const nameTaken = !existing && refusal?.startsWith("there is already a project named") ? refusal : null;
+
   const blank = (value: string | undefined) => !value || value.trim() === "";
   const problem =
     keptPlates.length === 0 ? "Keep at least one plate."
@@ -76,6 +79,7 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
     : keptPlates.some((plate) => blank(jobNames[plate.index])) ? "Give every kept plate a job name."
     : needed.some((slot) => blank(slotNames[slot])) ? "Name every slot the kept plates print with."
     : null;
+  const atFoot = nameTaken ? null : (refusal ?? (tried ? problem : null));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -98,6 +102,10 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
     } catch (e) {
       setRefusal((e as Error).message);
       setBusy(false);
+      // The button is at the foot of a long page; a refused name is put right at the top.
+      document.getElementById("project-name")?.focus();
+      // The project that has the name may be newer than the list offered under "Import as".
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
     }
   };
 
@@ -125,7 +133,7 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
         <Card className="grid gap-4 p-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Import as
-            <select value={target} onChange={(e) => setTarget(e.target.value)} className="h-9 rounded-lg border border-border bg-bg px-2.5 text-sm font-normal">
+            <select value={target} onChange={(e) => { setTarget(e.target.value); setRefusal(null); }} className="h-9 rounded-lg border border-border bg-bg px-2.5 text-sm font-normal">
               <option value={NEW_PROJECT}>A new project</option>
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>
@@ -135,10 +143,19 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
             </select>
           </label>
           {!existing && (
-            <label className="flex flex-col gap-1.5 text-sm font-medium">
-              Project name
-              <Input value={projectName} onChange={(e) => setProjectName(e.target.value)} aria-invalid={tried && blank(projectName)} />
-            </label>
+            <div className="flex flex-col gap-1.5">
+              <label className="flex flex-col gap-1.5 text-sm font-medium">
+                Project name
+                <Input
+                  id="project-name"
+                  value={projectName}
+                  onChange={(e) => { setProjectName(e.target.value); setRefusal(null); }}
+                  aria-invalid={Boolean(nameTaken) || (tried && blank(projectName))}
+                  aria-describedby={nameTaken ? "project-name-refusal" : undefined}
+                />
+              </label>
+              {nameTaken && <p id="project-name-refusal" role="alert" className="text-sm text-danger">{nameTaken}</p>}
+            </div>
           )}
           {existing && (
             <p className="self-end text-sm text-muted">
@@ -224,7 +241,7 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
         </Card>
       </section>
 
-      {(refusal ?? (tried ? problem : null)) && <div className="mb-4"><Notice tone="danger">{refusal ?? problem}</Notice></div>}
+      {atFoot && <div className="mb-4"><Notice tone="danger">{atFoot}</Notice></div>}
       <div className="flex items-center gap-3">
         <Button variant="primary" type="submit" disabled={busy}>
           {existing ? `Add as version ${existing.versions.length + 1}` : "Create project"}
