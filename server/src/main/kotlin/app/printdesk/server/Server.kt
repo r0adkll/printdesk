@@ -657,6 +657,14 @@ fun Application.printdesk(graph: ServerGraph) {
         delete("/jobs/{id}") { call.deleted(graph.printJobs.delete(call.parameters["id"].orEmpty()), "job") }
 
         route("/jobs/{id}/prints/{print}") {
+          // What a desktop slices the print with: as the job was made, not as the project is now (D107).
+          get("/package") {
+            val job = graph.printJobs.get(call.parameters["id"].orEmpty())
+            val print = job?.prints?.firstOrNull { it.id == call.parameters["print"] }
+            val project = job?.let { graph.projects.get(it.projectId) }
+            if (print == null || project == null) return@get call.respond(HttpStatusCode.NotFound, ApiError("no such print"))
+            call.respond(graph.packages.build(project, job, print))
+          }
           put("/machine") { call.changePrint { id, print -> graph.printJobs.saveMachine(id, print, receive<SavePrintMachine>()) } }
           put("/slice") { call.changePrint { id, print -> graph.printJobs.reportSlice(id, print, receive<ReportSlice>()) } }
           put("/slice-failure") { call.changePrint { id, print -> graph.printJobs.reportSliceFailure(id, print, receive<ReportSliceFailure>()) } }

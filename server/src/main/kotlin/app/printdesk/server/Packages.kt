@@ -1,10 +1,16 @@
 package app.printdesk.server
 
+import app.printdesk.model.Color
+import app.printdesk.model.Job
 import app.printdesk.model.JobPackage
+import app.printdesk.model.JobPrint
 import app.printdesk.model.PackageFilament
 import app.printdesk.model.PresetRef
+import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
+import app.printdesk.model.ProjectVersion
 import app.printdesk.model.ResolveRequest
+import app.printdesk.model.ResolvedJob
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.threemf.Carrier
 import app.printdesk.threemf.JobFile
@@ -35,15 +41,41 @@ class Packages(
     val resolution = options.resolve(project, request)
     val resolved = resolution.jobs.firstOrNull { it.jobId == jobId }
       ?: throw InvalidException("these choices leave plate '${job.name}' out")
-    val slotColors = resolution.slots.associateBy { it.slotId }
+    val colors = resolution.slots.mapNotNull { slot -> slot.color?.let { slot.slotId to it } }.toMap()
+    return build(project, version, job, resolved, colors, resolution.problems + resolution.settingsProblems)
+  }
 
+  /**
+   * What a print of a job is sliced with: the version, plate and colors the job was made with (D105),
+   * for the printer the print has now. The options and colorways the project has by now play no part.
+   * Presets are today's, as tuning one is meant to reach what is sliced next. Refused, saying what,
+   * when something it was made with is gone.
+   */
+  fun build(project: Project, made: PrintJob, print: JobPrint): JobPackage {
+    val version = project.versions.firstOrNull { it.id == made.versionId } ?: throw InvalidException("the version of the project that job ${made.code} was made from no longer exists")
+    val plate = version.jobs.firstOrNull { it.id == print.plateId } ?: throw InvalidException("plate '${print.plateName}' no longer exists in version ${made.versionNumber}")
+    if (settings.printer(print.printerId) == null) throw InvalidException("printer '${print.printerName}' no longer exists: choose another machine for ${print.code}")
+    val known = options.colors().associateBy { it.id }
+    val used = plate.parts.map { it.slotId }.toSet()
+    val colors = version.slots.filter { it.id in used }.associate { slot ->
+      val kept = made.slots.firstOrNull { it.slot == slot.name } ?: throw InvalidException("job ${made.code} has no color for slot '${slot.name}'")
+      val color = known[kept.colorId] ?: throw InvalidException("color '${kept.colorName}', which slot '${slot.name}' of this job is printed in, no longer exists")
+      // Named and shaded as the job has it; what it is printed with comes from the material it is a color of now.
+      slot.id to color.copy(name = kept.colorName, hex = kept.hex)
+    }
+    val problems = mutableListOf<String>()
+    val resolved = settings.resolveJob(project.id, plate, version.slots, colors, print.printerId, problems)
+    return build(project, version, plate, resolved, colors, problems)
+  }
+
+  private fun build(project: Project, version: ProjectVersion, job: Job, resolved: ResolvedJob, colors: Map<String, Color>, problems: List<String>): JobPackage {
     val printer = resolved.printer
     val machine = resolved.machine
     val process = resolved.process
     val complete = printer != null && machine != null && process != null &&
-      resolved.filaments.all { it.preset != null && slotColors[it.slotId]?.color != null }
+      resolved.filaments.all { it.preset != null && it.slotId in colors }
     if (!complete) {
-      val reasons = (resolution.problems + resolution.settingsProblems).ifEmpty { listOf("its settings are incomplete") }
+      val reasons = problems.ifEmpty { listOf("its settings are incomplete") }
       throw InvalidException("plate '${job.name}' is not ready: ${reasons.joinToString("; ")}")
     }
 
@@ -53,7 +85,7 @@ class Packages(
     val position = usedSlots.withIndex().associate { (index, slot) -> slot.id to index + 1 }
     val filaments = usedSlots.map { slot ->
       val filament = resolved.filaments.first { it.slotId == slot.id }
-      PackageFilament(position.getValue(slot.id), slot.name, slotColors.getValue(slot.id).color!!, filament.material!!, filament.preset!!)
+      PackageFilament(position.getValue(slot.id), slot.name, colors.getValue(slot.id), filament.material!!, filament.preset!!)
     }
 
     val carrier = Carrier.generate(

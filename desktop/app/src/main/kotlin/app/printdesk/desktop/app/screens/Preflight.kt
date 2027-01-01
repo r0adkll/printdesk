@@ -55,10 +55,11 @@ import kotlinx.coroutines.CancellationException
 /**
  * The check before a job is handed to the printer app (D23, D90): what has to be loaded, each to be
  * ticked by the person. What [look] finds loaded is shown beside it and only informs: it ticks
- * nothing and holds nothing back (D97). The ticks go with the dialog.
+ * nothing and holds nothing back (D97). The ticks go with the dialog. The machine the print is for is
+ * the one shown, when it has one.
  */
 @Composable
-internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (SlicedJob) -> List<MachineLook>?, onSend: () -> Unit, onClose: () -> Unit) {
+internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (SlicedJob) -> List<MachineLook>?, machineId: String? = null, machineName: String? = null, onSend: () -> Unit, onClose: () -> Unit) {
   val filaments = job.toLoad()
   var loaded by remember(job) { mutableStateOf(emptySet<Int>()) }
   val ready = filaments.all { it.first.position in loaded }
@@ -72,7 +73,7 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
     reading = true
     try {
       val found = look(job)
-      if (chosen == null) chosen = found?.best()?.status?.takeIf { it.state != null }?.machineId
+      if (chosen == null) chosen = machineId?.takeIf { id -> found.orEmpty().any { it.status.machineId == id } } ?: found?.best()?.status?.takeIf { it.state != null }?.machineId
       printer = if (found == null) OnPrinter.Unsupported else OnPrinter.Read(found)
     } catch (e: CancellationException) {
       throw e
@@ -126,7 +127,7 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
         }
         val warnings = job.job.warnings + if (job.rearranged) listOf("Parts were placed again to fit this printer.") else emptyList()
         for (warning in warnings) Text(warning, style = Type.body.copy(color = Ink.warn))
-        Text("Which printer it goes to is chosen in $driverName.", style = Type.muted)
+        Text(if (machineName != null) "This print is for $machineName. Choose it in $driverName." else "Which printer it goes to is chosen in $driverName.", style = Type.muted)
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.border))
       Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {

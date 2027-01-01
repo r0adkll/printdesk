@@ -2,6 +2,7 @@
 // slicer, hand a sliced file to a printer. The command-line tool uses it too.
 plugins {
   id("app.printdesk.kotlin.jvm")
+  alias(libs.plugins.kotlin.serialization)
 }
 
 kotlin {

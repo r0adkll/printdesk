@@ -2,6 +2,8 @@ package app.printdesk.server
 
 import app.printdesk.model.ApiError
 import app.printdesk.model.Color
+import kotlin.test.assertNotNull
+import app.printdesk.model.AddVersion
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.ImportDraft
 import app.printdesk.model.JobChoice
@@ -182,6 +184,18 @@ class PreviewApiTest {
     assertTrue(parts.all { it.slotId in slots && it.vertices.isNotEmpty() && it.triangles.size % 3 == 0 })
     assertEquals(job.parts.map { it.slotId }.toSet(), parts.map { it.slotId }.toSet())
     assertEquals(HttpStatusCode.NotFound, server.client.get("/api/v1/projects/${project.id}/jobs/nope/mesh").status)
+  }
+
+  @Test
+  fun `a plate of an earlier version can still be shown, as a job made from it prints that one`() = scene {
+    val draft = server.client.post("/api/v1/imports?name=lid.3mf") { setBody(upload) }.read(ImportDraft.serializer())
+    val answers = AddVersion(draft.id, listOf(SlotChoice(1, "Body"), SlotChoice(2, "Logo"), SlotChoice(3, "Cap")), listOf(JobChoice(1, "Lid")))
+    assertNotNull(server.graph.projects.addVersion(project, answers))
+
+    val answer = server.client.get("/api/v1/projects/${project.id}/jobs/${job.id}/mesh")
+
+    assertEquals(HttpStatusCode.OK, answer.status)
+    assertEquals(job.parts.size, app.printdesk.model.MeshPack.decode(answer.readRawBytes()).size)
   }
 
   @Test

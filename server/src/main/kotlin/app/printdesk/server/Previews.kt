@@ -52,9 +52,12 @@ class Previews(private val files: FileStore, private val options: Options) {
     return png(drawing, drawing.slotIds.map { parse(colors[it] ?: UNSET) })
   }
 
-  /** The geometry of [jobId], a part at a time with the slot it fills, packed for a client to draw (D84). Null when there is none. */
+  /**
+   * The geometry of [jobId], a part at a time with the slot it fills, packed for a client to draw (D84).
+   * Null when there is none. It may be a plate of any version, as a job can be for an earlier one (D107).
+   */
   fun mesh(project: Project, jobId: String): ByteArray? {
-    val version = project.versions.last()
+    val version = project.versions.firstOrNull { version -> version.jobs.any { it.id == jobId } } ?: return null
     val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
     val archive = ZipIo.read(files.get(version.templateFile) ?: return null)
     val slotOfPart = job.parts.associate { (it.objectId to it.partId) to it.slotId }

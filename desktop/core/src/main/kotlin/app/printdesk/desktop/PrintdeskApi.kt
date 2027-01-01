@@ -1,5 +1,13 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.CreatePrintJob
+import app.printdesk.model.PrintJob
+import app.printdesk.model.PrintStatus
+import app.printdesk.model.ReportSlice
+import app.printdesk.model.ReportSliceFailure
+import app.printdesk.model.SavePrintJob
+import app.printdesk.model.SavePrintMachine
+import app.printdesk.model.SavePrintStatus
 import app.printdesk.model.AddCatalogColors
 import app.printdesk.model.AddedCatalogColors
 import app.printdesk.model.ApiError
@@ -84,7 +92,7 @@ interface PrintdeskApi {
   fun machineStatuses(printerId: String): List<MachineStatus>? = emptyList()
 }
 
-class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer, ProjectEditor, MachineServer {
+class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi, PresetServer, MaterialServer, ProjectEditor, MachineServer, JobServer {
   private val base = server.trimEnd('/') + "/api/v1"
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
   private val json = Json { ignoreUnknownKeys = true }
@@ -130,6 +138,31 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   } catch (_: Exception) {
     null
   }
+
+  override fun printJobs(projectId: String?, active: Boolean?, limit: Int, before: String?) =
+    get("/jobs" + query("projectId" to projectId, "active" to active?.toString(), "limit" to "$limit", "before" to before), ListSerializer(PrintJob.serializer()))
+  override fun printJob(id: String): PrintJob? = try {
+    get("/jobs/$id", PrintJob.serializer())
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) null else throw e
+  }
+  override fun createPrintJob(job: CreatePrintJob) = send("/jobs", CreatePrintJob.serializer(), job, PrintJob.serializer())
+  override fun savePrintJob(id: String, details: SavePrintJob) = send("/jobs/$id", SavePrintJob.serializer(), details, PrintJob.serializer(), put = true)
+  override fun deletePrintJob(id: String) = delete("/jobs/$id")
+  override fun printPackage(jobId: String, printId: String) = get("/jobs/$jobId/prints/$printId/package", JobPackage.serializer())
+  override fun savePrintMachine(jobId: String, printId: String, machine: SavePrintMachine) =
+    send("/jobs/$jobId/prints/$printId/machine", SavePrintMachine.serializer(), machine, PrintJob.serializer(), put = true)
+  override fun reportSlice(jobId: String, printId: String, report: ReportSlice) =
+    send("/jobs/$jobId/prints/$printId/slice", ReportSlice.serializer(), report, PrintJob.serializer(), put = true)
+  override fun reportSliceFailure(jobId: String, printId: String, report: ReportSliceFailure) =
+    send("/jobs/$jobId/prints/$printId/slice-failure", ReportSliceFailure.serializer(), report, PrintJob.serializer(), put = true)
+  override fun reslicePrint(jobId: String, printId: String) = postNothing("/jobs/$jobId/prints/$printId/reslice")
+  override fun markPrintSent(jobId: String, printId: String) = postNothing("/jobs/$jobId/prints/$printId/sent")
+  override fun savePrintStatus(jobId: String, printId: String, status: PrintStatus) =
+    send("/jobs/$jobId/prints/$printId/status", SavePrintStatus.serializer(), SavePrintStatus(status), PrintJob.serializer(), put = true)
+
+  private fun postNothing(path: String): PrintJob =
+    json.decodeFromString(PrintJob.serializer(), send(request(path).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()))
 
   override fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? {
     val body = json.encodeToString(PreviewRequest.serializer(), PreviewRequest(colorway = request.colorway, choices = request.choices))

@@ -35,8 +35,7 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
 - **Machine**: one physical printer on the network, whose status can be read.
   It is one of a printer; several machines can share one. Not to be confused
   with a *machine preset*, the slicer's name for a printer's settings.
-- **Run**: superseded by **job** (D105). Older decisions and the desktop's queue
-  still say it.
+- **Run**: superseded by **job** (D105). Older decisions still say it.
 - **Plate template**: the stored form of a plate: a 3mf holding geometry,
   arrangement and per-object overrides, with all printer, process and filament
   settings removed.

@@ -83,12 +83,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import app.printdesk.desktop.app.screens.JobScreen
+import app.printdesk.desktop.app.screens.JobsScreen
 import app.printdesk.desktop.app.screens.MachinesScreen
 import app.printdesk.desktop.app.screens.MaterialsScreen
 import app.printdesk.desktop.app.screens.PresetsScreen
 import app.printdesk.desktop.app.screens.ProjectScreen
 import app.printdesk.desktop.app.screens.ProjectsScreen
-import app.printdesk.desktop.app.screens.QueueScreen
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
 import app.printdesk.desktop.app.ui.Field
@@ -115,7 +116,7 @@ import kotlinx.coroutines.launch
  * Changing the name of what is in front, which is the toolbar's last crumb: a pencil beside it, and
  * while [editing] a field in its place. [refusal] says why the name was not taken.
  */
-class Rename(val editing: Boolean, val refusal: String?, val start: () -> Unit, val cancel: () -> Unit, val save: (String) -> Unit)
+class Rename(val editing: Boolean, val refusal: String?, val what: String = "Project name", val start: () -> Unit, val cancel: () -> Unit, val save: (String) -> Unit)
 
 /**
  * What the window's toolbar shows. The window owns the toolbar; the screen in front says what
@@ -238,7 +239,7 @@ private fun NameEditor(name: String, rename: Rename) {
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(Space.s),
   ) {
-    Field("", typed, { typed = it }, Modifier.width(260.dp).focusRequester(focus), description = "Project name")
+    Field("", typed, { typed = it }, Modifier.width(260.dp).focusRequester(focus), description = rename.what)
     Button("Save", { rename.save(typed) }, kind = ButtonKind.Primary)
     Button("Cancel", rename.cancel)
     rename.refusal?.let { Text(it, Modifier.widthIn(max = 320.dp), style = Type.label.copy(color = Ink.danger), maxLines = 2) }
@@ -254,9 +255,9 @@ fun Sidebar(services: Services, navigator: Navigator, current: Screen?, modifier
     var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Column(Modifier.weight(1f).onGloballyPositioned { viewport = it }.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(Space.l)) {
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        val waiting = services.queue.count { !it.sent }
+        val waiting = services.jobs.waiting
         Place("Projects", null, current == ProjectsScreen, icon = Icons.projects) { navigator.resetRoot(ProjectsScreen) }
-        Place("Queue", if (services.queue.isEmpty()) null else if (waiting > 0) "$waiting waiting" else "all sent", current == QueueScreen, icon = Icons.queue) { navigator.resetRoot(QueueScreen) }
+        Place("Jobs", if (waiting > 0) "$waiting waiting" else null, current == JobsScreen || current is JobScreen, icon = Icons.jobs) { navigator.resetRoot(JobsScreen) }
         Place("Materials", null, current == MaterialsScreen, icon = Icons.materials) { navigator.resetRoot(MaterialsScreen) }
         Place("Presets", null, current == PresetsScreen, icon = Icons.presets) { navigator.resetRoot(PresetsScreen) }
         Place("Machines", null, current == MachinesScreen, icon = Icons.machines) { navigator.resetRoot(MachinesScreen) }

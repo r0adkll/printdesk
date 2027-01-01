@@ -19,9 +19,14 @@ import app.printdesk.desktop.app.screens.MachinesUi
 import app.printdesk.desktop.app.screens.MaterialsPresenter
 import app.printdesk.desktop.app.screens.MaterialsScreen
 import app.printdesk.desktop.app.screens.MaterialsUi
-import app.printdesk.desktop.app.screens.QueuePresenter
-import app.printdesk.desktop.app.screens.QueueScreen
-import app.printdesk.desktop.app.screens.QueueUi
+import app.printdesk.desktop.app.screens.JobPresenter
+import app.printdesk.desktop.app.screens.JobScreen
+import app.printdesk.desktop.app.screens.JobUi
+import app.printdesk.desktop.app.screens.JobsPresenter
+import app.printdesk.desktop.app.screens.JobsScreen
+import app.printdesk.desktop.app.screens.JobsUi
+import app.printdesk.desktop.app.screens.NewJobDialog
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.fillMaxSize
@@ -105,6 +110,7 @@ interface AppGraph {
       materialsFor = { HttpPrintdeskApi(it.server, it.token) },
       editorFor = { HttpPrintdeskApi(it.server, it.token) },
       machinesFor = { HttpPrintdeskApi(it.server, it.token) },
+      jobsFor = { HttpPrintdeskApi(it.server, it.token) },
       library = { bambuStudioLibrary(home) },
       slicer = slicer,
       driver = driver,
@@ -115,6 +121,7 @@ interface AppGraph {
       ),
       workRoot = File(home, "Library/Caches/Printdesk"),
       io = Dispatchers.IO,
+      computerName = ::computerName,
     )
   }
 
@@ -130,7 +137,8 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       ProjectsScreen -> ProjectsPresenter(navigator, services)
       is ProjectScreen -> ProjectPresenter(screen, navigator, services)
       PresetsScreen -> PresetsPresenter(navigator, services)
-      QueueScreen -> QueuePresenter(navigator, services)
+      JobsScreen -> JobsPresenter(navigator, services)
+      is JobScreen -> JobPresenter(screen, navigator, services)
       MaterialsScreen -> MaterialsPresenter(navigator, services)
       MachinesScreen -> MachinesPresenter(navigator, services)
       else -> null
@@ -142,7 +150,8 @@ fun circuitFor(services: Services): Circuit = Circuit.Builder()
       ProjectsScreen -> ui<ProjectsScreen.State> { state, modifier -> ProjectsUi(state, modifier) }
       is ProjectScreen -> ui<ProjectScreen.State> { state, modifier -> ProjectUi(state, modifier) }
       PresetsScreen -> ui<PresetsScreen.State> { state, modifier -> PresetsUi(state, modifier) }
-      QueueScreen -> ui<QueueScreen.State> { state, modifier -> QueueUi(state, modifier) }
+      JobsScreen -> ui<JobsScreen.State> { state, modifier -> JobsUi(state, modifier) }
+      is JobScreen -> ui<JobScreen.State> { state, modifier -> JobUi(state, modifier) }
       MaterialsScreen -> ui<MaterialsScreen.State> { state, modifier -> MaterialsUi(state, modifier) }
       MachinesScreen -> ui<MachinesScreen.State> { state, modifier -> MachinesUi(state, modifier) }
       else -> null
@@ -174,10 +183,15 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
       }
     }
   }
-  // The queue and the run choices are written down whenever they change, to be there at the next launch.
+  // How each project was last looked at is written down whenever it changes, to be there at the next launch.
   LaunchedEffect(Unit) {
-    snapshotFlow { services.queue.toList() to services.runChoices.toMap() }.collect { withContext(services.io) { services.keep() } }
+    snapshotFlow { services.views.toMap() }.collect { withContext(services.io) { services.keep() } }
   }
+  // What goes on whatever screen is in front: slicing first of all. Another session is another worker.
+  val scope = rememberCoroutineScope()
+  services.scope = scope
+  val session = services.session
+  LaunchedEffect(session) { if (session != null) services.jobs.work(session) }
   CompositionLocalProvider(LocalChrome provides services.chrome) {
     CircuitCompositionLocals(circuit) {
       val first = start
@@ -221,6 +235,19 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
         }
         Divider()
         StatusBar(services)
+      }
+      services.newJob?.let { seed ->
+        NewJobDialog(services, seed, onClose = { services.newJob = null }) { made ->
+          // Closed meanwhile, or opened anew for another job, it is left as it is.
+          if (services.newJob === seed) {
+            services.newJob = null
+            if (seed.from != null) {
+              // In the place of the page of the job it was made from, so that Back leads where it did.
+              val before = navigator.pop() as? JobScreen
+              navigator.goTo(JobScreen(made.id, before?.from ?: "Jobs"))
+            }
+          }
+        }
       }
     }
   }
@@ -272,10 +299,25 @@ private fun FrameWindowScope.AppMenu(services: Services) {
     }
     Menu("View") {
       Item("Reload", enabled = connected, shortcut = KeyShortcut(Key.R, meta = true), onClick = { services.commands.tryEmit(Command.Reload) })
-      Item("Do the Main Action", enabled = connected, shortcut = KeyShortcut(Key.Enter, meta = true), onClick = { services.commands.tryEmit(Command.Primary) })
+      Item(services.chrome.actionLabel ?: "Do the Main Action", enabled = connected, shortcut = KeyShortcut(Key.Enter, meta = true), onClick = { services.commands.tryEmit(Command.Primary) })
       Item("Presets", enabled = connected, shortcut = KeyShortcut(Key.P, meta = true, shift = true), onClick = { services.commands.tryEmit(Command.Presets) })
       Item("Machines", enabled = connected, shortcut = KeyShortcut(Key.M, meta = true, shift = true), onClick = { services.commands.tryEmit(Command.Machines) })
       Item("Back to Projects", enabled = connected, shortcut = KeyShortcut(Key.LeftBracket, meta = true), onClick = { services.commands.tryEmit(Command.Back) })
     }
   }
+}
+
+/**
+ * What this computer calls itself to others. Macs are named after their owner unless told otherwise,
+ * so of such a name only the kind of Mac is kept.
+ */
+private fun computerName(): String {
+  val name = runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull().orEmpty()
+  return computerName(name, System.getProperty("user.name").orEmpty())
+}
+
+internal fun computerName(host: String, user: String): String {
+  val name = host.substringBefore('.')
+  val kind = Regex("(MacBook|iMac|Mac-?mini|Mac-?Studio|Mac-?Pro).*", RegexOption.IGNORE_CASE).find(name)?.value
+  return (kind ?: name.takeIf { user.isEmpty() || !it.contains(user, ignoreCase = true) }).orEmpty().replace('-', ' ').trim().ifEmpty { "a Mac" }
 }

@@ -45,6 +45,13 @@ fun List<MachineLook>.best(): MachineLook? = maxWithOrNull(
   compareBy({ it.status.state != null }, { look -> look.fits.values.count { it is FilamentFit.Match } }, { it.status.state?.isBusy == false }),
 )
 
+/**
+ * How one color of a job compares with what a machine has loaded, for a job that has no package yet.
+ * [material] is what the color is of; without it nothing can be told.
+ */
+fun fitOf(hex: String, material: Material?, state: PrinterState): FilamentFit =
+  material?.type?.ifBlank { null }?.let { compareFilaments(listOf(NeededFilament(it, hex)), state).single() } ?: FilamentFit.Unknown
+
 /** A filament whose material's type is not known cannot be compared, which is not the same as not being loaded. */
 private fun compare(needed: Map<Int, NeededFilament?>, state: PrinterState): Map<Int, FilamentFit> =
   needed.mapValues { (_, filament) -> filament?.let { compareFilaments(listOf(it), state).single() } ?: FilamentFit.Unknown }

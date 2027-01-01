@@ -3,6 +3,7 @@ package app.printdesk.desktop.app.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.inputText
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.DropdownMenuPanel
 import com.composeunstyled.UnstyledButton
@@ -67,7 +71,8 @@ fun Text(text: String, modifier: Modifier = Modifier, style: TextStyle = Type.bo
   BasicText(text, modifier, style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
-enum class ButtonKind { Primary, Quiet }
+/** [Danger] is for what cannot be undone. */
+enum class ButtonKind { Primary, Quiet, Danger }
 
 @Composable
 fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.Quiet, enabled: Boolean = true) {
@@ -76,7 +81,7 @@ fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, ki
   val shape = RoundedCornerShape(Space.radius)
   val fill = when (kind) {
     ButtonKind.Primary -> Ink.accent
-    ButtonKind.Quiet -> if (hovered) Ink.hover else Ink.raised
+    ButtonKind.Quiet, ButtonKind.Danger -> if (hovered) Ink.hover else Ink.raised
   }
   UnstyledButton(
     onClick = onClick,
@@ -87,10 +92,10 @@ fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, ki
       .alpha(if (enabled) 1f else 0.45f)
       .clip(shape)
       .background(fill)
-      .then(if (kind == ButtonKind.Quiet) Modifier.border(1.dp, Ink.border, shape) else Modifier)
+      .then(if (kind != ButtonKind.Primary) Modifier.border(1.dp, Ink.border, shape) else Modifier)
       .hoverable(interaction),
   ) {
-    Text(label, style = Type.body.copy(color = if (kind == ButtonKind.Primary) Ink.onAccent else Ink.text, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 1)
+    Text(label, style = Type.body.copy(color = when (kind) { ButtonKind.Primary -> Ink.onAccent; ButtonKind.Quiet -> Ink.text; ButtonKind.Danger -> Ink.danger }, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 1)
   }
 }
 
@@ -245,5 +250,75 @@ fun Labelled(label: String, content: @Composable () -> Unit) {
   Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
     Text(label, style = Type.label)
     content()
+  }
+}
+
+/**
+ * A choice shown as a box as wide as it is given, which opens a list as wide. [item] draws one of the
+ * list, which says by itself what it is; [shown] draws the one in hand.
+ */
+@Composable
+fun <T> PickBox(label: String, options: List<T>, chosen: T?, onChoose: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, item: @Composable (T) -> Unit, shown: @Composable () -> Unit) {
+  var open by remember { mutableStateOf(false) }
+  val shape = RoundedCornerShape(Space.radius)
+  androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+    val width = maxWidth
+    PickMenu(open, { open = it }, options, chosen, onChoose, width, item) {
+      val interaction = remember { MutableInteractionSource() }
+      val hovered by interaction.collectIsHoveredAsState()
+      Row(
+        Modifier.width(width).heightIn(min = 34.dp).alpha(if (enabled) 1f else 0.45f).clip(shape).background(if (hovered && enabled) Ink.hover else Ink.raised).border(1.dp, Ink.border, shape)
+          .hoverable(interaction).clickable(enabled = enabled, role = Role.DropdownList) { open = !open }.semantics { contentDescription = label }
+          .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
+      ) {
+        Box(Modifier.weight(1f)) { shown() }
+        Text("▾", style = Type.muted)
+      }
+    }
+  }
+}
+
+/** A list that opens under [anchor], with the one in hand ticked. */
+@Composable
+fun <T> PickMenu(open: Boolean, onOpen: (Boolean) -> Unit, options: List<T>, chosen: T?, onChoose: (T) -> Unit, width: Dp, item: @Composable (T) -> Unit, anchor: @Composable () -> Unit) {
+  val shape = RoundedCornerShape(Space.radius)
+  UnstyledDropdownMenu(
+    expanded = open,
+    onExpandedChange = onOpen,
+    panel = {
+      DropdownMenuPanel(Modifier.width(width).clip(shape).background(Ink.raised).border(1.dp, Ink.border, shape).heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(Space.xs)) {
+        for (option in options) {
+          val interaction = remember(option) { MutableInteractionSource() }
+          val hovered by interaction.collectIsHoveredAsState()
+          UnstyledDropdownMenuItem(
+            onClick = { onOpen(false); onChoose(option) },
+            interactionSource = interaction,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else Color.Transparent).hoverable(interaction).padding(horizontal = 10.dp, vertical = 7.dp),
+          ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+              Box(Modifier.weight(1f)) { item(option) }
+              if (option == chosen) Text("✓", style = Type.body.copy(color = Ink.accentText))
+            }
+          }
+        }
+      }
+    },
+  ) { anchor() }
+}
+
+/** A whole number that goes up and down a step at a time. */
+@Composable
+fun Stepper(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+  val shape = RoundedCornerShape(Space.radius)
+  Row(modifier.width(96.dp).height(34.dp).clip(shape).background(Ink.raised).border(1.dp, Ink.border, shape), verticalAlignment = Alignment.CenterVertically) {
+    @Composable
+    fun step(sign: String, what: String, to: Int) = Box(
+      Modifier.width(30.dp).height(34.dp).clickable(enabled = to in range, role = Role.Button) { onChange(to) }.semantics { contentDescription = "$label: $what" }.alpha(if (to in range) 1f else 0.35f),
+      contentAlignment = Alignment.Center,
+    ) { Text(sign, style = Type.heading) }
+    step("−", "one less", value - 1)
+    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text("$value", Modifier.semantics { contentDescription = "$label: $value" }, style = Type.heading) }
+    step("+", "one more", value + 1)
   }
 }
