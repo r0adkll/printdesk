@@ -107,6 +107,8 @@ data class JobPackage(
   val warnings: List<String> = emptyList(),
   /** What became of every adjustment there is. Whoever slices lays the settings of the applied ones over the presets. */
   val adjustments: List<PackageAdjustment> = emptyList(),
+  /** The slicer the file and the presets are for. A package from before there was a choice is for Bambu Studio. */
+  val engine: SlicerId = SlicerId.BAMBU,
 )
 
 @Serializable

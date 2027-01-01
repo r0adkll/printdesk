@@ -40,9 +40,10 @@ import app.printdesk.desktop.MachineServer
 import app.printdesk.desktop.MachineUnread
 import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.ServerRefusal
-import app.printdesk.desktop.SliceFailed
-import app.printdesk.desktop.SlicedJob
-import app.printdesk.desktop.SlicerEngine
+import app.printdesk.engine.SliceFailed
+import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.SlicerEngine
+import app.printdesk.engine.SlicerEngines
 import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.Adjustments
@@ -554,11 +555,11 @@ class AppTest {
     machinesFor = { server },
     jobsFor = { server },
     library = library ?: slicer(),
-    slicer = SlicerEngine { job, _, workDir ->
+    slicers = SlicerEngines(SlicerEngine { job, _, workDir ->
       slices += "${job.jobName} for ${job.printer.name}"
       if (fails(job)) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
       SlicedJob(job.copy(warnings = warnings), File(workDir, "${job.jobName}.gcode.3mf").apply { parentFile.mkdirs(); delete(); writeText("gcode of $job, slice ${slices.size}") }, if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
-    },
+    }),
     driver = sent,
     store = ConnectionStore(File(root, "connection.json"), vault),
     workRoot = File(root, "work"),
@@ -3029,7 +3030,7 @@ class AppTest {
       }
     }
     val base = services(server, io = Dispatchers.IO)
-    val services = Services(base.apiFor, base.presetsFor, base.materialsFor, { slow }, base.machinesFor, base.jobsFor, base.library, base.slicer, base.driver, base.store, base.workRoot, base.io)
+    val services = Services(base.apiFor, base.presetsFor, base.materialsFor, { slow }, base.machinesFor, base.jobsFor, base.library, base.slicers, base.driver, base.store, base.workRoot, base.io)
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     setContent { App(circuitFor(services), services) }
     waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("Open Wall Mount")).fetchSemanticsNodes().isNotEmpty() }

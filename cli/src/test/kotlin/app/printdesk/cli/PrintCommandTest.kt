@@ -3,9 +3,10 @@ package app.printdesk.cli
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.ServerRefusal
-import app.printdesk.desktop.SliceFailed
-import app.printdesk.desktop.SlicedJob
-import app.printdesk.desktop.SlicerEngine
+import app.printdesk.engine.SliceFailed
+import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.SlicerEngine
+import app.printdesk.engine.SlicerEngines
 import app.printdesk.model.Color
 import app.printdesk.model.Colorway
 import app.printdesk.model.Job
@@ -18,6 +19,7 @@ import app.printdesk.model.ProjectVersion
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
+import app.printdesk.model.SlicerId
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,21 +59,24 @@ class PrintCommandTest {
   private fun print(vararg args: String, api: PrintdeskApi = Api(), rearranged: Boolean = false, fail: Boolean = false, sent: Sent = Sent()): Pair<Int, List<String>> {
     val lines = mutableListOf<String>()
     var slicerPath: File? = null
+    var slicerHome: File? = null
     var workRoot: File? = null
-    val slicer = { binary: File ->
-      slicerPath = binary
-      SlicerEngine { job, _, workDir ->
+    val slicers = { home: File, programs: Map<SlicerId, File> ->
+      slicerHome = home
+      slicerPath = programs[SlicerId.BAMBU]
+      SlicerEngines(SlicerEngine { job, _, workDir ->
         workRoot = workDir.parentFile
         if (fail) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
         SlicedJob(job, File(workDir, "Case and lid.gcode.3mf"), 13985, listOf(140.19, 3.06), rearranged)
-      }
+      })
     }
     val code = run(
       listOf("print", "--server", "https://printdesk.test") + args, mapOf("HOME" to "/Users/someone", "PRINTDESK_TOKEN" to "pd_x"), { lines += it },
-      printing = Printing(api = { server, token -> assertEquals("https://printdesk.test" to "pd_x", server to token); api }, slicer = slicer, driver = sent),
+      printing = Printing(api = { server, token -> assertEquals("https://printdesk.test" to "pd_x", server to token); api }, slicers = slicers, driver = sent),
     )
     if (code == 0) {
-      assertEquals(File("/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"), slicerPath)
+      assertEquals(args.toList().zipWithNext().firstOrNull { it.first == "--slicer" }?.let { File(it.second) }, slicerPath)
+      assertEquals(File("/Users/someone"), slicerHome)
       assertEquals(File("/Users/someone/Library/Caches/Printdesk"), workRoot)
     }
     return code to lines
@@ -99,6 +104,11 @@ class PrintCommandTest {
       lines,
     )
     assertTrue(sent.files.isEmpty())
+  }
+
+  @Test
+  fun `with --slicer another copy of Bambu Studio is run`() {
+    assertEquals(0, print("--project", "Chromatic", "--slicer", "/opt/studio").first)
   }
 
   @Test

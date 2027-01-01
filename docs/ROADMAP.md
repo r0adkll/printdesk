@@ -256,6 +256,7 @@ printer, shipped disabled.
 
 - Mobile app as a server-only client, set up the Campfire way [D24, D38].
 - Shopkeep link [D14 to D16, D27], after Shopkeep's overhaul.
-- Orca as a second slicer engine [D5].
+- Orca as a second slicer engine [D5]. The engines have a module of their own
+  by now [D113]; Orca itself comes next.
 - Plate packing for quantity [D33]; 3D previews [D35]; server-side slicing [D13].
 - Windows and Linux desktop builds [D36]; auto-update packaging [D43].

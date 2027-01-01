@@ -5583,6 +5583,9 @@
             "items": {
               "$ref": "#/components/schemas/PackageAdjustment"
             }
+          },
+          "engine": {
+            "type": "string"
           }
         },
         "required": [
@@ -5595,7 +5598,8 @@
           "process",
           "filaments",
           "warnings",
-          "adjustments"
+          "adjustments",
+          "engine"
         ]
       },
       "JobPart": {

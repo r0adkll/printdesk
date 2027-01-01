@@ -48,11 +48,12 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import app.printdesk.desktop.BambuConnectHandoff
-import app.printdesk.desktop.BambuStudioCli
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.HttpPrintdeskApi
 import app.printdesk.desktop.bambuStudioLibrary
-import app.printdesk.desktop.SlicerEngine
+import app.printdesk.desktop.MacSlicers
+import app.printdesk.desktop.slicerEngines
+import app.printdesk.engine.SlicerEngines
 import app.printdesk.desktop.app.screens.ConnectPresenter
 import app.printdesk.desktop.app.screens.ConnectScreen
 import app.printdesk.desktop.app.screens.ConnectUi
@@ -96,13 +97,13 @@ interface AppGraph {
   val services: Services
 
   @Provides @SingleIn(AppScope::class)
-  fun slicer(): SlicerEngine = BambuStudioCli()
+  fun slicers(): SlicerEngines = slicerEngines(MacSlicers(File(System.getProperty("user.home"))))
 
   @Provides @SingleIn(AppScope::class)
   fun driver(): DispatchDriver = BambuConnectHandoff()
 
   @Provides @SingleIn(AppScope::class)
-  fun services(slicer: SlicerEngine, driver: DispatchDriver): Services {
+  fun services(slicers: SlicerEngines, driver: DispatchDriver): Services {
     val home = File(System.getProperty("user.home"))
     // -Dprintdesk.connectionFile points a development run at its own file, and at its own Keychain items with it.
     val ownFile = System.getProperty("printdesk.connectionFile")
@@ -115,7 +116,7 @@ interface AppGraph {
       machinesFor = { HttpPrintdeskApi(it.server, it.token) },
       jobsFor = { HttpPrintdeskApi(it.server, it.token) },
       library = { bambuStudioLibrary(home) },
-      slicer = slicer,
+      slicers = slicers,
       driver = driver,
       store = ConnectionStore(
         File(ownFile ?: File(home, "Library/Application Support/Printdesk/connection.json").path),

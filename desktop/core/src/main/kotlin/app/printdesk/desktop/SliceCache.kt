@@ -1,5 +1,6 @@
 package app.printdesk.desktop
 
+import app.printdesk.engine.SlicerEngine
 import app.printdesk.model.JobSeam
 import app.printdesk.model.PresetRef
 import java.io.File
@@ -38,6 +39,9 @@ internal fun forgetSlice(dir: File) {
   File(dir, RECORD).delete()
 }
 
+internal fun sha256(text: String): String =
+  java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
 /** What an earlier slice came to. */
 data class SliceNumbers(val seconds: Long, val grams: Double)
 
@@ -51,6 +55,17 @@ data class InputFilament(val slot: String, val hex: String, val preset: PresetRe
  */
 fun sliceInputs(plateId: String, printerId: String, machine: PresetRef, process: PresetRef, filaments: List<InputFilament>, seams: List<JobSeam>, slicer: SlicerEngine, adjusted: JsonObject = JsonObject(emptyMap())): String =
   sha256((listOf(plateId, printerId, machine, process) + filaments.sortedBy { it.slot } + seams.sortedBy { "$it" } + slicer.identity + listOfNotNull(adjusted.takeIf { it.isNotEmpty() })).joinToString("\n"))
+
+/** The grams of the newest slice on disk with this [weighing] (see [Dispatcher]), or null when there is none. */
+internal fun earlierWeight(workRoot: File, weighing: String): Double? =
+  old(workRoot, emptyList()).map { File(it, RECORD) }.sortedByDescending { it.lastModified() }.firstNotNullOfOrNull { file ->
+    try {
+      val record = Json.parseToJsonElement(file.readText()).jsonObject
+      if (record["weighing"]?.jsonPrimitive?.content == weighing) record.getValue("grams").jsonArray.sumOf { it.jsonPrimitive.double } else null
+    } catch (_: Exception) {
+      null
+    }
+  }
 
 /** The slices on disk made from any of [inputs], by those. */
 fun earlierSlices(workRoot: File, inputs: Set<String>): Map<String, SliceNumbers> =

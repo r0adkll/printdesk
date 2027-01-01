@@ -1,5 +1,11 @@
 package app.printdesk.desktop
 
+import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.SlicerEngine
+import app.printdesk.engine.SlicerEngines
+import app.printdesk.engine.fingerprintOf
+import app.printdesk.engine.requireIntact
+import app.printdesk.engine.requireWeight
 import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.Colorway
 import app.printdesk.model.JobPackage
@@ -116,11 +122,13 @@ data class RunRequest(val project: String, val colorway: String? = null, val job
 /** Slices everything a run needs. Sending is a separate step so the result can be looked at first. */
 class Dispatcher(
   private val api: PrintdeskApi,
-  private val slicer: SlicerEngine,
+  private val slicers: SlicerEngines,
   private val workRoot: File,
   /** False slices everything again, whatever is on disk. */
   private val reuse: Boolean = true,
 ) {
+  /** For when there is only one slicer. */
+  constructor(api: PrintdeskApi, slicer: SlicerEngine, workRoot: File, reuse: Boolean = true) : this(api, SlicerEngines(slicer), workRoot, reuse)
 
   fun prepare(request: RunRequest, onProgress: (String) -> Unit = {}): List<SlicedJob> {
     val project = find(api.projects(), request.project)
@@ -163,10 +171,17 @@ class Dispatcher(
       return found
     }
     onProgress("Slicing ${pkg.jobName} for ${pkg.printer.name}…")
+    val slicer = slicers[pkg.engine]
+    val weighing = weighingOf(pkg)
+    val before = earlierWeight(workRoot, weighing)
     // Forgotten first, so a slice that fails halfway leaves nothing that looks finished.
     forgetSlice(dir)
     // Its hash is kept, and it is made read-only: a program that opens it should not be able to save over it.
-    return slicer.slice(pkg, api, dir).let { made -> made.copy(fingerprint = fingerprintOf(made.file)) }.also { record(dir, key, inputs, it); it.file.setReadOnly() }
+    return slicer.slice(pkg, api, dir).let { made -> made.copy(fingerprint = fingerprintOf(made.file)) }.also {
+      requireWeight(it, before)
+      record(dir, key, weighing, inputs, it)
+      it.file.setReadOnly()
+    }
   }
 
   /**
@@ -176,8 +191,12 @@ class Dispatcher(
    * gives a changed preset a new version, so tuning a preset changes the key.
    */
   private fun keyOf(pkg: JobPackage): String {
-    return sha256(Json.encodeToString(JobPackage.serializer(), pkg.copy(warnings = emptyList(), adjustments = pkg.adjustments.filter { it.outcome == AdjustmentOutcome.APPLIED })) + "\n" + slicer.identity)
+    return sha256(Json.encodeToString(JobPackage.serializer(), pkg.copy(warnings = emptyList(), adjustments = pkg.adjustments.filter { it.outcome == AdjustmentOutcome.APPLIED })) + "\n" + slicers[pkg.engine].identity)
   }
+
+  /** What slices have to have in common for their weights to be worth comparing: all but the colors and the slicer's own version. */
+  private fun weighingOf(pkg: JobPackage): String =
+    sha256((listOf(pkg.jobId, pkg.printer.id, pkg.engine, pkg.process) + pkg.filaments.sortedBy { it.position }.map { it.preset }).joinToString("\n"))
 
   /** The slice made earlier for exactly this key, if its record is there and its file is still as it was sliced. */
   private fun earlier(dir: File, key: String, pkg: JobPackage): SlicedJob? {
@@ -206,9 +225,10 @@ class Dispatcher(
     }
   }
 
-  private fun record(dir: File, key: String, inputs: String?, sliced: SlicedJob) {
+  private fun record(dir: File, key: String, weighing: String, inputs: String?, sliced: SlicedJob) {
     val record = buildJsonObject {
       put("key", key)
+      put("weighing", weighing)
       if (inputs != null) put("inputs", inputs)
       put("file", sliced.file.name)
       put("printSeconds", sliced.printSeconds)

@@ -15,8 +15,8 @@ import app.printdesk.desktop.PresetServer
 import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.ProjectEditor
 import app.printdesk.desktop.ServerRefusal
-import app.printdesk.desktop.SlicedJob
-import app.printdesk.desktop.SlicerEngine
+import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.SlicerEngines
 import app.printdesk.model.Material
 import app.printdesk.model.Project
 import app.printdesk.live.LiveEvent
@@ -56,7 +56,7 @@ class Services(
   val jobsFor: (Connection) -> JobServer,
   /** Reads the slicer's preset folders afresh. Throws [app.printdesk.desktop.SlicerNotFound] when there is no slicer. */
   val library: () -> PresetLibrary,
-  val slicer: SlicerEngine,
+  val slicers: SlicerEngines,
   val driver: DispatchDriver,
   val store: ConnectionStore,
   val workRoot: File,
