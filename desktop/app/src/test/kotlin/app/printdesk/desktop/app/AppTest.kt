@@ -6,6 +6,14 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -124,6 +132,14 @@ class AppTest {
     override fun colors() = listOf(black, gold, purple)
     override fun materials() = listOf(Material("mat", "PLA Basic", "PLA", emptyMap()), Material("tpu", "TPU 95A", "TPU", emptyMap()))
     override fun recipes() = listOf(Recipe("r1", "Case"), Recipe("r2", "TPU insert"))
+    /** The names the server was asked to give the project. */
+    val renames = mutableListOf<String>()
+    override fun renameProject(projectId: String, name: String): Project {
+      renames += name
+      if (name.isEmpty()) throw ServerRefusal(422, "the project needs a name")
+      if (name.equals("Pro Case", ignoreCase = true)) throw ServerRefusal(422, "there is already a project named 'Pro Case'")
+      return project.copy(name = name).also { project = it }
+    }
     override fun saveOptions(projectId: String, options: List<ProjectOption>): Project {
       for (colorway in project.colorways) for ((name, choice) in colorway.choices) {
         val option = options.firstOrNull { it.name == name } ?: throw ServerRefusal(422, "colorway '${colorway.name}' would no longer work: there is no option '$name'")
@@ -1253,6 +1269,91 @@ class AppTest {
     assertEquals(listOf(false, false), stale.map { it.exists() })
     assertTrue(other.exists() && queued.all { it.exists() })
     onNodeWithText("Clear old slices").assertIsNotEnabled()
+  }
+
+  /** Puts the cursor at the end of the project's name and types over all of it. */
+  private fun ComposeUiTest.typeName(name: String) {
+    onNodeWithContentDescription("Project name").performTextClearance()
+    onNodeWithContentDescription("Project name").performTextInput(name)
+    waitForIdle()
+  }
+
+  @Test
+  fun `renaming from the project page renames the title, the sidebar, the queue and the list`() = runComposeUiTest {
+    val server = FakeServer()
+    val services = services(server)
+    openProject(services)
+    onNodeWithText("Slice 2 jobs").performClick()
+    waitForIdle()
+
+    shot("32-project-rename-pencil")
+    press("Rename Pocket Case")
+    typeName("  Travel Case ")
+    shot("32-project-rename")
+    onNodeWithContentDescription("Project name").performKeyInput { pressKey(Key.Enter) }
+    waitForIdle()
+
+    assertEquals(listOf("Travel Case"), server.renames)
+    onNodeWithContentDescription("Project name").assertDoesNotExist()
+    onNodeWithContentDescription("Rename Travel Case").assertExists()
+    onNodeWithContentDescription("Open Travel Case").assertExists()
+    assertEquals(listOf("Travel Case", "Travel Case"), services.queue.map { it.project })
+    // The slice made under the old name is still on the page.
+    assertEquals(2, handOffs().fetchSemanticsNodes().size)
+
+    // Configure has the same pencil, and Save does what Return does.
+    onNodeWithText("Configure").performClick()
+    press("Rename Travel Case")
+    typeName("Trip Case")
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Open Trip Case").assertExists()
+
+    onNode(hasClickLabel("Back to Projects")).performClick()
+    waitForIdle()
+    // The list's row, and the sidebar's.
+    onAllNodesWithTextCompat("Trip Case").assertCountEquals(2)
+    assertEquals(listOf("Trip Case"), services.recent.map { it.name })
+  }
+
+  @Test
+  fun `a name the server refuses is said beside the field, and the project keeps its own`() = runComposeUiTest {
+    val server = FakeServer()
+    openProject(services(server))
+
+    press("Rename Pocket Case")
+    typeName("pro case")
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+
+    onNodeWithText("there is already a project named 'Pro Case'").assertExists()
+    onNodeWithContentDescription("Project name").assertExists()
+    onNodeWithContentDescription("Open Pocket Case").assertExists()
+    assertEquals("Pocket Case", server.project.name)
+    shot("32-project-rename-refused")
+
+    onNodeWithText("Cancel").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Rename Pocket Case").assertExists()
+    onNodeWithText("there is already a project named 'Pro Case'").assertDoesNotExist()
+  }
+
+  @Test
+  fun `escape leaves the name as it was, and the server is not asked`() = runComposeUiTest {
+    val server = FakeServer()
+    openProject(services(server))
+
+    press("Rename Pocket Case")
+    typeName("Travel Case")
+    onNodeWithContentDescription("Project name").performKeyInput { pressKey(Key.Escape) }
+    waitForIdle()
+
+    onNodeWithContentDescription("Project name").assertDoesNotExist()
+    onNodeWithContentDescription("Rename Pocket Case").assertExists()
+    assertEquals(emptyList(), server.renames)
+    // Opened again, the field has the name as it is, not what was typed before.
+    press("Rename Pocket Case")
+    onNodeWithContentDescription("Project name").assertTextEquals("Pocket Case")
   }
 
   private fun ComposeUiTest.setUp(server: FakeServer) {
@@ -2533,3 +2634,5 @@ private fun ComposeUiTest.onAllNodesWithTextCompat(text: String) = onAllNodes(an
 /** The buttons that hand a job over. Where room is short they read "Open" and keep the whole wording as their description. */
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.handOffs() = onAllNodes(androidx.compose.ui.test.hasText("Open in Bambu Connect") or hasContentDescription("Open in Bambu Connect"))
+
+private fun hasClickLabel(label: String) = SemanticsMatcher("has click label $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }

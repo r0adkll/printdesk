@@ -20,6 +20,7 @@ import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SaveOptions
+import app.printdesk.model.SaveProjectName
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.status.MachineNotRead
 import app.printdesk.status.SaveMachine
@@ -494,6 +495,11 @@ fun Application.printdesk(graph: ServerGraph) {
           val updated = graph.projects.addVersion(project, call.receive<AddVersion>())
             ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such import"))
           call.respond(HttpStatusCode.Created, AddedVersion(updated, graph.options.audit(updated)))
+        }
+
+        put("/projects/{id}/name") {
+          val project = call.project(graph) ?: return@put
+          call.respond(graph.projects.rename(project, call.receive<SaveProjectName>()))
         }
 
         put("/projects/{id}/recipes") {

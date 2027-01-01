@@ -68,11 +68,12 @@ export function Card({ className, children }: { className?: string; children: Re
   return <div className={clsx("rounded-xl border border-border bg-raised", className)}>{children}</div>;
 }
 
-export function PageHeader({ title, detail, actions }: { title: string; detail?: ReactNode; actions?: ReactNode }) {
+/** [heading] stands in place of the plain title, for a page whose title can be changed. */
+export function PageHeader({ title, heading, detail, actions }: { title: string; heading?: ReactNode; detail?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="font-display text-2xl font-semibold tracking-tight">{title}</h1>
+        {heading ?? <h1 className="font-display text-2xl font-semibold tracking-tight">{title}</h1>}
         {detail && <p className="mt-1 text-muted">{detail}</p>}
       </div>
       {actions && <div className="flex gap-2">{actions}</div>}

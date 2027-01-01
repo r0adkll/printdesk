@@ -1216,3 +1216,23 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Tested with made-up authorities and a stand-in printer, and the bundled
     certificates against each other. No real printer's certificate has been
     checked against them yet.
+
+- **D102. A project can be renamed** (2026-12-31, owner's request). A
+  project's name was set at import and could not be changed.
+  - `PUT /projects/{id}/name` takes the name and answers the project. The name
+    is trimmed, must not be empty, and is at most 100 characters. No other
+    project may have it, ignoring case, since the command line finds a project
+    by name; a clash is refused with the other's name. The project's own name
+    again changes nothing.
+  - Import is as it was: it does not check for a name already in use, so two
+    projects can still come to share one that way.
+  - Everything stored points at a project by its id: versions, options,
+    colorways, recipe choices, the desktop's queue and run choices. Sliced
+    files are kept by the hash of the job file and the printer, so a rename
+    keeps them.
+  - The web app and the desktop app change it from a pencil beside the title.
+  - The desktop's queued jobs keep the name as a label. It is brought up to
+    date when the app renames the project, opens it or lists the projects;
+    until then a rename made elsewhere shows the old name there.
+  - `printdesk-cli print --project` takes the new name from then on, so a
+    script with the old one is refused, with the names there are.

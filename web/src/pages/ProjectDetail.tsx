@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { Check, CircleCheck, Plus, Trash2 } from "lucide-react";
+import { Check, CircleCheck, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, offeredBy } from "@/lib/api";
 import type { Color, Colorway, Job, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution } from "@/lib/api";
 import { ModelView } from "@/components/ModelView";
@@ -98,7 +98,7 @@ export function ProjectDetail() {
 
   return (
     <>
-      <PageHeader title={data.name} detail={`Version ${version.number} · imported ${new Date(version.createdAtEpochMillis).toLocaleDateString()}`} />
+      <PageHeader title={data.name} heading={<ProjectName key={data.id} project={data} />} detail={`Version ${version.number} · imported ${new Date(version.createdAtEpochMillis).toLocaleDateString()}`} />
       {toFix.length > 0 && (
         <div className="mb-5">
           <Notice tone="warn">
@@ -570,6 +570,48 @@ function ColorwayPane({ project, colors, materials, colorway, stamp, onSave, onD
         {colorway && <DeleteButton what={colorway.name} onDelete={() => void onDelete(colorway)} />}
       </div>
     </>
+  );
+}
+
+/** The page's title, with a pencil that turns it into a field. Enter saves, Escape cancels. */
+function ProjectName({ project }: { project: Project }) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const close = () => { setName(null); setRefusal(null); };
+  const save = async (typed: string) => {
+    if (typed.trim() === project.name) return close();
+    setSaving(true);
+    setRefusal(null);
+    try {
+      queryClient.setQueryData(["project", project.id], await api.renameProject(project.id, typed));
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      close();
+    } catch (e) {
+      setRefusal((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (name === null) {
+    return (
+      <div className="flex items-center gap-1">
+        <h1 className="font-display text-2xl font-semibold tracking-tight">{project.name}</h1>
+        <Button variant="ghost" className="px-2" aria-label="Rename project" onClick={() => setName(project.name)}><Pencil className="size-4" /></Button>
+      </div>
+    );
+  }
+  return (
+    <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(name); }} onKeyDown={(e) => e.key === "Escape" && close()}>
+      {/* A width of its own: the header is only as wide as what is in it. */}
+      <div className="w-80 max-w-full">
+        <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" aria-invalid={refusal !== null} autoFocus onFocus={(e) => e.target.select()} />
+      </div>
+      <Button variant="primary" type="submit" disabled={saving}>Save</Button>
+      <Button variant="ghost" type="button" onClick={close}>Cancel</Button>
+      {refusal && <span role="alert" className="text-sm text-danger">{refusal}</span>}
+    </form>
   );
 }
 

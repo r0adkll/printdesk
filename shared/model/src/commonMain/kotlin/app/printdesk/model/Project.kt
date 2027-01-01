@@ -84,3 +84,7 @@ data class SlotChoice(val filamentSlot: Int, val name: String)
 
 @Serializable
 data class JobChoice(val plateIndex: Int, val name: String)
+
+/** A new name for a project. */
+@Serializable
+data class SaveProjectName(val name: String)
