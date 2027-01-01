@@ -287,6 +287,17 @@ class DispatchTest {
     assertEquals("these choices print no job named 'Lid'; they print: Case / lid, Inserts", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Pocket Case", jobs = listOf("Lid"))) }.message)
   }
 
+  @Test
+  fun `a name two projects share is refused rather than guessed`() {
+    val twice = object : PrintdeskApi by FakeApi() {
+      override fun projects() = listOf(Project("p1", "Pocket Case", 0, emptyList()), Project("p2", "pocket case", 0, emptyList()))
+    }
+
+    val refused = assertFailsWith<NoSuch> { Dispatcher(twice, slicer(FakeStudio()), root).prepare(RunRequest("Pocket Case")) }
+
+    assertEquals("2 projects are named 'Pocket Case'", refused.message)
+  }
+
   /** A Mac with a clock that only moves when the code pauses, where Bambu Connect takes a second to appear, or never does. */
   private class FakeMac(var running: Boolean, val everStarts: Boolean = true) : BambuConnectHandoff.Mac {
     val did = mutableListOf<String>()

@@ -1,5 +1,6 @@
 package app.printdesk.server
 
+import app.printdesk.model.AddVersion
 import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.ImportDraft
@@ -21,6 +22,7 @@ import io.ktor.http.contentType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 class RenameApiTest {
@@ -41,13 +43,17 @@ class RenameApiTest {
 
   private suspend fun <T> HttpResponse.read(serializer: KSerializer<T>): T = Json.decodeFromString(serializer, bodyAsText())
 
-  private suspend fun TestServer.project(name: String): Project {
-    val draft = client.post("/api/v1/imports?name=case.3mf") { setBody(upload) }.read(ImportDraft.serializer())
-    return client.post("/api/v1/imports/${draft.id}/confirm") {
-      contentType(ContentType.Application.Json)
-      setBody(Json.encodeToString(ConfirmImport.serializer(), ConfirmImport(name, listOf(SlotChoice(1, "Body")), listOf(JobChoice(1, "Case")))))
-    }.read(Project.serializer())
+  private val slots = listOf(SlotChoice(1, "Body"))
+  private val jobs = listOf(JobChoice(1, "Case"))
+
+  private suspend fun TestServer.draft() = client.post("/api/v1/imports?name=case.3mf") { setBody(upload) }.read(ImportDraft.serializer())
+
+  private suspend fun TestServer.confirm(draft: ImportDraft, name: String) = client.post("/api/v1/imports/${draft.id}/confirm") {
+    contentType(ContentType.Application.Json)
+    setBody(Json.encodeToString(ConfirmImport.serializer(), ConfirmImport(name, slots, jobs)))
   }
+
+  private suspend fun TestServer.project(name: String): Project = confirm(draft(), name).read(Project.serializer())
 
   private suspend fun TestServer.rename(id: String, name: String) = client.put("/api/v1/projects/$id/name") {
     contentType(ContentType.Application.Json)
@@ -87,6 +93,46 @@ class RenameApiTest {
     rename(project.id, " pro CASE ").assertRefused("there is already a project named 'Pro Case'")
 
     assertEquals("Pocket Case", nameOf(project.id))
+  }
+
+  @Test
+  fun `an import cannot make a project under a taken name, and its draft can be confirmed again`() = withServer {
+    project("Pocket Case")
+    val draft = draft()
+
+    confirm(draft, " pocket CASE ").assertRefused("there is already a project named 'Pocket Case'")
+    confirm(draft, "   ").assertRefused("the project needs a name")
+
+    assertEquals(1, graph.projects.list().size)
+    assertEquals(false, graph.imports.get(draft.id)!!.confirmed)
+    assertEquals(HttpStatusCode.Created, confirm(draft, "Travel Case").status)
+  }
+
+  @Test
+  fun `an import can be a new version of a project, whose name is no clash with itself`() = withServer {
+    val project = project("Pocket Case")
+
+    val answer = client.post("/api/v1/projects/${project.id}/versions") {
+      contentType(ContentType.Application.Json)
+      setBody(Json.encodeToString(AddVersion.serializer(), AddVersion(draft().id, slots, jobs)))
+    }
+
+    assertEquals(HttpStatusCode.Created, answer.status)
+    assertEquals(listOf(1, 2), graph.projects.get(project.id)!!.versions.map { it.number })
+  }
+
+  @Test
+  fun `projects that already share a name are still listed and opened, and one can be renamed`() = withServer {
+    val first = project("Pocket Case")
+    val second = project("Travel Case")
+    // As an import could leave them before it checked the name.
+    graph.db.projectQueries.renameProject("Pocket Case", second.id)
+
+    val listed = client.get("/api/v1/projects").read(ListSerializer(Project.serializer()))
+    assertEquals(listOf(first.id to "Pocket Case", second.id to "Pocket Case"), listed.map { it.id to it.name })
+    assertEquals("Pocket Case", nameOf(second.id))
+    assertEquals(HttpStatusCode.OK, rename(second.id, "Desk Stand").status)
+    assertEquals(listOf("Pocket Case", "Desk Stand"), graph.projects.list().map { it.name })
   }
 
   @Test
