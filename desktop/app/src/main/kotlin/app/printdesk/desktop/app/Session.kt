@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.JobServer
-import app.printdesk.desktop.MachineLook
+import app.printdesk.desktop.MachineLooks
 import app.printdesk.desktop.MachineServer
 import app.printdesk.desktop.MaterialServer
 import app.printdesk.desktop.lookAtMachines
@@ -19,12 +19,15 @@ import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.SlicerEngine
 import app.printdesk.model.Material
 import app.printdesk.model.Project
+import app.printdesk.live.LiveEvent
 import java.io.File
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,6 +65,11 @@ class Services(
   /** What this computer is called where a print says which one sliced it. */
   computerName: () -> String = { "this computer" },
   val now: () -> Long = System::currentTimeMillis,
+  /** What a server says as it happens, for as long as it is collected. None unless one is given. */
+  val liveFor: (Connection) -> Flow<LiveEvent> = { emptyFlow() },
+  /** What shows notifications, or null where nothing can. Asked for once, off the window's thread. */
+  notifier: () -> Notifier? = { null },
+  settingsFile: File = File(workRoot, "settings.json"),
 ) {
   val computer: String by lazy(computerName)
 
@@ -94,6 +102,7 @@ class Services(
     connectWarning = null
     session = null
     newJob = null
+    live.forget()
     jobs.forget()
     watch.forget()
   }
@@ -110,6 +119,12 @@ class Services(
   /** The machines, and what each last said. */
   val watch = MachineWatch(this)
 
+  /** What the server says as it happens. */
+  val live = Live(this)
+
+  val settings = SettingsStore(settingsFile)
+  val notifications = Notifications(this, notifier)
+
   /** The materials there are, to tell what plastic a job's colors are of. Empty until they have been read. */
   var materials: List<Material> by mutableStateOf(emptyList())
 
@@ -125,6 +140,27 @@ class Services(
       return
     }
     if (this.session === session) materials = found
+  }
+
+  /** Does [learnMachines] again, if anything has asked for it before. */
+  suspend fun relearnMachines() {
+    if (watch.isListed) learnMachines()
+  }
+
+  /** Reads the list of projects again, for the sidebar and every screen that shows them. False when it could not be read. */
+  suspend fun listProjects(): Boolean {
+    val session = session ?: return false
+    val found = try {
+      withContext(io) { session.api.projects() }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      return false
+    }
+    if (this.session !== session) return false
+    listed(found)
+    jobs.renamed(found)
+    return true
   }
 
   /** The job being put together in the dialog over whatever screen is in front, or null. */
@@ -238,7 +274,7 @@ class Services(
    * What the machines of a job's printer have loaded, for the check before sending (D97). Null when
    * the server has no such thing. A check that is closed stops waiting for the answer.
    */
-  suspend fun lookAtMachines(job: SlicedJob): List<MachineLook>? {
+  suspend fun lookAtMachines(job: SlicedJob): MachineLooks? {
     val session = session ?: return null
     return runInterruptible(io) { lookAtMachines(job.job, session.api, session.editor::materials) }
   }

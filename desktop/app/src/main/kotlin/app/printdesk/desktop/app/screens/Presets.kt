@@ -78,6 +78,7 @@ import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
@@ -140,7 +141,10 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
     var load by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(load) {
+    // Sending presets is a change of the settings for each, and is followed by a look of its own.
+    var settings by remember { mutableIntStateOf(services.live.settings) }
+    if (busy == null && settings != services.live.settings) settings = services.live.settings
+    LaunchedEffect(load, settings) {
       error = null
       try {
         val looked = withContext(services.io) {
@@ -169,6 +173,8 @@ class PresetsPresenter(private val navigator: Navigator, private val services: S
         // Built-in filaments already on the server stay ticked; ticks made since the last look are kept.
         chosen = chosen + looked.onServer
         found = looked
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         found = null
         error = e.message ?: "The presets could not be read."

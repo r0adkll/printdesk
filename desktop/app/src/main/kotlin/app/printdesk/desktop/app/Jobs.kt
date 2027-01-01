@@ -22,6 +22,7 @@ import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintSlice
 import app.printdesk.model.PrintStatus
+import app.printdesk.model.Project
 import app.printdesk.model.ReportSlice
 import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.SavePrintJob
@@ -29,6 +30,7 @@ import app.printdesk.model.SavePrintMachine
 import app.printdesk.model.isActive
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -42,7 +44,7 @@ enum class SlicingHere { Now, Waiting, Elsewhere }
 /**
  * The server's jobs as last read, and everything the app does with them (D107). Every screen shows
  * jobs from here, so a change is seen everywhere at once. One worker slices, whatever screen is in
- * front. [changed] reads one job again: it is what an announcement that a job changed would call.
+ * front. [changed] reads one job again: it is what the server's word that a job changed comes to (D110).
  */
 class Jobs(private val services: Services) {
   private val known = mutableStateMapOf<String, PrintJob>()
@@ -171,6 +173,16 @@ class Jobs(private val services: Services) {
   }
 
   suspend fun refreshJob(id: String): Boolean = reading { changed(id) }
+
+  /** A project was deleted, and its jobs went with it. */
+  fun projectGone(projectId: String) {
+    known.values.filter { it.projectId == projectId }.forEach { known.remove(it.id) }
+  }
+
+  /** Jobs carry their project's name, so those of one that has another name now are read again. */
+  suspend fun renamed(projects: List<Project>) {
+    for (project in projects) if (known.values.any { it.projectId == project.id && it.projectName != project.name }) refresh(project.id)
+  }
 
   private suspend fun read(projectId: String?, active: Boolean?) {
     val session = services.session ?: return
@@ -453,16 +465,19 @@ val PrintStatus.waitsForYou: Boolean get() = this == PrintStatus.READY || this =
 private val POLL = 15.seconds
 
 /**
- * Keeps what a screen shows of the jobs up to date while it is in front: at once, and every 15
- * seconds, until the server can say when something changes. [asked] going up reads at once.
+ * Keeps what a screen shows of the jobs up to date while it is in front: read at once, and then as
+ * the server says what changes (D110). While it cannot be heard they are read every 15 seconds.
+ * [asked] going up reads at once.
  */
 @Composable
 internal fun KeepJobsFresh(services: Services, asked: Int, projectId: String? = null, jobId: String? = null, finished: Boolean = false) {
-  LaunchedEffect(services.session, asked, projectId, jobId, finished) {
+  val live = services.live
+  LaunchedEffect(services.session, asked, projectId, jobId, finished, live.rounds, live.isUp) {
     while (true) {
       services.jobs.refresh(projectId, finished)
       // A job that is over is not among the active ones.
       if (jobId != null) services.jobs.refreshJob(jobId)
+      if (live.isUp && services.jobs.unread == null) awaitCancellation()
       delay(POLL)
     }
   }

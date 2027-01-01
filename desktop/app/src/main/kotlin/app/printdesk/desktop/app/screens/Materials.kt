@@ -72,6 +72,7 @@ import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -181,12 +182,14 @@ class MaterialsPresenter(private val navigator: Navigator, private val services:
       }
     }
 
-    LaunchedEffect(load) {
+    LaunchedEffect(load, services.live.settings) {
       try {
         found = withContext(services.io) {
           Found(server.materials().sortedBy { it.name.lowercase() }, server.colors(), server.printers(), server.presets())
         }
         loadError = null
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         loadError = e.message ?: "The materials could not be read."
       }

@@ -101,6 +101,13 @@ import app.printdesk.status.StatusProblem
 import app.printdesk.status.Tray
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import app.printdesk.live.LiveEvent
+import app.printdesk.live.LiveMessage
+import app.printdesk.live.NotificationKind
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import app.printdesk.desktop.ProjectEditor
@@ -262,12 +269,16 @@ class AppTest {
     /** Why it will not answer anything about jobs, if it will not. */
     var jobsFail: (() -> Exception)? = null
     private fun find(id: String) = made.firstOrNull { it.id == id } ?: throw ServerRefusal(404, "there is no such job")
+    /** How often lists of jobs were asked for, and which jobs by themselves. */
+    val listReads = AtomicInteger()
+    val jobReads = CopyOnWriteArrayList<String>()
     override fun printJobs(projectId: String?, active: Boolean?, limit: Int, before: String?): List<PrintJob> {
+      listReads.incrementAndGet()
       jobsFail?.let { throw it() }
       val all = made.reversed().filter { (projectId == null || it.projectId == projectId) && (active == null || it.status.isActive == active) }
       return (if (before == null) all else all.dropWhile { it.id != before }.drop(1)).take(limit)
     }
-    override fun printJob(id: String) = jobsFail?.let { throw it() } ?: made.firstOrNull { it.id == id }
+    override fun printJob(id: String) = jobReads.add(id).let { jobsFail }?.let { throw it() } ?: made.firstOrNull { it.id == id }
     override fun createPrintJob(job: CreatePrintJob): PrintJob {
       asked += job
       val n = made.size + 1
@@ -522,6 +533,7 @@ class AppTest {
     materials: FakeMaterials = FakeMaterials(presets), warnings: List<String> = emptyList(), vault: TokenVault = FakeVault(),
     // Inline, so a screen has settled by the time the test looks at it.
     io: CoroutineContext = Dispatchers.Unconfined, computer: String = "Bench Mac",
+    live: FakeLive? = null, notifier: Notifier? = null,
   ) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
@@ -540,7 +552,29 @@ class AppTest {
     workRoot = File(root, "work"),
     io = io,
     computerName = { computer },
+    liveFor = { live?.also { l -> l.listeners++ }?.events?.receiveAsFlow() ?: emptyFlow() },
+    notifier = { notifier },
   )
+
+  /** Stands in for the server's live connection: what a test says is what the app hears. */
+  private class FakeLive {
+    val events = Channel<LiveEvent>(Channel.UNLIMITED)
+    var listeners = 0
+    private var before = false
+    fun connect() { events.trySend(LiveEvent.Connected(before, LiveMessage.Hello(0))); before = true }
+    fun drop() { events.trySend(LiveEvent.Disconnected) }
+    fun refuse() { events.trySend(LiveEvent.Refused) }
+    fun say(message: LiveMessage) { events.trySend(LiveEvent.Received(message)) }
+  }
+
+  private class FakeNotifier(var allows: Boolean = true) : Notifier {
+    val shown = CopyOnWriteArrayList<Note>()
+    var asked = 0
+    lateinit var press: (String) -> Unit
+    override fun allowed() = allows.also { asked++ }
+    override fun show(note: Note) { shown += note }
+    override fun onOpen(open: (jobId: String) -> Unit) { press = open }
+  }
 
   /** What the stand-in slicer was run for, in order. */
   private val slices = CopyOnWriteArrayList<String>()
@@ -2999,6 +3033,242 @@ class AppTest {
       ConnectionStore(file, vault).save(Connection("https://printdesk.test", "pd_secret"))
       assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
     }
+  }
+
+  // The live connection (D110)
+
+  private fun ComposeUiTest.hear(live: FakeLive, what: FakeLive.() -> Unit) {
+    live.what()
+    waitForIdle()
+  }
+
+  @Test
+  fun `a job that changed is read once and shown, with no clock asking while the connection is up`() = runComposeUiTest {
+    val server = FakeServer()
+    val live = FakeLive()
+    openProject(services(server, live = live))
+    onNodeWithText("Connected").assertExists()
+    hear(live) { connect() }
+    onNodeWithText("Connected · live").assertExists()
+    makeJob()
+    press("Open job Pocket Case · Black, Gold")
+    val lists = server.listReads.get()
+    mainClock.advanceTimeBy(65_000)
+    waitForIdle()
+    assertEquals(lists, server.listReads.get())
+
+    server.change("job1", "job1-1") { it.copy(status = PrintStatus.PRINTING, statusSource = StatusSource.MACHINE, progress = 37) }
+    waitForIdle()
+    onNodeWithText("Printing 37%").assertDoesNotExist()
+    server.jobReads.clear()
+    hear(live) { say(LiveMessage.JobChanged("job1", "p1")) }
+    onNodeWithText("Printing 37%").assertExists()
+    assertEquals(listOf("job1"), server.jobReads)
+    assertEquals(lists, server.listReads.get())
+    shot("40-live")
+
+    // Deleted elsewhere.
+    server.made.clear()
+    hear(live) { say(LiveMessage.JobChanged("job1", "p1", deleted = true)) }
+    onNodeWithText("This job is no longer on the server.").assertExists()
+  }
+
+  @Test
+  fun `when the connection drops the jobs are asked for by a clock, and all is read again when it is back`() = runComposeUiTest {
+    val server = FakeServer()
+    val live = FakeLive()
+    openProject(services(server, live = live))
+    hear(live) { connect() }
+    makeJob()
+    hear(live) { drop() }
+    onNodeWithText("Reconnecting…").assertExists()
+    shot("41-reconnecting")
+    val lists = server.listReads.get()
+    mainClock.advanceTimeBy(16_000)
+    waitForIdle()
+    assertTrue(server.listReads.get() > lists)
+
+    // What happened meanwhile is not told of again: it is there because everything is read.
+    val before = server.listReads.get()
+    server.change("job1", "job1-1") { it.copy(status = PrintStatus.ATTENTION, message = "Stopped") }
+    server.project = server.project.copy(name = "Pocket Case II")
+    hear(live) { connect() }
+    assertTrue(server.listReads.get() > before)
+    onNodeWithText("Case and lid: Stopped", substring = true).assertExists()
+    assertTrue(onAllNodesWithTextCompat("Pocket Case II").fetchSemanticsNodes().isNotEmpty())
+    val after = server.listReads.get()
+    mainClock.advanceTimeBy(65_000)
+    waitForIdle()
+    assertEquals(after, server.listReads.get())
+    assertEquals(1, live.listeners)
+  }
+
+  @Test
+  fun `a print set back to slicing elsewhere is sliced here when it is this computer's, and left alone when not`() = runComposeUiTest {
+    val server = FakeServer()
+    val live = FakeLive()
+    openProject(services(server, live = live))
+    hear(live) { connect() }
+    makeJob()
+    assertEquals(PrintStatus.READY, server.made.single().prints[0].status)
+    server.change("job1", "job1-1") { it.copy(status = PrintStatus.SLICING, slice = null) }
+    hear(live) { say(LiveMessage.JobChanged("job1", "p1")) }
+    assertEquals(PrintStatus.READY, server.made.single().prints[0].status)
+
+    val theirs = server.createPrintJob(server.asked.single())
+    val sliced = slices.size
+    hear(live) { say(LiveMessage.JobChanged(theirs.id, "p1")) }
+    assertEquals(PrintStatus.SLICING, server.made[1].prints[0].status)
+    assertEquals(sliced, slices.size)
+  }
+
+  @Test
+  fun `what a machine says is shown as it says it, and no machine is read for it`() = runDesktopComposeUiTest(1280, 820) {
+    val server = twoMachines()
+    val live = FakeLive()
+    openProject(services(server, presets = printers(), live = live))
+    fun says(id: String, state: PrinterState, later: Long = 1) = LiveMessage.MachineStatusChanged(MachineStatus(id, id, readAt + later, state, null))
+    hear(live) {
+      connect()
+      say(says("m1", state()))
+      say(says("m2", state()))
+    }
+    onNodeWithText("machines live").assertExists()
+    server.lookedAt.clear()
+    server.statusReads.clear()
+    press("Machines")
+    assertEquals(emptyList(), server.statusReads)
+    onAllNodesWithTextCompat("Live").assertCountEquals(2)
+    onAllNodesWithTextCompat("Idle").assertCountEquals(2)
+    hear(live) { say(says("m2", state(activity = PrinterActivity.PRINTING, progress = 43, minutes = 75), 2)) }
+    onNodeWithText("Printing 43%, 75 min left").assertExists()
+    shot("42-machines-live")
+
+    // The dialog's choices too.
+    press("Open Pocket Case")
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Machine for Case and lid")
+    assertMachine("Right P1S", "Printing 43%, 75 min left")
+    hear(live) { say(says("m2", state(activity = PrinterActivity.PRINTING, progress = 44, minutes = 74), 3)) }
+    assertMachine("Right P1S", "Printing 44%, 74 min left")
+    assertEquals(emptyList(), server.lookedAt)
+    assertEquals(emptyList(), server.statusReads)
+  }
+
+  @Test
+  fun `a machine that is added is in the list at once, and Refresh and Reload still read`() = runComposeUiTest {
+    val server = twoMachines()
+    val live = FakeLive()
+    val services = services(server, presets = printers(), live = live)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    hear(live) { connect(); for (id in listOf("m1", "m2")) say(LiveMessage.MachineStatusChanged(MachineStatus(id, id, readAt, state(), null))) }
+    press("Machines")
+    server.statusReads.clear()
+    server.kept!! += machine("m3", "Bench P1S", p1s)
+    hear(live) { say(LiveMessage.MachinesChanged) }
+    onNodeWithText("Bench P1S").assertExists()
+    // Nothing was told of it yet, so it is asked about.
+    assertEquals(listOf("m3"), server.statusReads.distinct())
+    server.statusReads.clear()
+    press("Refresh Left P1S")
+    assertEquals(listOf("m1"), server.statusReads)
+    onNodeWithText("Reload").performClick()
+    waitForIdle()
+    assertEquals(setOf("m1", "m2", "m3"), server.statusReads.toSet())
+  }
+
+  @Test
+  fun `a spool put in while the check is open is seen there`() = runComposeUiTest {
+    val server = FakeServer().apply { machines = { listOf(read("Left", state(tray(0, "PLA", "#161616")))) } }
+    val live = FakeLive()
+    val sent = Sent()
+    openProject(services(server, sent, live = live))
+    hear(live) { connect() }
+    makeJob()
+    press("Open job Pocket Case · Black, Gold")
+    press("Send Case and lid")
+    assertFit("2, Gold", "Same material, different color")
+    onNodeWithText("Idle · live").assertExists()
+    hear(live) { say(LiveMessage.MachineStatusChanged(read("Left", state(tray(0, "PLA", "#161616"), tray(1, "PLA", "#C9A24A"))).copy(readAtEpochMillis = readAt + 1))) }
+    assertFit("2, Gold", "Loaded · AMS 1, slot 2")
+    // It informs, and ticks nothing.
+    assertTicksDecide(sent)
+  }
+
+  @Test
+  fun `a token that is refused ends the connection and is said as anywhere else`() = runComposeUiTest {
+    val server = FakeServer()
+    val live = FakeLive()
+    val services = services(server, live = live)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    hear(live) { connect() }
+    server.token = "pd_revoked"
+    hear(live) { refuse() }
+    onNodeWithText("Token not accepted").assertExists()
+    onNodeWithText("the server did not accept the token").assertExists()
+    onNodeWithText("Disconnect").assertIsEnabled()
+  }
+
+  private fun news(id: String, kind: NotificationKind, message: String, print: Boolean = true) = LiveMessage.Notification(
+    id, kind, "job1", "Pocket Case · Black, Gold", "p1", "job1-1".takeIf { print }, "Case and lid".takeIf { print }, 1.takeIf { print }, "Left P1S".takeIf { print }, message, 0,
+  )
+
+  @Test
+  fun `each piece of news is shown once, as far as it is switched on, and leads to its job`() = runComposeUiTest {
+    val server = FakeServer()
+    val live = FakeLive()
+    val notifier = FakeNotifier()
+    val services = services(server, live = live, notifier = notifier)
+    openProject(services)
+    assertEquals(0, notifier.asked)
+    hear(live) { connect() }
+    assertEquals(1, notifier.asked)
+    hear(live) {
+      say(news("n1", NotificationKind.PRINT_FINISHED, "Finished printing"))
+      say(news("n1", NotificationKind.PRINT_FINISHED, "Finished printing"))
+      say(news("n2", NotificationKind.JOB_FINISHED, "All prints are done", print = false))
+    }
+    assertEquals(
+      listOf(
+        Note("n1", "Pocket Case · Black, Gold", "Case and lid, copy 1 on Left P1S: Finished printing", "job1"),
+        Note("n2", "Pocket Case · Black, Gold", "All prints are done", "job1"),
+      ),
+      notifier.shown,
+    )
+
+    press("Notifications")
+    onNodeWithText("A print is finished").performClick()
+    waitForIdle()
+    shot("43-notifications")
+    onNodeWithText("Close").performClick()
+    waitForIdle()
+    makeJob()
+    hear(live) {
+      say(news("n3", NotificationKind.PRINT_FINISHED, "Finished printing"))
+      say(news("n4", NotificationKind.PRINT_NEEDS_ATTENTION, "Stopped on the printer at 61%"))
+    }
+    // A job of one copy has no need to say which.
+    assertEquals(listOf("n4" to "Case and lid on Left P1S: Stopped on the printer at 61%"), notifier.shown.drop(2).map { it.id to it.body })
+    // The choice is there at the next launch.
+    assertEquals(setOf(NotificationKind.PRINT_FINISHED), services(server).notifications.off)
+
+    notifier.press("job1")
+    waitForIdle()
+    assertNull(services.notifications.pressed)
+    assertEquals(listOf("Jobs", "Pocket Case · Black, Gold"), services.chrome.crumbs)
+  }
+
+  @Test
+  fun `notifications the Mac does not allow are said to be so where they are switched`() = runComposeUiTest {
+    val live = FakeLive()
+    openProject(services(FakeServer(), live = live, notifier = FakeNotifier(allows = false)))
+    hear(live) { connect() }
+    press("Notifications")
+    onNodeWithText("macOS does not let Printdesk show notifications. Allow them in System Settings, under Notifications.").assertExists()
+    shot("44-notifications-refused")
   }
 }
 

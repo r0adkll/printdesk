@@ -50,7 +50,7 @@ class MachineLookTest {
     id, id, 1, PrinterState(activity, null, null, null, null, null, null, emptyList(), listOf(AmsUnit(0, null, null, trays.toList())), emptyList(), 1), null,
   )
   private fun unread(id: String) = MachineStatus(id, id, 1, null, StatusProblem(StatusProblem.Kind.UNREACHABLE, "off"))
-  private fun fit(api: Api, materials: () -> List<Material>) = lookAtMachines(job, api, materials)!!.single().fits.getValue(1)
+  private fun fit(api: Api, materials: () -> List<Material>) = lookAtMachines(job, api, materials)!!.machines.single().fits.getValue(1)
 
   @Test
   fun `the type of plastic comes from the material, not from its name`() {
@@ -75,7 +75,7 @@ class MachineLookTest {
 
   @Test
   fun `the machine shown first can be read, then has the most loaded, then is not printing, then is listed first`() {
-    fun best(vararg statuses: MachineStatus) = lookAtMachines(job, Api(statuses.toList())) { listOf(material) }!!.best()?.status?.machineId
+    fun best(vararg statuses: MachineStatus) = lookAtMachines(job, Api(statuses.toList())) { listOf(material) }!!.machines.best()?.status?.machineId
     val loaded = tray(0, "PLA", "#FFFFFF")
     assertEquals("b", best(unread("a"), read("b")))
     assertEquals("b", best(read("a"), read("b", loaded, activity = PrinterActivity.PRINTING)))

@@ -70,6 +70,8 @@ import app.printdesk.desktop.app.ui.Ink
 import app.printdesk.desktop.app.ui.Notice
 import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Tone
+import app.printdesk.live.LiveClient
+import app.printdesk.live.liveHttpClient
 import com.slack.circuit.backstack.rememberSaveableBackStack
 import com.slack.circuit.foundation.Circuit
 import com.slack.circuit.foundation.CircuitCompositionLocals
@@ -104,6 +106,7 @@ interface AppGraph {
     val home = File(System.getProperty("user.home"))
     // -Dprintdesk.connectionFile points a development run at its own file, and at its own Keychain items with it.
     val ownFile = System.getProperty("printdesk.connectionFile")
+    val liveHttp by lazy { liveHttpClient() }
     return Services(
       apiFor = { HttpPrintdeskApi(it.server, it.token) },
       presetsFor = { HttpPrintdeskApi(it.server, it.token) },
@@ -122,6 +125,9 @@ interface AppGraph {
       workRoot = File(home, "Library/Caches/Printdesk"),
       io = Dispatchers.IO,
       computerName = ::computerName,
+      liveFor = { LiveClient(it.server, it.token, liveHttp).events },
+      notifier = MacNotifier::create,
+      settingsFile = File(ownFile?.let { "$it.settings" } ?: File(home, "Library/Application Support/Printdesk/settings.json").path),
     )
   }
 
@@ -192,6 +198,7 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
   services.scope = scope
   val session = services.session
   LaunchedEffect(session) { if (session != null) services.jobs.work(session) }
+  LaunchedEffect(session) { if (session != null) services.live.listen(session) }
   CompositionLocalProvider(LocalChrome provides services.chrome) {
     CircuitCompositionLocals(circuit) {
       val first = start
@@ -210,6 +217,14 @@ fun App(circuit: Circuit, services: Services, titleBar: @Composable (@Composable
           val id = services.movable ?: return@collect
           if (services.canMove(by)) launch { services.moveProject(id, services.recent.indexOfFirst { it.id == id } + by) }
         }
+      }
+      // A notification that was pressed leads to its job. macOS has brought the window to the front by then.
+      LaunchedEffect(services.notifications.pressed) {
+        val jobId = services.notifications.pressed ?: return@LaunchedEffect
+        services.notifications.pressed = null
+        if (services.session == null) return@LaunchedEffect
+        navigator.resetRoot(JobsScreen)
+        navigator.goTo(JobScreen(jobId))
       }
       Column(Modifier.fillMaxSize().background(Ink.ground)) {
         Row(Modifier.weight(1f)) {

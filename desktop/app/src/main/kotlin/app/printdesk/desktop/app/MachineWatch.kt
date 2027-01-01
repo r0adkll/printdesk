@@ -25,8 +25,9 @@ data class PrinterReading(val reading: Boolean, val statuses: List<MachineStatus
  * The printers and machines there are, and what each machine last said, for every screen that shows
  * or offers one. It only informs: nothing waits for it, and a server without machines leaves it empty.
  *
- * Reading connects to each machine, so it is done when a screen that shows machines opens, not more
- * than once a minute unless asked for, and never by a clock (D98).
+ * The server tells of every change as it happens (D110), and then nothing has to be read but what it
+ * has not told of. While it cannot be heard, machines are read when a screen that shows them opens,
+ * not more than once a minute unless asked for (D98).
  */
 class MachineWatch(private val services: Services) {
   /** Null while that is not known, or when the server has no such thing. */
@@ -37,8 +38,27 @@ class MachineWatch(private val services: Services) {
   /** By printer id. A printer not here has not been read. */
   val readings = mutableStateMapOf<String, PrinterReading>()
   private val reads = HashMap<String, Job>()
+  /** What the server last told of each machine, by its id. */
+  private val told = mutableStateMapOf<String, MachineStatus>()
+
+  /** True once it was asked which machines there are. */
+  var isListed = false
+    private set
+
+  /** Takes what the server says a machine says now. */
+  fun hear(status: MachineStatus) {
+    told[status.machineId] = status
+  }
+
+  /** What the server has told of a machine, when it is no older than [read]. */
+  fun newer(machineId: String, read: MachineStatus?): MachineStatus? = told[machineId]?.takeIf { read == null || it.readAtEpochMillis >= read.readAtEpochMillis }
+
+  /** True while the server tells of every change and something has been heard, so that what is shown is how it is. */
+  val isLive: Boolean get() = services.live.isUp && told.isNotEmpty()
 
   fun forget() {
+    told.clear()
+    isListed = false
     reads.values.forEach { it.cancel() }
     reads.clear()
     readings.clear()
@@ -49,11 +69,13 @@ class MachineWatch(private val services: Services) {
   /** Asks which printers and machines there are. It contacts no machine. */
   suspend fun list() {
     val session = services.session ?: return
+    isListed = true
     val known = quietly { session.presets.printers() }
     val found = quietly { session.machines.machines() }
     if (services.session !== session) return
     if (known != null) printers = known
     machines = found
+    if (found != null) told.keys.retainAll(found.machines.map { it.id }.toSet())
     if (found == null || found.statusUnavailable != null) {
       reads.values.forEach { it.cancel() }
       reads.clear()
@@ -69,13 +91,14 @@ class MachineWatch(private val services: Services) {
     null
   }
 
-  /** Has the machines of these printers read: those not read in the last minute, or with [again] all of them. */
+  /** Has the machines of these printers read: those not told of nor read in the last minute, or with [again] all of them. */
   fun read(printerIds: Collection<String>, again: Boolean = false) {
     val session = services.session ?: return
     val all = machines ?: return
     if (all.statusUnavailable != null) return
     for (id in printerIds.toSet()) {
-      if (all.machines.none { it.printerId == id }) continue
+      val its = all.machines.filter { it.printerId == id }
+      if (its.isEmpty() || (!again && services.live.isUp && its.all { it.id in told })) continue
       val last = readings[id]
       if (!again && last != null && (last.reading || services.now() - last.at < FRESH_MS)) continue
       reads[id]?.cancel()
@@ -104,7 +127,11 @@ class MachineWatch(private val services: Services) {
   /** Null when it is not known which machines there are. */
   fun of(printerId: String): List<Machine>? = machines?.machines?.filter { it.printerId == printerId }
 
-  fun status(machineId: String): MachineStatus? = readings.values.firstNotNullOfOrNull { reading -> reading.statuses?.firstOrNull { it.machineId == machineId } }
+  /** The newest there is of a machine, told or read. */
+  fun status(machineId: String): MachineStatus? {
+    val read = readings.values.firstNotNullOfOrNull { reading -> reading.statuses?.firstOrNull { it.machineId == machineId } }
+    return newer(machineId, read) ?: read
+  }
 
   fun state(machineId: String): PrinterState? = status(machineId)?.state
 
@@ -127,7 +154,7 @@ class MachineWatch(private val services: Services) {
   val reading: Boolean get() = readings.values.any { it.reading }
 
   /** When the machines were read, by the oldest of them, so that nothing shown is older than it says. */
-  val readAt: Long? get() = readings.values.flatMap { it.statuses.orEmpty() }.minOfOrNull { it.readAtEpochMillis }
+  val readAt: Long? get() = (readings.values.flatMap { it.statuses.orEmpty() }.map { it.machineId } + told.keys).distinct().mapNotNull(::status).minOfOrNull { it.readAtEpochMillis }
 
   private companion object {
     const val FRESH_MS = 60_000L

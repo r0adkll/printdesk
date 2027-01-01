@@ -1500,3 +1500,34 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     Done count says "+" while there is more.
   - On a narrow screen the sidebar lies across the top, so that jobs can be
     looked at from a phone.
+
+- **D110. The desktop app listens to the server, and notifies through macOS**
+  (2027-01-01, owner's choices). Builds on D108, and replaces the asking by a
+  clock of D107 and D98 for as long as the connection is up.
+  - The app holds one live connection for as long as it is connected to a
+    server. A machine's status is shown as it is told. For anything else the
+    app reads again what changed, once however often it was told. Whenever the
+    connection is made, the first time as well, everything on show is read.
+  - While it is down the app asks as before: jobs every 15 seconds, machines
+    when a screen that shows them opens. Reload and Refresh always ask.
+  - The card at the foot of the sidebar says "Connected · live" or
+    "Reconnecting…". A refused token ends the connection, and the screens then
+    say so as they do for any request. Where a time was given for what a
+    machine says, "live" stands in its place.
+  - A project that changed elsewhere is read in turn with the changes made on
+    its page, so that none of them starts from an old one.
+  - A print set back to slicing from elsewhere is sliced at once by the
+    computer whose it is, and by no other.
+  - Print finished, print needs attention and job finished are shown as
+    notifications, each with a switch behind the bell in that card. All are on
+    at first. The choice is kept on the computer, in `settings.json` beside the
+    saved connection. Pressing a notification opens its job.
+  - They go through the system's own `UserNotifications`, called from Java with
+    JNA, so that they have the app's name and icon. What Java and Compose offer
+    needs an icon in the menu bar, and `osascript` shows them as Script
+    Editor's. macOS asks once whether Printdesk may notify.
+  - Limits: nothing is shown while the app is closed, nor told later. Only the
+    packaged app can notify, and macOS refuses one that is run from a
+    temporary folder. Tried with an app without a Developer ID signature, on
+    macOS 26, as quiet notifications that need no permission; not yet with one
+    signed by a Developer ID, which has stricter rules for loading libraries.

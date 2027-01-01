@@ -36,6 +36,9 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   never waits for one. `PrintJobs` tells of jobs; `Notices` lists what every
   other changing route tells. `PrintFollower` moves prints along by what the
   machines say, through `PrintJobs`.
+  In the desktop app `Live` listens: it hands statuses to the app's
+  `MachineWatch`, has `Jobs` and the project list read again, and gives news to
+  `Notifications`, which shows it through a `Notifier` [D110].
 - **Platform services** on the desktop [D36]: slicer location, Bambu Studio
   preset folder, Connect launch.
 - **Shopkeep** [D16, D27]: nothing in the model may assume it exists.
@@ -98,6 +101,8 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
    then tells the server that the print was sent.
 6. The server finds the print by its code in what the machine says it prints,
    and follows it from there [D108]. A person can set any status by hand.
+   Each change reaches the desktop app over the live connection, and the end
+   of a print or a job as a notification [D110].
 
 ## Deployment
 

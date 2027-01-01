@@ -285,9 +285,11 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     }
 
     // Printing uses them too, to offer each slot's colors; only the editor cannot do without.
-    LaunchedEffect(load, mode) {
+    LaunchedEffect(load, mode, services.live.settings) {
       try {
         setup = withContext(services.io) { ProjectScreen.Setup(session.editor.colors(), session.editor.materials(), session.editor.recipes(), runCatching { session.presets.printers() }.getOrDefault(emptyList())) }
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         if (mode == ProjectScreen.Mode.SetUp) error = e.message ?: "The colors, materials and recipes could not be loaded."
       }
@@ -301,8 +303,32 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
         project = found
         found?.let(services::learned)
         if (found != null && found.colorways.none { it.id == colorway }) colorway = null
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         error = e.message ?: "The project could not be loaded."
+      }
+    }
+
+    // Changed elsewhere. In turn with the changes made here, so that none of them starts from a project that is out of date.
+    val news = services.live.projects
+    val opened = remember { news }
+    var unread by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(news) {
+      if (news == opened) return@LaunchedEffect
+      changes.withLock {
+        try {
+          val found = withContext(services.io) { session.api.projects() }.firstOrNull { it.id == screen.projectId }
+          project = found
+          if (found != null && found.colorways.none { it.id == colorway }) colorway = null
+          if (found == null) error = "This project is no longer on the server." else if (error == unread) error = null
+          unread = null
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          unread = e.message ?: "The project could not be loaded."
+          error = unread
+        }
       }
     }
 
@@ -313,7 +339,7 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
 
     // What would print, and its picture, follow the chosen colorway.
     // A new name changes nothing of that.
-    LaunchedEffect(project?.copy(name = ""), colorway, draft, picks) {
+    LaunchedEffect(project?.copy(name = ""), colorway, draft, picks, services.live.settings) {
       val current = project ?: return@LaunchedEffect
       // An answer for an option the project no longer has is dropped.
       val own = picks.filterKeys { name -> current.options.any { it.name == name } }
@@ -322,6 +348,8 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       try {
         resolution = withContext(services.io) { session.api.resolve(current.id, request) }
         picture = withContext(services.io) { session.api.preview(current.id, null, request) }?.let(::Picture)
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         resolution = null
         error = e.message ?: "The server could not work out what would print."
