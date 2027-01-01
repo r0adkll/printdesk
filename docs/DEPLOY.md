@@ -9,7 +9,7 @@ version tags (`v0.1.0` gives `0.1.0` and `0.1`).
 | | |
 |---|---|
 | Port | 8080 inside the container (`PRINTDESK_PORT`) |
-| State | `/data` (`PRINTDESK_DATA_DIR`): `db/`, `files/`, `backup/`, `session.key`. Back up all of it. |
+| State | `/data` (`PRINTDESK_DATA_DIR`): `db/`, `files/`, `sliced/`, `backup/`, `session.key`. Back up all of it but `sliced/`, whose files can be made again. |
 | Health | `GET /healthz` answers `ok` |
 | User | Runs as uid 1001 by default; any uid works if it can write `/data` |
 
@@ -27,6 +27,9 @@ the library.
 | `PRINTDESK_OIDC_ALLOWED` | with the issuer | Comma-separated emails, usernames or subject ids allowed to sign in. The server refuses to start without it when an issuer is set. |
 | `PRINTDESK_CATALOG_URL` | no | Where the list of filament makers and colors is downloaded from: about 4 MB, once a week, and the only thing the server fetches from the internet by itself. Unset, it is the Open Filament Database. `off` stops the fetching; the catalog is then empty. |
 | `PRINTDESK_SECRET_KEY` | for printer status | Encrypts the printers' access codes. See "Reading printer status". Keep it in a secret store. |
+| `PRINTDESK_SCRATCH_DIR` | no | Where slicers work, in a folder `slicing` that is emptied on starting. Unset, it is the data folder. |
+| `PRINTDESK_SLICE_TIMEOUT_MINUTES` | no | How long one slice can take: 30 unless set. |
+| `PRINTDESK_SLICERS_DIR` | no | Where the slicers are: `/opt/slicers` unless set. |
 
 At the provider, register a client with the redirect address
 `<PRINTDESK_PUBLIC_URL>/auth/callback` and the scopes `openid profile email`.

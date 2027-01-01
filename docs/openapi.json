@@ -1408,7 +1408,7 @@
     "/api/v1/jobs/{id}/prints/{print}/reslice": {
       "post": {
         "operationId": "postJobsByIdPrintsByPrintReslice",
-        "summary": "Ask for a ready or failed print to be sliced again",
+        "summary": "Ask for a print that is ready, failed or over to be sliced again, on the server or a desktop (the default); one that is waiting to be sliced changes hands. With anyWeight=true the server takes it even if it is far lighter than an earlier slice",
         "parameters": [
           {
             "name": "id",
@@ -1422,6 +1422,22 @@
             "name": "print",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "anyWeight",
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -1460,6 +1476,16 @@
           },
           "409": {
             "description": "The print's status does not allow it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "on is neither 'server' nor 'desktop'",
             "content": {
               "application/json": {
                 "schema": {
@@ -1538,6 +1564,70 @@
       }
     },
     "/api/v1/jobs/{id}/prints/{print}/slice": {
+      "get": {
+        "operationId": "getJobsByIdPrintsByPrintSlice",
+        "summary": "What a sliced print's file was made from, for the check before sending",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "print",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SliceRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The file came from a desktop, and what its job was made with is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "operationId": "putJobsByIdPrintsByPrintSlice",
         "summary": "Report that a print was sliced, which makes it ready",
@@ -1718,6 +1808,148 @@
           },
           "422": {
             "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/prints/{print}/sliced": {
+      "get": {
+        "operationId": "getJobsByIdPrintsByPrintSliced",
+        "summary": "A print's sliced file, named for the print. Not there when it was sliced elsewhere, or its job was over 30 days ago",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "print",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putJobsByIdPrintsByPrintSliced",
+        "summary": "Send the file a desktop sliced a print to, after its report",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "print",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The print is not sliced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The file is not the one that was reported, or is too large",
             "content": {
               "application/json": {
                 "schema": {
@@ -4374,6 +4606,90 @@
         }
       }
     },
+    "/api/v1/slicing": {
+      "get": {
+        "operationId": "getSlicing",
+        "summary": "Whether the server slices, how many plates at once, and the slicers it has",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Slicing"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putSlicing",
+        "summary": "Switch the server's slicing on or off, and say how many plates it slices at once, from 1 to 4",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSlicing"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Slicing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tokens": {
       "get": {
         "operationId": "getTokens",
@@ -5178,6 +5494,16 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "sliceOn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SliceOn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5190,7 +5516,8 @@
           "note",
           "orderRef",
           "adjustments",
-          "engines"
+          "engines",
+          "sliceOn"
         ]
       },
       "CreateToken": {
@@ -5775,6 +6102,12 @@
           },
           "engine": {
             "type": "string"
+          },
+          "sliceOn": {
+            "$ref": "#/components/schemas/SliceOn"
+          },
+          "tooLight": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5795,7 +6128,9 @@
           "sentAtEpochMillis",
           "startedAtEpochMillis",
           "finishedAtEpochMillis",
-          "engine"
+          "engine",
+          "sliceOn",
+          "tooLight"
         ]
       },
       "JobSeam": {
@@ -6842,6 +7177,16 @@
           },
           "slicedOn": {
             "type": "string"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlicedFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6849,7 +7194,8 @@
           "grams",
           "filamentGrams",
           "fingerprint",
-          "slicedOn"
+          "slicedOn",
+          "file"
         ]
       },
       "PrintStatus": {
@@ -7901,6 +8247,22 @@
           "enginePresets"
         ]
       },
+      "SaveSlicing": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "concurrency": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "enabled",
+          "concurrency"
+        ]
+      },
       "SavedPreset": {
         "type": "object",
         "properties": {
@@ -7923,6 +8285,28 @@
           "HIGH_X_LOW_Y",
           "LOW_X_HIGH_Y",
           "HIGH_X_HIGH_Y"
+        ]
+      },
+      "ServerSlicer": {
+        "type": "object",
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "engine",
+          "version"
         ]
       },
       "SettingIs": {
@@ -7967,6 +8351,67 @@
         },
         "required": [
           "provider"
+        ]
+      },
+      "SliceOn": {
+        "type": "string",
+        "enum": [
+          "SERVER",
+          "DESKTOP"
+        ]
+      },
+      "SliceRecord": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/JobPackage"
+          },
+          "rearranged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job",
+          "rearranged"
+        ]
+      },
+      "SlicedFile": {
+        "type": "object",
+        "properties": {
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "md5": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sizeBytes",
+          "md5"
+        ]
+      },
+      "Slicing": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "concurrency": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "engines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServerSlicer"
+            }
+          }
+        },
+        "required": [
+          "enabled",
+          "concurrency",
+          "engines"
         ]
       },
       "Slot": {

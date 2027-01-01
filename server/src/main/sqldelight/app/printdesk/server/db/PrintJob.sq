@@ -51,6 +51,13 @@ CREATE TABLE print_job_print (
   sent_at INTEGER,
   started_at INTEGER,
   finished_at INTEGER,
+  -- Whose it is to slice, a SliceOn.
+  slice_on TEXT NOT NULL DEFAULT 'DESKTOP',
+  -- When it was last asked to be sliced anew: the server uses no slice made before that.
+  slice_afresh_at INTEGER,
+  -- Whether a person said then that it can weigh what it will, and whether it failed for its weight.
+  slice_any_weight INTEGER NOT NULL DEFAULT 0,
+  too_light INTEGER NOT NULL DEFAULT 0,
   UNIQUE (print_job_id, number)
 );
 
@@ -70,8 +77,8 @@ INSERT INTO print_job (id, code, project_id, version_id, name, note, order_ref, 
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 insertPrint:
-INSERT INTO print_job_print (id, print_job_id, number, code, plate_id, copy, printer_id, printer_name, machine_id, machine_name, status, status_source)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO print_job_print (id, print_job_id, number, code, plate_id, copy, printer_id, printer_name, machine_id, machine_name, status, status_source, slice_on)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 printJobById:
 SELECT print_job.*, project.name AS project_name, project_version.number AS version_number
@@ -99,16 +106,35 @@ SELECT
   print_job_print.*,
   job.name AS plate_name,
   printer.name AS printer_name_now,
-  machine.name AS machine_name_now
+  machine.name AS machine_name_now,
+  sliced_file.size_bytes AS file_size,
+  sliced_file.md5 AS file_md5
 FROM print_job_print
 JOIN job ON job.id = print_job_print.plate_id
 LEFT JOIN printer ON printer.id = print_job_print.printer_id
 LEFT JOIN machine ON machine.id = print_job_print.machine_id
+LEFT JOIN sliced_file ON sliced_file.fingerprint = print_job_print.fingerprint
 WHERE print_job_print.print_job_id = ?
 ORDER BY print_job_print.number;
 
 printByCode:
 SELECT id, print_job_id FROM print_job_print WHERE code = ?;
+
+-- What the server has to slice, the longest waiting first. Being the database, it is still there after a restart.
+printsForServer:
+SELECT print_job_print.id, print_job_print.print_job_id, print_job_print.plate_id, print_job_print.printer_id, print_job_print.slice_afresh_at, print_job_print.slice_any_weight
+FROM print_job_print
+JOIN print_job ON print_job.id = print_job_print.print_job_id
+WHERE print_job_print.status = 'SLICING' AND print_job_print.slice_on = 'SERVER'
+ORDER BY print_job.created_at, print_job.id, print_job_print.number;
+
+sliceAfresh:
+UPDATE print_job_print SET slice_afresh_at = ?, slice_any_weight = ? WHERE id = ?;
+
+fingerprintsOfProject:
+SELECT DISTINCT print_job_print.fingerprint FROM print_job_print
+JOIN print_job ON print_job.id = print_job_print.print_job_id
+WHERE print_job.project_id = ? AND print_job_print.fingerprint IS NOT NULL;
 
 printsSeenPrintingOn:
 SELECT id, print_job_id FROM print_job_print WHERE status = 'PRINTING' AND status_source = 'MACHINE' AND machine_id = ?;
@@ -124,7 +150,7 @@ UPDATE print_job_print SET
   printer_id = ?, printer_name = ?, machine_id = ?, machine_name = ?,
   status = ?, status_source = ?, progress = ?, message = ?,
   seconds = ?, grams = ?, filament_grams_json = ?, fingerprint = ?, sliced_on = ?,
-  sent_at = ?, started_at = ?, finished_at = ?
+  sent_at = ?, started_at = ?, finished_at = ?, slice_on = ?, too_light = ?
 WHERE id = ?;
 
 deletePrintsOf:

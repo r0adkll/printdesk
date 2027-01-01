@@ -1,6 +1,7 @@
 package app.printdesk.desktop
 
 import app.printdesk.engine.SlicerEngine
+import app.printdesk.engine.sha256
 import app.printdesk.model.JobSeam
 import app.printdesk.model.PresetRef
 import java.io.File
@@ -38,9 +39,6 @@ fun clearSlices(workRoot: File, keep: Collection<File> = emptyList()): SliceUsag
 internal fun forgetSlice(dir: File) {
   File(dir, RECORD).delete()
 }
-
-internal fun sha256(text: String): String =
-  java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
 
 /** What an earlier slice came to. */
 data class SliceNumbers(val seconds: Long, val grams: Double)

@@ -6,7 +6,8 @@ import app.printdesk.engine.SlicerEngines
 import app.printdesk.engine.fingerprintOf
 import app.printdesk.engine.requireIntact
 import app.printdesk.engine.requireWeight
-import app.printdesk.model.AdjustmentOutcome
+import app.printdesk.engine.sliceKey
+import app.printdesk.engine.weighing
 import app.printdesk.model.Colorway
 import app.printdesk.model.JobPackage
 import app.printdesk.model.Project
@@ -165,14 +166,14 @@ class Dispatcher(
   fun slice(pkg: JobPackage, inputs: String? = null, onProgress: (String) -> Unit = {}): SlicedJob {
     // Keyed by the job file's hash, so the same job with the same colours reuses its folder.
     val dir = File(workRoot, "${pkg.file.take(16)}-${pkg.printer.id.take(8)}")
-    val key = keyOf(pkg)
+    val key = pkg.sliceKey(slicers[pkg.engine])
     earlier(dir, key, pkg)?.let { found ->
       onProgress("Reusing the earlier slice of ${pkg.jobName}…")
       return found
     }
     onProgress("Slicing ${pkg.jobName} for ${pkg.printer.name}…")
     val slicer = slicers[pkg.engine]
-    val weighing = weighingOf(pkg)
+    val weighing = pkg.weighing()
     val before = earlierWeight(workRoot, weighing)
     // Forgotten first, so a slice that fails halfway leaves nothing that looks finished.
     forgetSlice(dir)
@@ -183,20 +184,6 @@ class Dispatcher(
       it.file.setReadOnly()
     }
   }
-
-  /**
-   * Everything the sliced result depends on, as one hash: the job file, the plate, the printer,
-   * every preset with its version, what adjustments set over them, the colours and their order, and
-   * the slicer itself. An adjustment that sets nothing leaves the key as it is. The server
-   * gives a changed preset a new version, so tuning a preset changes the key.
-   */
-  private fun keyOf(pkg: JobPackage): String {
-    return sha256(Json.encodeToString(JobPackage.serializer(), pkg.copy(warnings = emptyList(), adjustments = pkg.adjustments.filter { it.outcome == AdjustmentOutcome.APPLIED })) + "\n" + slicers[pkg.engine].identity)
-  }
-
-  /** What slices have to have in common for their weights to be worth comparing: all but the colors and the slicer's own version. */
-  private fun weighingOf(pkg: JobPackage): String =
-    sha256((listOf(pkg.jobId, pkg.printer.id, pkg.engine, pkg.process) + pkg.filaments.sortedBy { it.position }.map { it.preset }).joinToString("\n"))
 
   /** The slice made earlier for exactly this key, if its record is there and its file is still as it was sliced. */
   private fun earlier(dir: File, key: String, pkg: JobPackage): SlicedJob? {

@@ -16,7 +16,7 @@ import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.MacSlicers
 import app.printdesk.desktop.SlicerNotFound
 import app.printdesk.desktop.orcaSync
-import app.printdesk.desktop.slicerEngines
+import app.printdesk.engine.slicerEngines
 import app.printdesk.engine.SliceFailed
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.model.SlicerId

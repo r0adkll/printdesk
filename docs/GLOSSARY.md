@@ -42,6 +42,8 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
 - **Plate template**: the stored form of a plate: a 3mf holding geometry,
   arrangement and per-object overrides, with all printer, process and filament
   settings removed.
+- **Sliced on the server**, **sliced here**: who slices a print, the server or
+  the computer with the desktop app. A print is always one of the two's (D115).
 - **Slicer engine**: the thing that turns a plate template plus presets into a
   sliced file. Each is one slicer's command line behind the same interface, and
   a job package says which it is for (D113). There are two: Bambu Studio and

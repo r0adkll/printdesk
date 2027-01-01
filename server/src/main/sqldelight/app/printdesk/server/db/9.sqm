@@ -1,0 +1,23 @@
+-- The server can slice (D115). Who slices a print is kept with it; those there are were a desktop's.
+ALTER TABLE print_job_print ADD COLUMN slice_on TEXT NOT NULL DEFAULT 'DESKTOP';
+ALTER TABLE print_job_print ADD COLUMN slice_afresh_at INTEGER;
+ALTER TABLE print_job_print ADD COLUMN slice_any_weight INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE print_job_print ADD COLUMN too_light INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE sliced_file (
+  fingerprint TEXT NOT NULL PRIMARY KEY,
+  size_bytes INTEGER NOT NULL,
+  md5 TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  slice_key TEXT,
+  weighing TEXT,
+  grams REAL,
+  record_json TEXT
+);
+
+CREATE INDEX sliced_file_by_key ON sliced_file(slice_key);
+
+CREATE TABLE server_setting (
+  key TEXT NOT NULL PRIMARY KEY,
+  value TEXT NOT NULL
+);

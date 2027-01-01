@@ -48,8 +48,11 @@ import app.printdesk.model.SavePrintMachine
 import app.printdesk.model.SavePrintStatus
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
+import app.printdesk.model.SaveSlicing
 import app.printdesk.model.SavedPreset
 import app.printdesk.model.SignInOptions
+import app.printdesk.model.SliceRecord
+import app.printdesk.model.Slicing
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineNotRead
 import app.printdesk.status.MachineStatus
@@ -197,11 +200,17 @@ object OpenApi {
     Operation("PUT", "$PRINT/machine", "Give a print another machine or printer before it is sent; for another printer it is sliced again", SavePrintMachine.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
     Operation("PUT", "$PRINT/slice", "Report that a print was sliced, which makes it ready", ReportSlice.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to "$NOT_NOW, or it is now for another printer")),
     Operation("PUT", "$PRINT/slice-failure", "Report that a print could not be sliced", ReportSliceFailure.serializer(), PrintJob.serializer(), alsoAnswers = mapOf(409 to "$NOT_NOW, or it is now for another printer")),
-    Operation("POST", "$PRINT/reslice", "Ask for a ready or failed print to be sliced again", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
+    Operation("POST", "$PRINT/reslice", "Ask for a print that is ready, failed or over to be sliced again, on the server or a desktop (the default); one that is waiting to be sliced changes hands. With anyWeight=true the server takes it even if it is far lighter than an earlier slice", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW, 422 to "on is neither 'server' nor 'desktop'"), optionalQuery = listOf("on", "anyWeight")),
+    Operation("GET", "$PRINT/slice", "What a sliced print's file was made from, for the check before sending", response = SliceRecord.serializer(), alsoAnswers = mapOf(422 to "The file came from a desktop, and what its job was made with is gone")),
+    Operation("GET", "$PRINT/sliced", "A print's sliced file, named for the print. Not there when it was sliced elsewhere, or its job was over 30 days ago", binaryResponse = true),
+    Operation("PUT", "$PRINT/sliced", "Send the file a desktop sliced a print to, after its report", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to "The print is not sliced", 422 to "The file is not the one that was reported, or is too large"), binaryBody = true),
     Operation("POST", "$PRINT/sent", "Report that a ready print was sent, or sent again", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
     Operation("PUT", "$PRINT/status", "Set a print's status by hand, whatever it was", SavePrintStatus.serializer(), PrintJob.serializer()),
 
     Operation("GET", "$P/live", "Listen for changes over a WebSocket. Each text frame the server sends is one LiveMessage; see docs/LIVE.md", response = LiveMessage.serializer(), status = 101, alsoAnswers = mapOf(403 to "A browser session used from a page that is not this server's own")),
+
+    Operation("GET", "$P/slicing", "Whether the server slices, how many plates at once, and the slicers it has", response = Slicing.serializer()),
+    Operation("PUT", "$P/slicing", "Switch the server's slicing on or off, and say how many plates it slices at once, from 1 to 4", SaveSlicing.serializer(), Slicing.serializer()),
 
     Operation("GET", "$P/files/{hash}", "A stored file by its content hash", binaryResponse = true),
   )

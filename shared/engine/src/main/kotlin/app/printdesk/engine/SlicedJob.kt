@@ -32,6 +32,17 @@ class SliceChanged(message: String) : Exception(message)
 /** [name] with only what every program along the way takes in a file's name. */
 fun safeFileName(name: String): String = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim()
 
+/**
+ * What a print's file is called (D107). A machine reports the name of the file it prints, so the
+ * print's code is at the end, whole, whatever has to be cut from the names before it.
+ */
+fun printFileName(project: String, plate: String, code: String): String {
+  fun clean(text: String, most: Int) = safeFileName(text).take(most).trim().ifEmpty { "print" }
+  return "${clean(project, 60)} - ${clean(plate, 40)} $code$SLICED_SUFFIX"
+}
+
+const val SLICED_SUFFIX = ".gcode.3mf"
+
 /** A hash of a file's bytes, or nothing when there is no such file. */
 fun fingerprintOf(file: File): String {
   if (!file.isFile) return ""

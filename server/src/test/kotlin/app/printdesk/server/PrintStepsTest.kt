@@ -11,6 +11,7 @@ import app.printdesk.model.PrintStatus.PRINTING
 import app.printdesk.model.PrintStatus.READY
 import app.printdesk.model.PrintStatus.SENT
 import app.printdesk.model.PrintStatus.SLICING
+import app.printdesk.model.SliceOn
 import app.printdesk.model.StatusSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,7 +42,8 @@ class PrintStepsTest {
   fun `each step is allowed only from some statuses, and setting one by hand from all`() {
     allowedOnlyFrom(SLICING) { it.sliced("p1s", slice) }
     allowedOnlyFrom(SLICING) { it.sliceFailed("p1s", "no") }
-    allowedOnlyFrom(READY, FAILED) { it.sliceAgain() }
+    allowedOnlyFrom(READY, FAILED, DONE, CANCELLED) { it.sliceAgain() }
+    allowedOnlyFrom(READY, FAILED, DONE, CANCELLED, SLICING) { it.sliceAgain(SliceOn.SERVER) }
     allowedOnlyFrom(READY, SENT) { it.sent(99) }
     allowedOnlyFrom(SLICING, READY, FAILED) { it.movedTo(other) }
     for (from in PrintStatus.entries) for (to in PrintStatus.entries) {
@@ -73,6 +75,17 @@ class PrintStepsTest {
     assertFailsWith<PrintNotReadyException> { moved.sliced("p1s", slice) }
     assertFailsWith<PrintNotReadyException> { moved.sliceFailed("p1s", "no") }
     assertEquals(READY, moved.sliced("p2s", slice).status)
+  }
+
+  @Test
+  fun `the server's slice counts only while the print is its own to slice, and a desktop's always does`() {
+    val waiting = print(SLICING).copy(sliceOn = SliceOn.SERVER)
+
+    assertEquals(listOf(READY, SliceOn.SERVER), waiting.sliced("p1s", slice, SliceOn.SERVER).let { listOf(it.status, it.sliceOn) })
+    assertEquals(listOf(READY, SliceOn.DESKTOP), waiting.sliced("p1s", slice).let { listOf(it.status, it.sliceOn) })
+    val taken = waiting.sliceAgain(SliceOn.DESKTOP)
+    assertFailsWith<PrintNotReadyException> { taken.sliced("p1s", slice, SliceOn.SERVER) }
+    assertFailsWith<PrintNotReadyException> { taken.sliceFailed("p1s", "no", SliceOn.SERVER) }
   }
 
   @Test

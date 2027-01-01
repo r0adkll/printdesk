@@ -203,6 +203,7 @@ object Notices {
     settings("POST /(?:printers|materials|colors|recipes|presets)"),
     settings("(?:PUT|DELETE) /(?:printers|materials|colors|recipes)/*"),
     settings("POST /catalog/lines/*/colors"),
+    settings("PUT /slicing"),
   )
 
   /** Empty for a request that changes nothing anyone else is shown, and for jobs: [PrintJobs] tells of those itself. */

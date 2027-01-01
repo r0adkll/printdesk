@@ -20,7 +20,7 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   a folder) -> sliced file + time and grams`. `SlicerEngines` finds the one a
   package is for. Implemented by the command lines of Bambu Studio and
   OrcaSlicer [D114], run on the
-  desktop [D13]. It knows no operating system: a `SlicerLocator` says where
+  server, or on the desktop when that cannot [D115]. It knows no operating system: a `SlicerLocator` says where
   slicers are. What the server puts in the job file for a slicer is behind
   `JobFileBuilder`.
 - **Dispatch driver** [D12]: `dispatch(sliced file, printer, slot mapping,
@@ -74,8 +74,9 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
 - `PrintJob` is the glossary's job, and `Job` a plate, until the older name is
   changed in code [D105]. Names of a deleted printer, machine or colorway stay
   on the jobs that used them.
-- Files (plate templates, sliced files, preview layers, imported originals) are
-  stored once by content hash [D17].
+- Files (plate templates, preview layers, imported originals) are
+  stored once by content hash [D17]. Sliced files are too, in a store of their
+  own that deletes them again [D115].
 - A sliced file's cache key is the hash of plate template + flattened presets
   + what adjustments set [D112] + colors + purge matrix + engine version [D13].
 
@@ -104,7 +105,9 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
    corners [D103]), the presets to load, and what adjustments set over them
    [D112]. It reuses an earlier slice of
    exactly the same [D70] or runs the slicer engine, gives the print its own
-   named file, and reports the numbers. The file stays on that computer [D13].
+   named file, and reports the numbers. A print that is the server's to slice
+   goes the same way in the server, which keeps the file until 30 days after
+   the job is over [D115].
 4. Send opens the check of what has to be loaded, beside what the machine says
    it has [D90, D97].
 5. The dispatch driver for that printer sends the file: today, Bambu Connect

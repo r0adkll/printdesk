@@ -1,6 +1,7 @@
 package app.printdesk.desktop
 
 import app.printdesk.engine.SlicerInstall
+import app.printdesk.engine.slicerEngines
 import app.printdesk.model.SlicerId
 import java.io.File
 import kotlin.test.Test

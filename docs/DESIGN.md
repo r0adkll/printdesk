@@ -1682,3 +1682,45 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     has been printed yet through Bambu Connect.
   - On the insert that led to this, in TPU on a P1S: OrcaSlicer 29059 s and
     103.72 g; Bambu Studio with the adjustment 29642 s and 104.88 g.
+- **D115. The server slices, and keeps what it sliced for a while**
+  (2027-01-01). Supersedes D105's "sliced files stay on the computer that
+  sliced them", and does what D13 left for later.
+  - Each print says whose it is to slice, the server's or a desktop's
+    (`sliceOn`), and only that one begins. The server is asked first; a
+    desktop is for when the server cannot: it lacks the slicer, slicing there
+    is switched off, or it failed. A print goes to a desktop because a person
+    says so ("Slice here"), never by itself: a plate that quietly slices on
+    another computer hides that the server is set up wrong.
+  - A job made without saying is a desktop's. Only desktop apps from before
+    this leave it out, and they slice what they make. If such an app slices a
+    print that is the server's, its result is taken and the print becomes a
+    desktop's. The other way round, a server's result counts only while the
+    print is still the server's, waiting, and for the same printer.
+  - The queue is the database: prints that are slicing and the server's, the
+    longest waiting first. So nothing is lost in a restart, and a print that is
+    moved, taken over or deleted is simply no longer in it, upon which its
+    slicer is stopped. Copies of a plate for one printer share a slice, and
+    fail together. One plate is sliced at a time unless the setting says more,
+    up to four: a slicer can need 1 GB, and uses every core by itself.
+  - A slicer runs in a process group of its own, which is killed whole, since
+    it is started through the display it draws on. It gets none of the server's
+    environment, where the secrets are, no network where the system lets the
+    server take that away, a time limit, and a folder that is deleted after.
+  - An earlier slice of exactly the same is used again, as on the desktop
+    (D70), except by a print that was asked to be sliced again since. A slice
+    far lighter than an earlier one of the same plate is refused, also when it
+    is asked for again. The print says so (`tooLight`), and a person can accept
+    the lower weight, which holds for that one request.
+  - Sliced files are stored by content hash in `sliced/`, apart from the files
+    of D17, because they are large and are deleted: with the last job that has
+    them, or 30 days after all prints of their jobs are done or cancelled. The
+    print keeps its numbers, shows that the file is gone, and can be sliced
+    again. Size and MD5 are kept with each, for sending from the server later:
+    a printer is told a file's MD5 before it takes it.
+  - A desktop that slices a print sends its file to the server afterwards, which
+    takes it only if it has the hash that was reported.
+  - A server slice has the status source `DESKTOP`, like everything Printdesk
+    does itself. Another word would stop apps that do not know it.
+  - Whether the server slices, and how many at once, is set while it runs
+    (`/api/v1/slicing`), which also lists the slicers it found, by release.
+    Schema 10 (`9.sqm`).

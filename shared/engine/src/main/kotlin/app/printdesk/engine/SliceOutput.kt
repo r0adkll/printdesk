@@ -133,13 +133,13 @@ internal fun disagreement(output: SliceOutput, report: SliceReport?): String? {
 /** How much lighter than an earlier slice of the same plate, with the same presets, a slice can be. Colors change how much is purged, so it is a lot. */
 private const val LEAST_OF_EARLIER = 1.0 / 3
 
-/** Refuses a slice that weighs far less than [earlier], a slice of the same plate with the same presets, in whatever colors. */
-fun requireWeight(sliced: SlicedJob, earlier: Double?) {
+/** Refuses a slice that weighs far less than [earlier], a slice of the same plate with the same presets, in whatever colors. [ifRight] is what to do when it is right after all. */
+fun requireWeight(sliced: SlicedJob, earlier: Double?, ifRight: String = "clear the old slices and slice it again") {
   val grams = sliced.grams.sum()
   if (earlier != null && grams < earlier * LEAST_OF_EARLIER) {
-    throw SliceFailed(
+    throw SliceTooLight(
       "${sliced.job.jobName} was sliced for ${sliced.job.printer.name} at ${grams.toInt()} g, where an earlier slice with the same presets took ${earlier.toInt()} g. " +
-        "Something is probably missing from it. If it is right, clear the old slices and slice it again.",
+        "Something is probably missing from it. If it is right, $ifRight.",
     )
   }
 }

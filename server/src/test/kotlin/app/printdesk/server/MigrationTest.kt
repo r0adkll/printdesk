@@ -19,7 +19,9 @@ import app.printdesk.model.SaveOptions
 import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
+import app.printdesk.model.SaveSlicing
 import app.printdesk.model.SeamCorner
+import app.printdesk.model.SliceOn
 import app.printdesk.model.SlicerId
 import app.printdesk.model.SlotChoice
 import app.printdesk.status.SaveMachine
@@ -59,6 +61,7 @@ class MigrationTest {
 
   /** What there was before a printer could have presets for more than one slicer. */
   private fun Statement.backToOneSlicer() {
+    backToDesktopSlicing()
     executeUpdate("ALTER TABLE printer ADD COLUMN machine_preset TEXT REFERENCES preset(id)")
     executeUpdate("UPDATE printer SET machine_preset = (SELECT preset_id FROM printer_preset WHERE printer_id = printer.id AND flavor = 'bambu')")
     executeUpdate("DROP TABLE printer_preset")
@@ -70,6 +73,13 @@ class MigrationTest {
     }
     executeUpdate("ALTER TABLE recipe DROP COLUMN engine")
     executeUpdate("ALTER TABLE print_job DROP COLUMN engines_json")
+  }
+
+  /** What there was before the server could slice. */
+  private fun Statement.backToDesktopSlicing() {
+    executeUpdate("ALTER TABLE print_job_print DROP COLUMN slice_on")
+    for (column in listOf("slice_afresh_at", "slice_any_weight", "too_light")) executeUpdate("ALTER TABLE print_job_print DROP COLUMN $column")
+    for (table in listOf("sliced_file", "server_setting")) executeUpdate("DROP TABLE $table")
   }
 
   /** The tables of jobs, which every database older than them lacks. */
@@ -360,6 +370,40 @@ class MigrationTest {
         assertEquals(p1s.copy(enginePresets = orca), settings.savePrinter(p1s.id, SavePrinter("P1S", "Bambu Lab P1S", p1s.machinePreset, orca)))
         val process = mapOf(SlicerId.ORCA to mapOf(p1s.id to preset(upgraded, PresetKind.PROCESS, "orca")))
         assertEquals(recipe.copy(engine = SlicerId.ORCA, enginePresets = process), settings.saveRecipe(recipe.id, SaveRecipe("Case", recipe.presets, SlicerId.ORCA, process)))
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `prints from before the server could slice stay a desktop's, and can then be handed to the server`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val project = before.projects.confirm(before.imports.create("a.3mf", BareMeshUpload.bytes).id, ConfirmImport("Thing", listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
+      val color = before.options.createColor(SaveColor("Black", "#000000"))
+      before.options.saveOptions(project, SaveOptions(listOf(ProjectOption("Main", OptionKind.COLOR, slot = "Main", allowedColors = listOf(color.id), defaultColor = color.id))))
+      val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+      val job = before.printJobs.create(CreatePrintJob(project.id, "First", 2, listOf(PlateCopies("Plate", listOf(CopiesOn(2, printerId = p1s.id))))))
+      val sliced = before.printJobs.reportSlice(job.id, job.prints[0].id, ReportSlice(p1s.id, PrintSlice(60, 1.5, listOf(1.5), "a".repeat(64), "desk")))!!
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.backToDesktopSlicing()
+          it.executeUpdate("PRAGMA user_version = 9")
+        }
+      }
+
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        assertEquals(sliced, upgraded.printJobs.get(job.id))
+        assertEquals(emptyList(), upgraded.printJobs.forServer())
+        upgraded.printJobs.sliceAgain(job.id, job.prints[1].id, SliceOn.SERVER)
+        assertEquals(listOf(job.prints[1].id), upgraded.printJobs.forServer().map { it.printId })
+        assertEquals(1, upgraded.slicing.save(SaveSlicing(true, 1)).concurrency)
       } finally {
         upgraded.close()
       }

@@ -1,5 +1,7 @@
 package app.printdesk.server
 
+import app.printdesk.engine.SlicerEngines
+import app.printdesk.model.SaveSlicing
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.plugins.defaultRequest
@@ -10,7 +12,9 @@ import java.nio.file.Files
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -44,12 +48,19 @@ fun withServer(
   /** Given, every machine is watched from the start. */
   watch: WatchTiming? = null,
   live: LiveHub = LiveHub(clock),
+  /** Given, the server slices with these from the start (D115). */
+  slicers: SlicerEngines? = null,
   block: suspend TestServer.() -> Unit,
 ) {
   val dir = Files.createTempDirectory("printdesk-test").toFile()
-  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers, watch ?: WatchTiming(), live)
+  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers, watch ?: WatchTiming(), live, slicers)
+  val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   try {
     if (watch != null) graph.machines.startWatching()
+    if (slicers != null) {
+      graph.slicing.save(SaveSlicing(enabled = true, concurrency = 1))
+      graph.slicing.start(background)
+    }
     val secret = graph.tokens.create("test").secret
     testApplication {
       application { printdesk(graph) }
