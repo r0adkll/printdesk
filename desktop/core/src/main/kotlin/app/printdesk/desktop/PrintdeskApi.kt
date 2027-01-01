@@ -41,6 +41,9 @@ import app.printdesk.model.SavePreset
 import app.printdesk.model.SavePrinter
 import app.printdesk.model.SaveRecipe
 import app.printdesk.model.SavedPreset
+import app.printdesk.model.SliceOn
+import app.printdesk.model.SliceRecord
+import app.printdesk.model.Slicing
 import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Project
 import app.printdesk.model.Resolution
@@ -52,6 +55,7 @@ import app.printdesk.status.MachineTest
 import app.printdesk.status.Machines
 import app.printdesk.status.SaveMachine
 import app.printdesk.status.TestMachine
+import java.io.File
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -158,7 +162,24 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
     send("/jobs/$jobId/prints/$printId/slice", ReportSlice.serializer(), report, PrintJob.serializer(), put = true)
   override fun reportSliceFailure(jobId: String, printId: String, report: ReportSliceFailure) =
     send("/jobs/$jobId/prints/$printId/slice-failure", ReportSliceFailure.serializer(), report, PrintJob.serializer(), put = true)
-  override fun reslicePrint(jobId: String, printId: String) = postNothing("/jobs/$jobId/prints/$printId/reslice")
+  // Said only when it is the server, which one too old to slice is never asked to.
+  override fun reslicePrint(jobId: String, printId: String, on: SliceOn, anyWeight: Boolean) =
+    postNothing("/jobs/$jobId/prints/$printId/reslice" + query("on" to "server".takeIf { on == SliceOn.SERVER }, "anyWeight" to "true".takeIf { anyWeight }))
+  override fun slicing(): Slicing? = try {
+    get("/slicing", Slicing.serializer())
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) null else throw e
+  }
+  override fun sliceRecord(jobId: String, printId: String) = get("/jobs/$jobId/prints/$printId/slice", SliceRecord.serializer())
+  override fun downloadSliced(jobId: String, printId: String, into: File) {
+    // A refusal is an answer of its own, which is not to end up in the file.
+    send(request("/jobs/$jobId/prints/$printId/sliced", FILE_WAIT).GET().build()) { answer ->
+      if (answer.statusCode() in 200..299) HttpResponse.BodySubscribers.mapping(HttpResponse.BodySubscribers.ofFile(into.toPath())) { "" } else HttpResponse.BodySubscribers.ofString(Charsets.UTF_8)
+    }
+  }
+  override fun uploadSliced(jobId: String, printId: String, file: File) {
+    send(request("/jobs/$jobId/prints/$printId/sliced", FILE_WAIT).header("Content-Type", "application/octet-stream").PUT(HttpRequest.BodyPublishers.ofFile(file.toPath())).build(), HttpResponse.BodyHandlers.ofString())
+  }
   override fun markPrintSent(jobId: String, printId: String) = postNothing("/jobs/$jobId/prints/$printId/sent")
   override fun savePrintStatus(jobId: String, printId: String, status: PrintStatus) =
     send("/jobs/$jobId/prints/$printId/status", SavePrintStatus.serializer(), SavePrintStatus(status), PrintJob.serializer(), put = true)
@@ -229,6 +250,11 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   }
 
   private fun request(path: String, wait: Duration = Duration.ofSeconds(60)) = HttpRequest.newBuilder(URI.create(base + path)).timeout(wait).header("Authorization", "Bearer $token")
+
+  private companion object {
+    /** A sliced file can be a hundred MB and more. */
+    val FILE_WAIT: Duration = Duration.ofMinutes(10)
+  }
 
   private fun <T> get(path: String, serializer: KSerializer<T>): T =
     json.decodeFromString(serializer, send(request(path).GET().build(), HttpResponse.BodyHandlers.ofString()))

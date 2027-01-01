@@ -132,6 +132,7 @@ class Live(private val services: Services) {
     News.Projects -> services.listProjects().also { projects++ }
     News.Settings -> {
       services.relearnMachines()
+      services.jobs.learnSlicing()
       settings++
       true
     }

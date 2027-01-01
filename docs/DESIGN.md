@@ -1732,3 +1732,10 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     OrcaSlicer. Both are AGPL-3.0, like Printdesk; `THIRD_PARTY.md`, also in
     the image, names the exact source. CI has the built image slice a made-up
     model with each and looks for G-code and a picture.
+  - The desktop app asks the server to slice every job it makes, unless the
+    server is too old to. A file is fetched when it is to be sent, checked
+    against its hash, and kept like one sliced there; the other copies of a plate
+    take it from the first. Re-slice goes to the server where it can slice the
+    print, and stays on the computer otherwise. The web app can re-slice,
+    download a sliced file, and set how the server slices. Slicing there is on
+    unless switched off.

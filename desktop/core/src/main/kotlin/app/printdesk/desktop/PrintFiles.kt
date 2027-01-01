@@ -3,12 +3,14 @@ package app.printdesk.desktop
 import app.printdesk.engine.SLICED_SUFFIX
 import app.printdesk.engine.SliceChanged
 import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.isIntact
 import app.printdesk.engine.printFileName
 import app.printdesk.engine.requireIntact
 import app.printdesk.engine.sha256
 import app.printdesk.model.JobPackage
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
+import app.printdesk.model.SliceRecord
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -71,7 +73,33 @@ class PrintFiles(private val workRoot: File, server: String) {
    * Gives a print its own file, named for it. A copy and not a link, so that a program that writes
    * over one spoils no other copy's. Throws [SliceChanged] when the copy is not the slice.
    */
-  fun add(job: PrintJob, print: JobPrint, sliced: SlicedJob): SlicedJob {
+  fun add(job: PrintJob, print: JobPrint, sliced: SlicedJob): SlicedJob = add(job, print, sliced, sliced.file.parentFile.name)
+
+  /**
+   * Gives a print its own file of the slice the server has of it (D115). One that another copy of the
+   * plate has here is used when it is still whole; otherwise it is fetched with [download], which
+   * writes to the file it is given, and [record] says what it was made from.
+   */
+  fun fetch(job: PrintJob, print: JobPrint, record: () -> SliceRecord, download: (File) -> Unit): SlicedJob {
+    val slice = print.slice ?: throw IllegalStateException("${print.plateName} is not sliced")
+    synchronized(this) { index.files.values.filter { it.fingerprint == slice.fingerprint && it.name != index.files[print.code]?.name } }.forEach { entry ->
+      val there = SlicedJob(entry.job, File(folder, entry.name), entry.seconds, entry.grams, entry.rearranged, reused = true, fingerprint = entry.fingerprint)
+      if (there.file.isFile && there.isIntact()) return add(job, print, there, entry.source)
+    }
+    val incoming = File(workRoot, INCOMING).apply { mkdirs() }
+    val file = File.createTempFile("slice", SLICED_SUFFIX, incoming)
+    try {
+      download(file)
+      val from = record()
+      val sliced = SlicedJob(from.job, file, slice.seconds, slice.filamentGrams, from.rearranged, reused = false, fingerprint = slice.fingerprint)
+      if (!sliced.isIntact()) throw IOException("The sliced file of ${print.plateName} did not arrive whole. Try again.")
+      return add(job, print, sliced, INCOMING)
+    } finally {
+      file.delete()
+    }
+  }
+
+  private fun add(job: PrintJob, print: JobPrint, sliced: SlicedJob, source: String): SlicedJob {
     folder.mkdirs()
     synchronized(this) { index.files[print.code] }?.let { File(folder, it.name).delete() }
     val named = File(folder, printFileName(job.projectName, print.plateName, print.code))
@@ -81,7 +109,7 @@ class PrintFiles(private val workRoot: File, server: String) {
     named.setReadOnly()
     val made = sliced.copy(file = named)
     made.requireIntact()
-    val entry = Entry(job.id, named.name, sliced.fingerprint, sliced.file.parentFile.name, sliced.job, sliced.printSeconds, sliced.grams, sliced.rearranged)
+    val entry = Entry(job.id, named.name, sliced.fingerprint, source, sliced.job, sliced.printSeconds, sliced.grams, sliced.rearranged)
     synchronized(this) { save(index.copy(files = index.files + (print.code to entry))) }
     return made
   }
@@ -131,5 +159,8 @@ class PrintFiles(private val workRoot: File, server: String) {
     return used.map { File(File(workRoot, it.source), it.name) } to folder.listFiles().orEmpty().filter { it.name.endsWith(SLICED_SUFFIX) && it.name !in names }
   }
 }
+
+/** Where files from the server arrive, under the work folder. */
+private const val INCOMING = "incoming"
 
 private operator fun SliceUsage.plus(other: SliceUsage) = SliceUsage(folders + other.folders, bytes + other.bytes)

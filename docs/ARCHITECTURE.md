@@ -100,17 +100,18 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
    presets [D34]. What is missing is said there.
 2. The server stores the job and its prints, one for each copy of each plate,
    with their codes [D105]. Every print starts as slicing.
-3. The desktop's worker asks for each print's package: the job file built for
+3. The server's worker makes each print's package, or the desktop's asks for it
+   when the print is a desktop's to slice [D115]: the job file built for
    the job's version and colors (template + colors + slot mapping + seam
    corners [D103]), the presets to load, and what adjustments set over them
    [D112]. It reuses an earlier slice of
    exactly the same [D70] or runs the slicer engine, gives the print its own
-   named file, and reports the numbers. A print that is the server's to slice
-   goes the same way in the server, which keeps the file until 30 days after
-   the job is over [D115].
+   named file, and reports the numbers. The server keeps the file until 30 days
+   after the job is over; a desktop sends it the ones it sliced.
 4. Send opens the check of what has to be loaded, beside what the machine says
    it has [D90, D97].
-5. The dispatch driver for that printer sends the file: today, Bambu Connect
+5. The desktop fetches the file from the server if it is not there yet, and the
+   dispatch driver for that printer sends it: today, Bambu Connect
    opens with it, and the printer and slots are chosen there [D12]. The desktop
    then tells the server that the print was sent.
 6. The server finds the print by its code in what the machine says it prints,

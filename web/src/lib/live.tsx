@@ -18,7 +18,7 @@ export const useLive = () => useContext(LiveContext);
 
 /** The first words of the keys of every query the connection tells of. */
 const LIVE_KEYS = ["jobs", "projects", "project", "machines", "machine-status", "printers", "presets", "materials", "colors", "recipes", "catalog", "catalog-line"];
-const SETTINGS_KEYS = ["printers", "presets", "materials", "colors", "recipes", "catalog-line", "project", "jobs"];
+const SETTINGS_KEYS = ["printers", "presets", "materials", "colors", "recipes", "catalog-line", "project", "jobs", "slicing"];
 
 const FIRST_WAIT_MS = 1_000;
 const LONGEST_WAIT_MS = 60_000;

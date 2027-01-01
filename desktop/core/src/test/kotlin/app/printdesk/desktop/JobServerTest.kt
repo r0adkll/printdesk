@@ -9,6 +9,7 @@ import app.printdesk.model.ReportSlice
 import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.SavePrintJob
 import app.printdesk.model.SavePrintMachine
+import app.printdesk.model.SliceOn
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlin.test.AfterTest
@@ -66,6 +67,30 @@ class JobServerTest {
     )
     assertTrue("\"fingerprint\":\"ab\"" in bodies[6] && "\"slicedOn\":\"here\"" in bodies[6])
     assertTrue("\"status\":\"DONE\"" in bodies.last())
+  }
+
+  @Test
+  fun `sliced files come and go as they are, and a refusal is never taken for one`() {
+    val file = java.io.File.createTempFile("printdesk", ".gcode.3mf")
+    try {
+      answer = "not really gcode"
+      api.downloadSliced("j", "x", file)
+      assertEquals("not really gcode", file.readText())
+      api.uploadSliced("j", "x", file)
+      assertEquals("not really gcode", bodies.last())
+      answer = job
+      api.reslicePrint("j", "x", SliceOn.SERVER, anyWeight = true)
+      assertEquals(listOf("GET /jobs/j/prints/x/sliced", "PUT /jobs/j/prints/x/sliced", "POST /jobs/j/prints/x/reslice?on=server&anyWeight=true"), asked)
+
+      status = 404
+      answer = """{"error":"the server has no sliced file of print PD-7K3F2A-1"}"""
+      assertEquals("the server has no sliced file of print PD-7K3F2A-1", assertFailsWith<ServerRefusal> { api.downloadSliced("j", "x", file) }.message)
+      assertEquals("not really gcode", file.readText())
+      // A server from before it could slice.
+      assertNull(api.slicing())
+    } finally {
+      file.delete()
+    }
   }
 
   @Test

@@ -7,6 +7,8 @@ export type PrintJob = Schemas["PrintJob"];
 export type Adjustment = Schemas["Adjustment"];
 export type JobPrint = Schemas["JobPrint"];
 export type PrintStatus = Schemas["PrintStatus"];
+export type Slicing = Schemas["Slicing"];
+export type SaveSlicing = Schemas["SaveSlicing"];
 export type SavePrintJob = Schemas["SavePrintJob"];
 export type SignInOptions = Schemas["SignInOptions"];
 export type ImportDraft = Schemas["ImportDraft"];
@@ -119,7 +121,7 @@ export const api = {
   deleteProject: (id: string) => json<void>("DELETE", `${v1}/projects/${id}`),
   deleteColorway: (projectId: string, id: string) => json<void>("DELETE", `${v1}/projects/${projectId}/colorways/${id}`),
 
-  // Jobs in the glossary's sense (D105). They are made and sliced in the desktop app.
+  // Jobs in the glossary's sense (D105). They are made in the desktop app, and sliced by the server (D115).
   printJobs: (filter: { active?: boolean; projectId?: string; limit: number; before?: string }) => {
     const query = new URLSearchParams(Object.entries(filter).flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]])));
     return json<PrintJob[]>("GET", `${v1}/jobs?${query}`);
@@ -130,6 +132,16 @@ export const api = {
   savePrintJob: (id: string, details: SavePrintJob) => json<PrintJob>("PUT", `${v1}/jobs/${id}`, details),
   savePrintStatus: (jobId: string, printId: string, status: PrintStatus) =>
     json<PrintJob>("PUT", `${v1}/jobs/${jobId}/prints/${printId}/status`, { status }),
+  /** Has the server slice a print anew. `anyWeight` is a person's word that it may be far lighter than before. */
+  reslicePrint: (jobId: string, printId: string, anyWeight = false) =>
+    json<PrintJob>("POST", `${v1}/jobs/${jobId}/prints/${printId}/reslice?on=server${anyWeight ? "&anyWeight=true" : ""}`),
+  /** A print's sliced file, with the name the server gives it. */
+  slicedFile: async (jobId: string, printId: string) => {
+    const response = await send("GET", `${v1}/jobs/${jobId}/prints/${printId}/sliced`);
+    return { name: /filename="?([^";]+)"?/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? "print.gcode.3mf", file: await response.blob() };
+  },
+  slicing: () => json<Slicing>("GET", `${v1}/slicing`),
+  saveSlicing: (slicing: SaveSlicing) => json<Slicing>("PUT", `${v1}/slicing`, slicing),
   deletePrintJob: (id: string) => json<void>("DELETE", `${v1}/jobs/${id}`),
 
   tokens: () => json<ApiToken[]>("GET", `${v1}/tokens`),

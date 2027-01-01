@@ -42,7 +42,8 @@ At the provider, register a client with the redirect address
 The image has Bambu Studio and OrcaSlicer on x86_64, and OrcaSlicer alone on
 arm64, for which there is no Bambu Studio (D115). `THIRD_PARTY.md` says which
 releases, and where their source is. Whether the server slices, and how many
-plates at once, is set through `/api/v1/slicing`; it is off at first.
+plates at once, is set on the web app's Printers page; it does, one
+at a time, unless told otherwise.
 
 Slicers run as the server's user, without its environment. They also run without
 a network where the container may make a user namespace of its own; most do not

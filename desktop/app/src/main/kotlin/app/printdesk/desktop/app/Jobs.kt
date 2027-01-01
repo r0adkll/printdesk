@@ -28,6 +28,8 @@ import app.printdesk.model.ReportSlice
 import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.SavePrintJob
 import app.printdesk.model.SavePrintMachine
+import app.printdesk.model.SliceOn
+import app.printdesk.model.Slicing
 import app.printdesk.model.isActive
 import app.printdesk.model.machineSettings
 import kotlin.time.Duration.Companion.seconds
@@ -41,7 +43,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** What a print is waiting for while the server has it as being sliced. */
-enum class SlicingHere { Now, Waiting, Elsewhere }
+enum class SlicingHere { Now, Waiting, Elsewhere, OnServer }
 
 /**
  * The server's jobs as last read, and everything the app does with them (D107). Every screen shows
@@ -75,9 +77,16 @@ class Jobs(private val services: Services) {
   var adjustments: List<Adjustment>? by mutableStateOf(null)
     private set
 
+  /** How the server slices (D115). Null when it is too old to, or has not been asked yet. */
+  var slicing: Slicing? by mutableStateOf(null)
+    private set
+  /** The print whose file is on its way from the server. */
+  var fetching: String? by mutableStateOf(null)
+    private set
+
   private val wake = Channel<Unit>(Channel.CONFLATED)
   /** The slicer runs once at a time, also when a connection ended while it ran and another began. */
-  private val slicing = Mutex()
+  private val slicer = Mutex()
   /** What the last slice made, for the copies of the same plate that come after it. */
   private var last: Pair<List<String>, Made>? = null
 
@@ -107,6 +116,8 @@ class Jobs(private val services: Services) {
     sending = null
     working = null
     adjustments = null
+    slicing = null
+    fetching = null
   }
 
   // What there is
@@ -130,8 +141,15 @@ class Jobs(private val services: Services) {
   /** Whether the print was sliced on this computer, its file here or not. */
   fun slicedHere(print: JobPrint): Boolean = print.slice?.slicedOn == services.computer || files?.knew(print) == true
 
+  /** Whether the print's file can be had: it is on this computer, or the server has it. */
+  fun hasFile(print: JobPrint): Boolean = local(print) != null || print.slice?.file != null
+
+  /** Whether the server can slice this print now. */
+  fun serverSlices(print: JobPrint): Boolean = slicing?.let { it.enabled && it.engines.any { has -> has.engine == print.engine } } == true
+
   fun slicingHere(print: JobPrint): SlicingHere {
     filesSeen
+    if (print.sliceOn == SliceOn.SERVER) return SlicingHere.OnServer
     return if (working == print.id) SlicingHere.Now else if (files?.isClaimed(print) == true) SlicingHere.Waiting else SlicingHere.Elsewhere
   }
 
@@ -192,6 +210,19 @@ class Jobs(private val services: Services) {
     if (services.session === session) adjustments = found
   }
 
+  /** Asks again how the server slices. When that fails, what was known stands. */
+  suspend fun learnSlicing() {
+    val session = services.session ?: return
+    val found = try {
+      withContext(services.io) { session.jobs.slicing() }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      return
+    }
+    if (services.session === session) slicing = found
+  }
+
   suspend fun refreshJob(id: String): Boolean = reading { changed(id) }
 
   /** A project was deleted, and its jobs went with it. */
@@ -226,10 +257,12 @@ class Jobs(private val services: Services) {
 
   // Doing
 
-  /** Makes a job, which this computer then slices. Throws what the server answers. */
+  /** Makes a job, which the server then slices, or this computer when the server is too old to (D115). Throws what the server answers. */
   suspend fun create(request: CreatePrintJob): PrintJob {
     val session = services.session ?: throw IllegalStateException("Not connected.")
-    val job = withContext(services.io) { session.jobs.createPrintJob(request).also { files?.claim(it.id, it.prints) } }
+    if (slicing == null) learnSlicing()
+    val asked = if (slicing != null) request.copy(sliceOn = SliceOn.SERVER) else request
+    val job = withContext(services.io) { session.jobs.createPrintJob(asked).also { made -> files?.claim(made.id, made.prints.filter { it.sliceOn == SliceOn.DESKTOP }) } }
     filesSeen++
     put(job)
     return job
@@ -270,9 +303,11 @@ class Jobs(private val services: Services) {
     deleted()
   }
 
-  /** Slices prints anew, whatever is on disk. Copies of a plate still share the one new slice. */
+  /** Has prints sliced anew: by the server where it can, and otherwise here, whatever is on disk. Copies of a plate still share the one new slice. */
   fun reslice(job: PrintJob) = act(job.id) { session ->
-    val prints = job.prints.filter { it.status == PrintStatus.READY || it.status == PrintStatus.FAILED }
+    val (there, prints) = job.prints.filter { it.status == PrintStatus.READY || it.status == PrintStatus.FAILED }.partition(::serverSlices)
+    for (print in there) ask { session.jobs.reslicePrint(job.id, print.id, SliceOn.SERVER) }
+    if (prints.isEmpty()) return@act
     last = null
     withContext(services.io) {
       files?.forgetSlices(prints)
@@ -282,17 +317,26 @@ class Jobs(private val services: Services) {
     for (print in prints) ask { session.jobs.reslicePrint(job.id, print.id) }
   }
 
-  /** Has this computer slice a print that another one sliced, or was to. */
-  fun sliceHere(job: PrintJob, print: JobPrint) = act(job.id) { session ->
-    last = null
-    withContext(services.io) { files?.claim(job.id, listOf(print)) }
-    filesSeen++
-    if (print.status == PrintStatus.SLICING) wake.trySend(Unit) else ask { session.jobs.reslicePrint(job.id, print.id) }
+  /** Has the server try a print once more. With [anyWeight] it takes a slice far lighter than before. */
+  fun sliceThere(job: PrintJob, print: JobPrint, anyWeight: Boolean = false) = act(job.id) { session ->
+    ask { session.jobs.reslicePrint(job.id, print.id, SliceOn.SERVER, anyWeight) }
   }
 
+  /** Has this computer slice prints that the server or another computer sliced, or was to. */
+  fun sliceHere(job: PrintJob, prints: List<JobPrint>) = act(job.id) { session ->
+    last = null
+    withContext(services.io) { files?.claim(job.id, prints) }
+    filesSeen++
+    for (print in prints) {
+      if (print.status == PrintStatus.SLICING && print.sliceOn == SliceOn.DESKTOP) wake.trySend(Unit) else ask { session.jobs.reslicePrint(job.id, print.id) }
+    }
+  }
+
+  fun sliceHere(job: PrintJob, print: JobPrint) = sliceHere(job, listOf(print))
+
   fun move(job: PrintJob, print: JobPrint, to: Target) = act(job.id) { session ->
-    // For another printer it is sliced again, and here, where the person is. One that was being sliced stays with whoever has it.
-    if (to.printerId != print.printerId && print.status != PrintStatus.SLICING) {
+    // For another printer it is sliced again: by the server if it is the server's, and otherwise here, where the person is. One that was being sliced stays with whoever has it.
+    if (to.printerId != print.printerId && print.status != PrintStatus.SLICING && print.sliceOn == SliceOn.DESKTOP) {
       withContext(services.io) { files?.claim(job.id, listOf(print)) }
       filesSeen++
     }
@@ -300,7 +344,7 @@ class Jobs(private val services: Services) {
   }
 
   fun setStatus(job: PrintJob, print: JobPrint, status: PrintStatus) = act(job.id) { session ->
-    if (status == PrintStatus.SLICING) {
+    if (status == PrintStatus.SLICING && print.sliceOn == SliceOn.DESKTOP) {
       withContext(services.io) { files?.claim(job.id, listOf(print)) }
       filesSeen++
     }
@@ -316,13 +360,35 @@ class Jobs(private val services: Services) {
     services.scope.launch { withContext(services.io) { runCatching { services.driver.prepare() } } }
   }
 
+  /** Gets a print's file from the server unless it is here, and then goes on with [then]. */
+  fun fetch(job: PrintJob, print: JobPrint, then: () -> Unit) {
+    if (fetching != null) return
+    act(job.id) { session ->
+      fetched(session, job, print)
+      then()
+    }
+  }
+
+  private suspend fun fetched(session: Session, job: PrintJob, print: JobPrint): SlicedJob {
+    local(print)?.let { return it }
+    fetching = print.id
+    return try {
+      withContext(services.io) {
+        (files ?: throw IllegalStateException("Not connected.")).fetch(job, print, { session.jobs.sliceRecord(job.id, print.id) }) { into -> session.jobs.downloadSliced(job.id, print.id, into) }
+      }
+    } finally {
+      fetching = null
+      filesSeen++
+    }
+  }
+
   /** Hands a print's file to the printer app, and then tells the server. */
   fun send(job: PrintJob, print: JobPrint) {
-    if (sending != null) return
-    val made = local(print) ?: return
+    if (sending != null || !hasFile(print)) return
     act(job.id) { session ->
       sending = print.id
       try {
+        val made = fetched(session, job, print)
         withContext(services.io) {
           made.requireIntact()
           try {
@@ -360,13 +426,13 @@ class Jobs(private val services: Services) {
     read(null, true)
     val needed = active.map { it.id }.toSet()
     // Not while the slicer is at work in one of the folders.
-    return slicing.withLock { withContext(services.io) { files?.clearOld(needed) ?: SliceUsage(0, 0) } }.also { filesSeen++ }
+    return slicer.withLock { withContext(services.io) { files?.clearOld(needed) ?: SliceUsage(0, 0) } }.also { filesSeen++ }
   }
 
   // Slicing
 
   private fun next(): Pair<PrintJob, JobPrint>? = known.values.sortedWith(newestFirst.reversed()).firstNotNullOfOrNull { job ->
-    job.prints.firstOrNull { it.status == PrintStatus.SLICING && files?.isClaimed(it) == true }?.let { job to it }
+    job.prints.firstOrNull { it.status == PrintStatus.SLICING && it.sliceOn == SliceOn.DESKTOP && files?.isClaimed(it) == true }?.let { job to it }
   }
 
   /**
@@ -375,6 +441,7 @@ class Jobs(private val services: Services) {
    * server cannot be reached nothing is given up: it is tried again.
    */
   suspend fun work(session: Session) {
+    learnSlicing()
     while (true) {
       if (!loaded && !refresh()) {
         delay(RETRY)
@@ -402,7 +469,7 @@ class Jobs(private val services: Services) {
     suspend fun failed(why: String) = ask { session.jobs.reportSliceFailure(job.id, print.id, ReportSliceFailure(print.printerId, why)) }
     try {
       val same = listOf(job.id, print.plateId, print.printerId)
-      val made = last?.takeIf { it.first == same }?.second ?: slicing.withLock { withContext(services.io) { make(session, job, print) } }
+      val made = last?.takeIf { it.first == same }?.second ?: slicer.withLock { withContext(services.io) { make(session, job, print) } }
       last = same to made
       when (made) {
         is Made.Failed -> failed(made.why)
@@ -422,6 +489,7 @@ class Jobs(private val services: Services) {
           if (why != null) return failed("The sliced file could not be kept: $why")
           val slice = PrintSlice(sliced.printSeconds, sliced.grams.sum(), sliced.grams, sliced.fingerprint, services.computer)
           ask { session.jobs.reportSlice(job.id, print.id, ReportSlice(print.printerId, slice)) }
+          share(session, job, print)
         }
       }
     } catch (_: kotlinx.serialization.SerializationException) {
@@ -444,6 +512,20 @@ class Jobs(private val services: Services) {
           failed("The server could not do its part: ${e.message}")
         }
       }
+    }
+  }
+
+  /** Gives the server the file of a print sliced here, unless it has it from another copy. It is for other computers and for later, so nothing is said when it fails. */
+  private suspend fun share(session: Session, job: PrintJob, print: JobPrint) {
+    val sliced = known[job.id]?.prints?.firstOrNull { it.id == print.id } ?: return
+    if (slicing == null || sliced.slice == null || sliced.slice?.file != null) return
+    val here = local(sliced) ?: return
+    try {
+      withContext(services.io) { session.jobs.uploadSliced(job.id, print.id, here.file) }
+      changed(job.id)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
     }
   }
 
