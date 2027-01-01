@@ -241,7 +241,7 @@ private fun Plates(services: Services, form: NewJobForm) = Section(
   },
 ) {
   val targets = services.watch.targets()
-  if (form.gaps.isNotEmpty()) Notice(listOf("Still to set up, under the project's Configure:") + form.gaps.map { "• $it" }, Tone.Warning)
+  if (form.gaps.isNotEmpty()) Notice(listOf("Still to set up:") + form.gaps.map { "• $it" } + WHERE_TO_SET_UP, Tone.Warning)
   for (plate in form.plates) {
     val on = form.isTicked(plate)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -289,6 +289,9 @@ private fun CopiesRow(services: Services, form: NewJobForm, plate: String, at: I
     if (needed.isNotEmpty()) LoadLine(needed.map { ToLoad(it.color.hex, it.color.name, it.fit) })
   }
 }
+
+/** Where each thing that a plate can lack is chosen. */
+internal const val WHERE_TO_SET_UP = "Printer presets are chosen under Presets, filament profiles under Materials, and a recipe and its process preset under the project's Configure."
 
 /** Which slicer each plate is sliced with (D114), and what Printdesk sets on top of the presets (D112). Seldom changed, so it is folded up until asked for. */
 @Composable

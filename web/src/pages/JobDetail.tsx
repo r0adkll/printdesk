@@ -258,6 +258,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What the job has an adjustment set to. Which plates it changes depends on their recipes, so that is said along with it. */
 function adjusted(job: PrintJob, adjustment: Adjustment) {
+  if (!job.prints.some((print) => adjustment.engines.includes(print.engine))) return adjustment.notNeeded;
   const own = job.adjustments[adjustment.id];
   const on = (own ?? adjustment.default) === "ON";
   return `${on ? "On" : "Off"}${own ? "" : " by default"}${on ? `, for ${adjustment.appliesTo}` : ""}`;

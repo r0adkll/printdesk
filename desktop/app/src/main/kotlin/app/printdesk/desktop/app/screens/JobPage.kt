@@ -309,6 +309,8 @@ private fun Rail(state: JobScreen.State, job: PrintJob) {
 
 /** What the job has an adjustment set to. Which plates it changes depends on their recipes, so that is said along with it. */
 private fun PrintJob.says(adjustment: Adjustment): String {
+  // Whether the printer's preset has it after all is only known where the package is made; that it has is the rule.
+  if (prints.none { it.engine in adjustment.engines }) return adjustment.notNeeded
   val own = adjustments[adjustment.id]
   val on = (own ?: adjustment.default) == AdjustmentValue.ON
   return (if (on) "On" else "Off") + (if (own == null) " by default" else "") + if (on) ", for ${adjustment.appliesTo}" else ""

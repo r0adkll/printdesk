@@ -19,7 +19,7 @@ async function send(request: APIRequestContext, method: "post" | "put", url: str
 let projectId = "";
 let printerId = "";
 
-async function makeJob(request: APIRequestContext, name: string, extra: { quantity?: number; orderRef?: string; note?: string; adjustments?: Record<string, string> } = {}): Promise<Job> {
+async function makeJob(request: APIRequestContext, name: string, extra: { quantity?: number; orderRef?: string; note?: string; adjustments?: Record<string, string>; engines?: Record<string, string> } = {}): Promise<Job> {
   const quantity = extra.quantity ?? 1;
   const plates = ["Case", "Inserts"].map((plate) => ({ plate, copies: [{ count: quantity, printerId }] }));
   return send(request, "post", "/jobs", { projectId, name, ...extra, quantity, plates });
@@ -221,6 +221,14 @@ test("jobs: a job's page says what its slicing adjustments were set to", async (
   await expect(page.getByRole("region", { name: "Options and colors" })).toContainText("Route layer starts around wallsOff");
   await shot(page, "job-page-adjustment-off");
   expect((await request.delete(`/api/v1/jobs/${job.id}`, { headers: auth() })).ok()).toBeTruthy();
+
+  // With every plate in OrcaSlicer there is nothing for it to do.
+  const orca = await makeJob(request, "All in OrcaSlicer", { engines: { Case: "orca", Inserts: "orca" } });
+  await page.goto(`/jobs/${orca.id}`);
+  await expect(page.getByRole("region", { name: "Options and colors" })).toContainText("Route layer starts around wallsNot needed: Orca's printer presets already do this");
+  await expect(page.getByText(/with OrcaSlicer$/)).toHaveCount(2);
+  await shot(page, "job-page-orca");
+  expect((await request.delete(`/api/v1/jobs/${orca.id}`, { headers: auth() })).ok()).toBeTruthy();
 });
 
 test("jobs: a status given by hand, then the whole job marked done, which moves it", async ({ page }) => {

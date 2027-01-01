@@ -1302,6 +1302,8 @@ class AppTest {
 
     press("Open job ${server.made.single().name}")
     assertEquals(2, onAllNodes(androidx.compose.ui.test.hasText("1 copy · sliced for P2S · OrcaSlicer")).fetchSemanticsNodes().size)
+    onNodeWithText("Not needed: Orca's printer presets already do this").assertExists()
+    onNodeWithText("On by default", substring = true).assertDoesNotExist()
     Thread.sleep(300)
     waitForIdle()
     shot("48-job-slicers")
@@ -1326,6 +1328,7 @@ class AppTest {
     waitForIdle()
     onNodeWithText("Some plates cannot be sliced yet.").assertExists()
     onNode(androidx.compose.ui.test.hasText("P2S has no OrcaSlicer machine preset", substring = true)).assertExists()
+    onNode(androidx.compose.ui.test.hasText("Printer presets are chosen under Presets", substring = true)).assertExists()
     onNodeWithText("Create job").assertIsNotEnabled()
     Thread.sleep(300)
     waitForIdle()
@@ -2427,7 +2430,7 @@ class AppTest {
     onNodeWithContentDescription("Show 2 presets of yours").performClick()
     waitForIdle()
     onNodeWithText("Can't be read").assertExists()
-    onNodeWithText("not found (needed by 'Orphan')", substring = true).assertExists()
+    onNodeWithText("It is based on the process preset 'A preset that is gone', which Bambu Studio does not have on this computer.", substring = true).assertExists()
     shot("13-presets-others")
   }
 

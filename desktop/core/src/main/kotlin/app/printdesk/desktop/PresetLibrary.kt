@@ -9,6 +9,7 @@ import app.printdesk.model.SavedPreset
 import app.printdesk.model.SlicerId
 import app.printdesk.presets.OrcaPresets
 import app.printdesk.presets.PresetKind
+import app.printdesk.presets.PresetNotFoundException
 import app.printdesk.presets.PresetOrigin
 import java.io.File
 import kotlinx.serialization.json.JsonArray
@@ -67,7 +68,13 @@ class PresetLibrary(private val sync: PresetSync) {
   }
 
   /** What would be sent for [preset]. Throws with the reason when it cannot be read whole. */
-  fun prepare(preset: LocalPreset): SavePreset = sync.prepare(preset.id)
+  fun prepare(preset: LocalPreset): SavePreset = try {
+    sync.prepare(preset.id)
+  } catch (e: PresetNotFoundException) {
+    if (e.kind == preset.kind && e.name == preset.name) throw e
+    val parent = "It is based on the ${e.kind.key} preset '${e.name}', which ${slicer.label} does not have on this computer."
+    throw PresetParentMissing(if (slicer == SlicerId.ORCA) "$parent Add the printer it belongs to in OrcaSlicer, then reload." else parent, e)
+  }
 
   private fun pickable(kind: PresetKind): List<LocalPreset> {
     val own = source.userNames(kind)
@@ -159,6 +166,9 @@ private fun JsonElement.shown(): String = when (this) {
   is JsonArray -> joinToString(", ") { (it as? JsonPrimitive)?.content ?: it.toString() }
   else -> toString()
 }
+
+/** A preset cannot be sent whole, because one it inherits from is not installed. The message names it. */
+class PresetParentMissing(message: String, cause: Throwable) : Exception(message, cause)
 
 /** The slicer's folders could not be found or made sense of. The message says what to do. */
 class SlicerNotFound(message: String) : Exception(message)

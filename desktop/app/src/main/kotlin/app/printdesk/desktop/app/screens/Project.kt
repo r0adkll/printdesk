@@ -615,7 +615,7 @@ private fun Inspector(state: ProjectScreen.State, project: Project) {
     if (resolution.ready) {
       Notice(listOf("Ready to print", "Every plate has a printer, a recipe and a material for each color."), Tone.Good)
     } else {
-      Notice(listOf("Not ready to print. Still to set up, under Configure:") + (resolution.problems + resolution.settingsProblems).map { "• $it" }, Tone.Warning)
+      Notice(listOf("Not ready to print. Still to set up:") + (resolution.problems + resolution.settingsProblems).map { "• $it" } + WHERE_TO_SET_UP, Tone.Warning)
     }
   }
 }

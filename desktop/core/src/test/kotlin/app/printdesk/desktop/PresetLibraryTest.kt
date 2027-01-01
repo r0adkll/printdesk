@@ -191,6 +191,19 @@ class PresetLibraryTest {
   }
 
   @Test
+  fun `a preset made from one of a maker that is not installed says which one is missing`() {
+    val home = orca()
+    write(home, "Library/Application Support/OrcaSlicer/user/a-b-c/machine/My Other", """{"name":"My Other","inherits":"Other 0.4 nozzle"}""").setLastModified(2_000_000)
+    val library = PresetLibrary(orcaSync(home))
+    val status = PresetComparison(library, FakeServer(), emptyList()).status(library.custom().first { it.name == "My Other" })
+
+    assertEquals(
+      SyncStatus.Unreadable("It is based on the machine preset 'Other 0.4 nozzle', which OrcaSlicer does not have on this computer. Add the printer it belongs to in OrcaSlicer, then reload."),
+      status,
+    )
+  }
+
+  @Test
   fun `a slicer that is not here is said to be missing`() {
     assertTrue("OrcaSlicer" in assertFailsWith<SlicerNotFound> { presetLibrary(SlicerId.ORCA, File(root, "nobody")) }.message!!)
     assertTrue("Bambu Studio" in assertFailsWith<SlicerNotFound> { presetLibrary(SlicerId.BAMBU, File(root, "nobody"), File(root, "none")) }.message!!)
