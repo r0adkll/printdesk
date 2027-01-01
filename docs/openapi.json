@@ -1984,7 +1984,7 @@
     "/api/v1/projects": {
       "get": {
         "operationId": "getProjects",
-        "summary": "List projects",
+        "summary": "List projects, in the order they were put in",
         "responses": {
           "200": {
             "description": "OK",
@@ -2001,6 +2001,77 @@
           },
           "401": {
             "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/order": {
+      "put": {
+        "operationId": "putProjectsOrder",
+        "summary": "Put the projects in another order, for everyone; names each project once",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveProjectOrder"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Project"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A project was added or deleted since the list was read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -5808,6 +5879,20 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "SaveProjectOrder": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ids"
         ]
       },
       "SaveRecipe": {

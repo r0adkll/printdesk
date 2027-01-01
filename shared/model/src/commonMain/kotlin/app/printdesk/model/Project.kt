@@ -92,3 +92,7 @@ data class JobChoice(val plateIndex: Int, val name: String)
 /** A new name for a project. */
 @Serializable
 data class SaveProjectName(val name: String)
+
+/** Every project there is, by id, in the order to list them in. */
+@Serializable
+data class SaveProjectOrder(val ids: List<String>)

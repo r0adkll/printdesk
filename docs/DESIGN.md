@@ -1283,3 +1283,33 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     every corner in turn: on all but 14 of 1,720 layers with a full outline
     the seam began within 8 mm of the chosen corner's tip, and usually within
     1 mm. **It has not been printed yet.**
+
+- **D104. The projects have an order, which is chosen** (2026-12-31, owner's
+  request to drag projects in the sidebar). They were listed by name, in every
+  app.
+  - The order is the server's: one for everyone and every app, and not one per
+    person. Each project has a place among the others, kept with it. Those from
+    before this keep the order by name they had. A new one goes last, and a
+    rename no longer moves a project.
+  - `PUT /projects/order` takes every project's id, each once, and answers the
+    projects in that order. An id twice is refused (422). Ids that are not
+    exactly the projects there are mean that one was added or deleted since the
+    list was read, so that is a 409 that says the list has changed, and the
+    apps read it again. Two people who move projects at the same moment do not
+    clash: the last order stands.
+  - The apps show a new order at once. If the server refuses it they go back
+    to the one before and give its reason.
+  - In the desktop's sidebar a project is dragged up or down. A press is a
+    drag once it has gone 5 points, and a click until then. "Move Project Up"
+    and "Move Project Down" in the menu do the same for the project that has
+    the keyboard's focus, or else the open one. Their shortcuts are Option and
+    Command with an arrow, since Option with an arrow alone moves the cursor in
+    a text field. The projects screen follows, and has no dragging of its own.
+  - The sidebar lists every project, and not the first twelve. A new one is
+    last now, so it would be the one left out.
+  - On the web a project's card has a handle. It is dragged by that, or moved
+    with the keyboard: Space picks it up, the arrows move it, Space drops it
+    and Escape puts it back, and each step is announced. The page has no
+    search and no other sorting, so this is always the order on it.
+  - It is only how projects are listed. The command line finds a project by
+    its name, as before.

@@ -75,7 +75,8 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
   @Composable
   override fun present(): ProjectsScreen.State {
     val session = services.session ?: return ProjectsScreen.State("", null, emptyMap(), "Not connected.") {}
-    var projects by remember { mutableStateOf<List<Project>?>(null) }
+    // The list itself is the sidebar's too, so that both have one order (D104).
+    var listed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var load by remember { mutableIntStateOf(0) }
     val pictures = remember { mutableStateMapOf<String, Picture>() }
@@ -85,9 +86,8 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
       error = null
       try {
         val found = withContext(services.io) { session.api.projects() }
-        projects = found
-        services.recent = found
-        found.forEach(services::learned)
+        services.listed(found)
+        listed = true
         for (project in found) {
           withContext(services.io) { session.api.preview(project.id, null, ResolveRequest()) }?.let { pictures[project.id] = Picture(it) }
         }
@@ -114,11 +114,11 @@ class ProjectsPresenter(private val navigator: Navigator, private val services: 
           Command.Disconnect -> sink(ProjectsScreen.Event.Disconnect)
           Command.Presets -> navigator.resetRoot(PresetsScreen)
           Command.Machines -> navigator.resetRoot(MachinesScreen)
-          Command.Back, Command.Primary -> Unit
+          Command.Back, Command.Primary, Command.MoveProjectUp, Command.MoveProjectDown -> Unit
         }
       }
     }
-    return ProjectsScreen.State(session.connection.server, projects, pictures.toMap(), error, sink)
+    return ProjectsScreen.State(session.connection.server, if (listed) services.recent else null, pictures.toMap(), error, sink)
   }
 }
 

@@ -191,6 +191,7 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
           Command.Primary -> services.chrome.act()
           Command.Presets -> navigator.resetRoot(PresetsScreen)
           Command.Machines -> Unit
+          Command.MoveProjectUp, Command.MoveProjectDown -> Unit // The sidebar's.
           Command.Disconnect -> {
             services.disconnect()
             navigator.resetRoot(ConnectScreen)

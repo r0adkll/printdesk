@@ -32,6 +32,7 @@ class MigrationTest {
         statement.executeUpdate("DROP TABLE color_now")
         statement.executeUpdate("DROP TABLE machine")
         statement.executeUpdate("DROP TABLE job_seam")
+        statement.executeUpdate("ALTER TABLE project DROP COLUMN position")
         statement.executeUpdate("DROP TABLE template_shapes")
         statement.executeUpdate("PRAGMA user_version = 1")
       }
@@ -78,6 +79,7 @@ class MigrationTest {
         connection.createStatement().use {
           it.executeUpdate("DROP TABLE machine")
           it.executeUpdate("DROP TABLE job_seam")
+          it.executeUpdate("ALTER TABLE project DROP COLUMN position")
           it.executeUpdate("DROP TABLE template_shapes")
           it.executeUpdate("PRAGMA user_version = 2")
         }
@@ -119,6 +121,7 @@ class MigrationTest {
           connection.createStatement().use {
             it.executeUpdate("ALTER TABLE machine DROP COLUMN issuer_verified")
             it.executeUpdate("DROP TABLE job_seam")
+            it.executeUpdate("ALTER TABLE project DROP COLUMN position")
             it.executeUpdate("DROP TABLE template_shapes")
             it.executeUpdate("PRAGMA user_version = 3")
           }
@@ -150,6 +153,7 @@ class MigrationTest {
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
           it.executeUpdate("DROP TABLE job_seam")
+          it.executeUpdate("ALTER TABLE project DROP COLUMN position")
           it.executeUpdate("DROP TABLE template_shapes")
           it.executeUpdate("PRAGMA user_version = 4")
         }
@@ -162,6 +166,36 @@ class MigrationTest {
         val name = project.versions.single().jobs.single().objects.single().also { assertNotNull(it.shape) }.name
         upgraded.seams.save(project, SaveJobSeam("Plate", name, corner = SeamCorner.LOW_X_LOW_Y))
         assertEquals(listOf(JobSeam("Plate", name, 1, SeamCorner.LOW_X_LOW_Y)), upgraded.projects.get(project.id)!!.seams)
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `projects from before they had an order of their own keep the one they were listed in`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      fun ServerGraph.add(name: String) =
+        projects.confirm(imports.create("a.3mf", BareMeshUpload.bytes).id, ConfirmImport(name, listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
+      // Two can share a name, since import does not check (D102); those went by their ids.
+      val added = listOf("pocket", "Zebra", "apple", "Pocket", "Banana").map { before.add(it) }
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.executeUpdate("ALTER TABLE project DROP COLUMN position")
+          it.executeUpdate("PRAGMA user_version = 5")
+        }
+      }
+
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        assertEquals(added.sortedWith(compareBy({ it.name.lowercase() }, { it.id })), upgraded.projects.list())
+        upgraded.add("aardvark")
+        assertEquals(listOf("apple", "banana", "pocket", "pocket", "zebra", "aardvark"), upgraded.projects.list().map { it.name.lowercase() })
       } finally {
         upgraded.close()
       }

@@ -103,6 +103,7 @@ class QueuePresenter(private val navigator: Navigator, private val services: Ser
           Command.Machines -> navigator.resetRoot(MachinesScreen)
           Command.Primary -> services.chrome.act()
           Command.Reload -> measured++
+          Command.MoveProjectUp, Command.MoveProjectDown -> Unit // The sidebar's.
           Command.Disconnect -> {
             services.disconnect()
             services.queue.clear()
