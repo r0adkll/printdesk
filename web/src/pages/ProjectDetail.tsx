@@ -10,6 +10,8 @@ import { api, offeredBy } from "@/lib/api";
 import type { Color, Colorway, Job, JobObject, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution, SeamCorner } from "@/lib/api";
 import { ModelView } from "@/components/ModelView";
 import { ColorPick, MaterialPickerDialog, matchesColor } from "@/components/ColorPicker";
+import { ProjectJobs } from "@/components/ProjectJobs";
+import { jobKeys } from "@/lib/jobs";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Preview, Select, Swatch } from "@/components/ui";
 
 const DEFAULTS = "";
@@ -219,6 +221,7 @@ export function ProjectDetail() {
           </Card>
         </section>
       </div>
+      <ProjectJobs projectId={data.id} />
     </>
   );
 }
@@ -645,6 +648,7 @@ function DeletePane({ project }: { project: Project }) {
   const remove = async () => {
     try {
       await api.deleteProject(project.id);
+      queryClient.removeQueries({ queryKey: jobKeys.all });
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       navigate("/");
     } catch (e) {
@@ -654,9 +658,9 @@ function DeletePane({ project }: { project: Project }) {
   return (
     <>
       <h2 className="font-display text-xl font-semibold">Delete this project</h2>
-      <p className="max-w-xl text-sm text-muted">Deletes {project.name} with every version, its options and its colorways. Colors, materials, recipes and printers stay.</p>
+      <p className="max-w-xl text-sm text-muted">Deletes {project.name} with every version, its options, its colorways and every job made from it. Colors, materials, recipes and printers stay.</p>
       {refusal && <Notice tone="danger">{refusal}</Notice>}
-      <div><DeleteButton what={project.name} consequence="This cannot be undone." onDelete={() => void remove()} /></div>
+      <div><DeleteButton what={project.name} consequence="Its jobs are deleted too. This cannot be undone." onDelete={() => void remove()} /></div>
     </>
   );
 }
