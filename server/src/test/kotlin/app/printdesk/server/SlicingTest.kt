@@ -60,7 +60,10 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -197,6 +200,17 @@ class SlicingTest {
     job.reslice().job()
     eventually { job.now().prints[0].takeIf { it.status == PrintStatus.READY } }
     assertEquals(PrintStatus.FAILED, job.now().prints[1].status)
+  }
+
+  @Test
+  fun `others writing at the same time do not hold up the queue`() = scene {
+    engine.fail = "parts are over the edge"
+    coroutineScope {
+      // Every request writes down that its token was used.
+      val others = List(4) { launch(Dispatchers.Default) { while (true) server.client.get("/api/v1/slicing") } }
+      repeat(15) { create().once(PrintStatus.FAILED) }
+      others.forEach { it.cancel() }
+    }
   }
 
   @Test
