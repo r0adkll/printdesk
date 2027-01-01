@@ -64,6 +64,25 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import app.printdesk.desktop.JobServer
+import app.printdesk.desktop.app.screens.JobScreen
+import app.printdesk.desktop.app.screens.JobsScreen
+import app.printdesk.model.CopiesOn
+import app.printdesk.model.CreatePrintJob
+import app.printdesk.model.JobPart
+import app.printdesk.model.JobPrint
+import app.printdesk.model.PlateCopies
+import app.printdesk.model.PrintJob
+import app.printdesk.model.PrintJobSlot
+import app.printdesk.model.PrintStatus
+import app.printdesk.model.ReportSlice
+import app.printdesk.model.ReportSliceFailure
+import app.printdesk.model.ResolvedFilament
+import app.printdesk.model.SavePrintJob
+import app.printdesk.model.SavePrintMachine
+import app.printdesk.model.StatusSource
+import app.printdesk.model.isActive
+import app.printdesk.model.overallStatus
 import app.printdesk.desktop.app.screens.ConnectScreen
 import app.printdesk.desktop.app.screens.ProjectScreen
 import app.printdesk.desktop.app.screens.ProjectsScreen
@@ -112,7 +131,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.hasContentDescription
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
@@ -133,10 +154,11 @@ class AppTest {
     return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
   }
 
-  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true, val logoFirst: Boolean = false) : PrintdeskApi, ProjectEditor, MachineServer {
+  private inner class FakeServer(var ready: Boolean = true, val projects: Boolean = true, val logoFirst: Boolean = false) : PrintdeskApi, ProjectEditor, MachineServer, JobServer {
     val goodToken = "pd_good"
     var token = ""
-    private val version = ProjectVersion("v1", 2, "t", 0, listOf(Slot("s1", 1, "Body"), Slot("s2", 2, "Logo")), listOf(Job("j1", 1, "Case and lid", emptyMap(), emptyList()), Job("j2", 2, "Inserts", emptyMap(), emptyList())))
+    private val parts = listOf("s1", "s2").map { JobPart(it, it, it, it, it, it, emptyMap()) }
+    private val version = ProjectVersion("v1", 2, "t", 0, listOf(Slot("s1", 1, "Body"), Slot("s2", 2, "Logo")), listOf(Job("j1", 1, "Case and lid", emptyMap(), parts), Job("j2", 2, "Inserts", emptyMap(), parts)))
     var project = Project("p1", "Pocket Case", 0, listOf(version), colorways = listOf(Colorway("cw1", "Royal", emptyMap())))
     /** The choices the last picture was asked for with. */
     var pictured: ResolveRequest? = null
@@ -201,22 +223,107 @@ class AppTest {
     val packaged = mutableListOf<ResolveRequest>()
     override fun resolve(projectId: String, request: ResolveRequest): Resolution {
       resolved = request
-      val body = if (request.colorway == "cw1") purple else black
+      val all = listOf("j1" to "Case and lid", "j2" to "Inserts").filter { (_, plate) ->
+        // A plate that a choice between plates names is printed when that choice was made.
+        project.options.filter { it.kind == OptionKind.SHAPE && it.choices.any { choice -> plate in choice.jobs } }.all { option -> option.choices.firstOrNull { it.name == answer(request, option) }?.jobs.orEmpty().contains(plate) }
+      }
       return Resolution(
-        "v1", listOf(ResolvedJob("j1", "Case and lid", p2s), ResolvedJob("j2", "Inserts", p2s)),
-        listOf(ResolvedSlot("s1", "Body", body), ResolvedSlot("s2", "Logo", gold)),
+        "v1",
+        all.map { (id, plate) ->
+          val printer = printerOf(request.printers[plate])
+          ResolvedJob(id, plate, printer, "Case", PresetRef("m-${printer.id}", printer.name, 1), PresetRef("p", "Case", 1).takeIf { ready || id == "j1" }, listOf("s1", "s2").map { ResolvedFilament(it, "PLA Basic", PresetRef("f", "PLA", 1)) })
+        },
+        listOf(ResolvedSlot("s1", "Body", colorOf(request, "Body")), ResolvedSlot("s2", "Logo", colorOf(request, "Logo"))),
         emptyList(), if (ready) emptyList() else listOf("plate 'Inserts' has no recipe"), ready,
       )
     }
+    private fun printerOf(id: String?) = if (id == p1s.id) p1s else p2s
+    private fun answer(request: ResolveRequest, option: ProjectOption) =
+      request.choices[option.name] ?: project.colorways.firstOrNull { it.id == request.colorway }?.choices?.get(option.name) ?: option.defaultColor ?: option.defaultChoice
+    private fun colorOf(request: ResolveRequest, slot: String): Color =
+      project.options.firstOrNull { it.kind == OptionKind.COLOR && it.slot == slot }?.let { option -> colors().firstOrNull { it.id == answer(request, option) } }
+        ?: if (slot == "Logo") gold else if (request.colorway == "cw1") purple else black
     override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage {
       packaged += request
-      val body = if (request.colorway == "cw1") purple else black
+      val printer = printerOf(request.printers.values.firstOrNull())
+      val body = colorOf(request, "Body")
       return JobPackage(
-        jobId, if (jobId == "j1") "Case and lid" else "Inserts", jobId.repeat(32), 1, p2s, PresetRef("m", "P2S", 1), PresetRef("p", "Case", 1),
+        jobId, if (jobId == "j1") "Case and lid" else "Inserts", jobId.replace('j', 'a').repeat(32), 1, printer, PresetRef("m-${printer.id}", printer.name, 1), PresetRef("p", "Case", 1),
         // Positions say where each is loaded; the order they are listed in need not follow them.
-        filaments ?: listOf(PackageFilament(1, "Body", body, "PLA Basic", PresetRef("f", "PLA", 1)), PackageFilament(2, "Logo", gold, "PLA Basic", PresetRef("f", "PLA", 1))).let { if (logoFirst) it.reversed() else it },
+        filaments ?: listOf(PackageFilament(1, "Body", body, "PLA Basic", PresetRef("f", "PLA", 1)), PackageFilament(2, "Logo", colorOf(request, "Logo"), "PLA Basic", PresetRef("f", "PLA", 1))).let { if (logoFirst) it.reversed() else it },
       )
     }
+
+    /** The jobs made, newest last, and every one that was asked for. */
+    val made = mutableListOf<PrintJob>()
+    val asked = mutableListOf<CreatePrintJob>()
+    private var clock = System.currentTimeMillis()
+    /** Why it will not answer anything about jobs, if it will not. */
+    var jobsFail: (() -> Exception)? = null
+    private fun find(id: String) = made.firstOrNull { it.id == id } ?: throw ServerRefusal(404, "there is no such job")
+    override fun printJobs(projectId: String?, active: Boolean?, limit: Int, before: String?): List<PrintJob> {
+      jobsFail?.let { throw it() }
+      val all = made.reversed().filter { (projectId == null || it.projectId == projectId) && (active == null || it.status.isActive == active) }
+      return (if (before == null) all else all.dropWhile { it.id != before }.drop(1)).take(limit)
+    }
+    override fun printJob(id: String) = jobsFail?.let { throw it() } ?: made.firstOrNull { it.id == id }
+    override fun createPrintJob(job: CreatePrintJob): PrintJob {
+      asked += job
+      val n = made.size + 1
+      val request = ResolveRequest(job.colorway, job.choices)
+      val prints = job.plates.flatMap { plate -> plate.copies.flatMap { on -> List(on.count) { on } }.mapIndexed { at, on -> Triple(plate.plate, at + 1, on) } }.mapIndexed { at, (plate, copy, on) ->
+        val machine = kept?.firstOrNull { it.id == on.machineId }
+        val printer = printerOf(machine?.printerId ?: on.printerId)
+        JobPrint("job$n-${at + 1}", "PD-TEST$n-${at + 1}", if (plate == "Inserts") "j2" else "j1", plate, copy, printer.id, printer.name, machine?.id, machine?.name, PrintStatus.SLICING, StatusSource.DESKTOP, null, null, null, null, null, null)
+      }
+      val slots = listOf("Body", "Logo").map { slot -> colorOf(request, slot).let { PrintJobSlot(slot, it.id, it.name, "PLA Basic", it.hex) } }
+      val now = ++clock
+      return PrintJob(
+        "job$n", "PD-TEST$n", job.projectId, project(job.projectId).name, "v1", 2, job.name, job.note, job.orderRef, job.quantity, job.colorway, project.colorways.firstOrNull { it.id == job.colorway }?.name,
+        project.options.mapNotNull { option -> answer(request, option)?.let { option.name to it } }.toMap(), slots, prints, now, now,
+      ).also { made += it }
+    }
+    private fun put(job: PrintJob): PrintJob {
+      val now = job.copy(updatedAtEpochMillis = ++clock, status = overallStatus(job.prints.map { it.status }), counts = PrintStatus.entries.associateWith { status -> job.prints.count { it.status == status } })
+      made[made.indexOfFirst { it.id == job.id }] = now
+      return now
+    }
+    /** Changes a print as the server would, whoever asked: also for what a machine reports. */
+    fun change(jobId: String, printId: String, change: (JobPrint) -> JobPrint) = find(jobId).let { job -> put(job.copy(prints = job.prints.map { if (it.id == printId) change(it) else it })) }
+    override fun savePrintJob(id: String, details: SavePrintJob) = put(find(id).copy(name = details.name, note = details.note, orderRef = details.orderRef))
+    override fun deletePrintJob(id: String) { made.remove(find(id)) }
+    override fun printPackage(jobId: String, printId: String): JobPackage {
+      val print = find(jobId).prints.first { it.id == printId }
+      refusePackage?.let { throw ServerRefusal(422, it) }
+      return jobPackage(find(jobId).projectId, print.plateId, ResolveRequest(find(jobId).colorwayId, find(jobId).choices, mapOf(print.plateName to print.printerId)))
+    }
+    var refusePackage: String? = null
+    override fun savePrintMachine(jobId: String, printId: String, machine: SavePrintMachine) = change(jobId, printId) { print ->
+      if (print.status !in listOf(PrintStatus.SLICING, PrintStatus.READY, PrintStatus.FAILED)) throw ServerRefusal(409, "${print.code} was already sent")
+      val on = kept?.firstOrNull { it.id == machine.machineId }
+      val printer = printerOf(on?.printerId ?: machine.printerId)
+      val moved = print.copy(printerId = printer.id, printerName = printer.name, machineId = on?.id, machineName = on?.name)
+      if (printer.id == print.printerId) moved else moved.copy(status = PrintStatus.SLICING, slice = null, message = null)
+    }
+    override fun reportSlice(jobId: String, printId: String, report: ReportSlice) = change(jobId, printId) { print ->
+      if (print.status != PrintStatus.SLICING || print.printerId != report.printerId) throw ServerRefusal(409, "${print.code} is not waiting for this slice")
+      print.copy(status = PrintStatus.READY, slice = report.slice)
+    }
+    override fun reportSliceFailure(jobId: String, printId: String, report: ReportSliceFailure) = change(jobId, printId) { print ->
+      if (print.status != PrintStatus.SLICING || print.printerId != report.printerId) throw ServerRefusal(409, "${print.code} is not waiting for a slice")
+      print.copy(status = PrintStatus.FAILED, message = report.message)
+    }
+    override fun reslicePrint(jobId: String, printId: String) = change(jobId, printId) { print ->
+      if (print.status != PrintStatus.READY && print.status != PrintStatus.FAILED) throw ServerRefusal(409, "${print.code} cannot be sliced again")
+      print.copy(status = PrintStatus.SLICING, slice = null, message = null)
+    }
+    override fun markPrintSent(jobId: String, printId: String) = change(jobId, printId) { print ->
+      if (print.status != PrintStatus.READY && print.status != PrintStatus.SENT) throw ServerRefusal(409, "${print.code} is not ready to be sent")
+      print.copy(status = PrintStatus.SENT, sentAtEpochMillis = clock)
+    }
+    override fun savePrintStatus(jobId: String, printId: String, status: PrintStatus) =
+      change(jobId, printId) { it.copy(status = status, statusSource = StatusSource.MANUAL, message = null, finishedAtEpochMillis = clock.takeIf { _ -> status == PrintStatus.DONE || status == PrintStatus.CANCELLED }) }
+
     /** What each job prints with, in place of a body and a logo. */
     var filaments: List<PackageFilament>? = null
     /** Answers what the machines of a printer say, and which printers were asked about. */
@@ -284,7 +391,7 @@ class AppTest {
       )
       return app.printdesk.model.MeshPack.encode(listOf(box("s1", 0f, 0f, 0f, 60f, 40f, 8f), box("s2", 20f, 12f, 8f, 40f, 28f, 10f)))
     }
-    override fun flattenedPreset(ref: PresetRef) = JsonObject(emptyMap())
+    override fun flattenedPreset(ref: PresetRef) = JsonObject(mapOf(if (ref.presetId == "p") "layer_height" to JsonPrimitive("0.2") else "nozzle_diameter" to JsonArray(listOf(JsonPrimitive("0.4")))))
     override fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray {
       pictured = request
       val body = project.options.firstOrNull { it.slot == "Body" }
@@ -296,7 +403,13 @@ class AppTest {
   private class Sent : DispatchDriver {
     val jobs = mutableListOf<String>()
     override val name = "Bambu Connect"
-    override fun send(job: SlicedJob) { jobs += job.job.jobName }
+    val files = mutableListOf<File>()
+    var fails: String? = null
+    override fun send(job: SlicedJob) {
+      fails?.let { throw IllegalStateException(it) }
+      jobs += job.job.jobName
+      files += job.file
+    }
   }
 
   /** Stands in for the server's presets and printers. */
@@ -404,26 +517,32 @@ class AppTest {
   }
 
   private fun services(
-    server: FakeServer, sent: Sent = Sent(), failSlice: Boolean = false, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null,
+    server: FakeServer, sent: Sent = Sent(), fails: (JobPackage) -> Boolean = { false }, presets: FakePresets = FakePresets(), library: (() -> PresetLibrary)? = null,
     materials: FakeMaterials = FakeMaterials(presets), warnings: List<String> = emptyList(), vault: TokenVault = FakeVault(),
     // Inline, so a screen has settled by the time the test looks at it.
-    io: CoroutineContext = Dispatchers.Unconfined,
+    io: CoroutineContext = Dispatchers.Unconfined, computer: String = "Bench Mac",
   ) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
     materialsFor = { materials },
     editorFor = { server },
     machinesFor = { server },
+    jobsFor = { server },
     library = library ?: slicer(),
     slicer = SlicerEngine { job, _, workDir ->
-      if (failSlice) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
-      SlicedJob(job.copy(warnings = warnings), File(workDir, "${job.jobName}.gcode.3mf"), if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
+      slices += "${job.jobName} for ${job.printer.name}"
+      if (fails(job)) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: it does not fit")
+      SlicedJob(job.copy(warnings = warnings), File(workDir, "${job.jobName}.gcode.3mf").apply { parentFile.mkdirs(); delete(); writeText("gcode of $job, slice ${slices.size}") }, if (job.jobId == "j1") 13985 else 1500, listOf(140.19, 3.06), rearranged = job.jobId == "j2")
     },
     driver = sent,
     store = ConnectionStore(File(root, "connection.json"), vault),
     workRoot = File(root, "work"),
     io = io,
+    computerName = { computer },
   )
+
+  /** What the stand-in slicer was run for, in order. */
+  private val slices = mutableListOf<String>()
 
   private fun ComposeUiTest.shot(name: String) {
     val dir = File(System.getProperty("printdesk.shots") ?: return).apply { mkdirs() }
@@ -577,51 +696,70 @@ class AppTest {
     assertEquals(listOf("https://old.test"), vault.deletes.toList())
   }
 
-  @Test
-  fun `a project is sliced in a chosen colorway and each job handed to the printer app`() = runComposeUiTest {
-    val sent = Sent()
-    val services = services(FakeServer(), sent)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
+  private val PrintJob.states get() = prints.map { it.status }
 
+  @Test
+  fun `a job made from what the page shows is sliced in the background, and each print has its own file`() = runComposeUiTest {
+    val server = FakeServer()
+    val sent = Sent()
+    val services = services(server, sent)
+    val shown = mutableListOf<String>()
+    services.reveal = { shown += it.name }
+    openProject(services)
     onNodeWithText("Black").assertExists()
-    onNodeWithText("Slice 2 plates").assertIsEnabled()
+    onNodeWithText("No jobs yet. New job makes one from what is shown.").assertExists()
     shot("4-project")
 
     onNodeWithContentDescription("Colorway: Royal").performClick()
     waitForIdle()
     onNodeWithText("Royal Purple").assertExists()
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Job name").assertTextEquals("Pocket Case · Royal Purple, Gold")
+    onNodeWithText("Time and weight are known once it is sliced.").assertExists()
+    onNodeWithText("Slices in the background. Nothing is sent yet.").assertExists()
+    onNodeWithText("2 files, 2 prints").assertExists()
+    assertEquals(2, onAllNodesWithTextCompat("for P2S · 0.4 mm nozzle · 0.20 mm layers").fetchSemanticsNodes().size)
+    onNodeWithContentDescription("Order reference").performTextInput("1184")
+    onNodeWithContentDescription("Note").performTextInput("gift wrap")
+    Thread.sleep(300)
+    waitForIdle()
+    shot("5-new-job")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
 
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    onNodeWithText("3h 53m").assertExists()
-    // The inspector turns to what to load, per job.
-    onNodeWithText("LOAD FOR CASE AND LID").assertExists()
-    assertEquals(2, onAllNodesWithTextCompat("PLA Basic · Body").fetchSemanticsNodes().size)
-    assertEquals(2, onAllNodesWithTextCompat("140.2 g").fetchSemanticsNodes().size)
-    // And the jobs are in the queue, whatever screen is in front.
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Remove Case and lid").assertExists()
-    onNodeWithContentDescription("Remove Inserts").assertExists()
-    onNodeWithContentDescription("Remove the run Pocket Case, Royal").assertExists()
-    shot("5-queue")
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Colorway: Royal").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    onNodeWithText("Parts were placed again to fit this printer.").assertExists()
+    assertEquals(
+      listOf(CreatePrintJob("p1", "Pocket Case · Royal Purple, Gold", 1, listOf(PlateCopies("Case and lid", listOf(CopiesOn(1, null, p2s.id))), PlateCopies("Inserts", listOf(CopiesOn(1, null, p2s.id)))), "cw1", emptyMap(), "gift wrap", "1184")),
+      server.asked,
+    )
+    assertEquals(listOf(PrintStatus.READY, PrintStatus.READY), server.made.single().states)
+    assertEquals("Bench Mac", server.made.single().prints[0].slice?.slicedOn)
+    assertEquals(13985L, server.made.single().prints[0].slice?.seconds)
     assertEquals(emptyList(), sent.jobs)
-    shot("6-sliced")
-    assertEquals(2, handOffs().fetchSemanticsNodes().size)
+    // It is in the page's list, and counted beside the place where all are.
+    onNodeWithText("JOBS · 1").assertExists()
+    onNodeWithText("Order 1184 · gift wrap").assertExists()
+    onNodeWithText("2 prints to send").assertExists()
+    onNodeWithText("1 waiting").assertExists()
+    shot("6-project-jobs")
+
+    press("Open job Pocket Case · Royal Purple, Gold")
+    press("Show the file of Inserts")
+    assertEquals(listOf("Pocket Case - Inserts PD-TEST1-2.gcode.3mf"), shown)
+
+    // Made once more, the numbers are known beforehand, and nothing is sliced again.
+    press("Open Pocket Case")
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithText("4h 18m · 286.5 g in all, as sliced before.").assertExists()
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(listOf("Case and lid for P2S", "Inserts for P2S"), slices)
+    assertEquals(listOf(PrintStatus.READY, PrintStatus.READY), server.made[1].states)
   }
 
   @Test
-  fun `a run chooses its variant and a slot's color for itself, over the colorway's`() = runComposeUiTest {
+  fun `a new job starts from the variant and colors looked at, and keeps a name that was typed`() = runComposeUiTest {
     val server = FakeServer()
     server.project = server.project.copy(
       options = listOf(
@@ -630,114 +768,465 @@ class AppTest {
       ),
       colorways = listOf(Colorway("cw1", "Royal", mapOf("Body color" to "c3", "Variant" to "Carts"))),
     )
-    val services = services(server)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    // The default variant is marked, and the colorway's once that is chosen.
+    openProject(services(server))
     onNodeWithContentDescription("Variant: Carts").assertIsSelected()
-    onNodeWithContentDescription("Colorway: Royal").performClick()
-    waitForIdle()
-
-    onNodeWithContentDescription("Variant: Slim").performClick()
-    waitForIdle()
+    press("Colorway: Royal")
+    press("Variant: Slim")
     onNodeWithContentDescription("Variant: Slim").assertIsSelected()
     assertEquals(ResolveRequest(colorway = "cw1", choices = mapOf("Variant" to "Slim")), server.resolved)
-    onNodeWithContentDescription("Body color").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Pick Gold").performClick()
-    waitForIdle()
-    val asked = ResolveRequest(colorway = "cw1", choices = mapOf("Variant" to "Slim", "Body color" to "c2"))
-    assertEquals(asked, server.resolved)
+    press("Body color")
+    press("Pick Gold")
+    val looked = mapOf("Variant" to "Slim", "Body color" to "c2")
+    assertEquals(ResolveRequest(colorway = "cw1", choices = looked), server.resolved)
     shot("18-print-choices")
 
-    // Slicing asks for the same, and the queue says what it was.
-    onNodeWithText("Slice 2 plates").performClick()
+    onNodeWithText("New job").performClick()
     waitForIdle()
-    assertEquals(listOf(asked, asked), server.packaged)
-    onNodeWithContentDescription("Queue").performClick()
+    // Both slots are gold, which is named once; the slim variant prints only the inserts.
+    onNodeWithContentDescription("Job name").assertTextEquals("Pocket Case · Gold")
+    onNodeWithContentDescription("Print Inserts").assertExists()
+    onNodeWithContentDescription("Print Case and lid").assertDoesNotExist()
+    // The name follows the colors until one is typed.
+    onAllNodes(hasContentDescription("Body color")).onLast().performClick()
     waitForIdle()
-    onNodeWithContentDescription("Remove the run Pocket Case, Royal · Slim · Gold").assertExists()
+    press("Pick Black")
+    onNodeWithContentDescription("Job name").assertTextEquals("Pocket Case · Black, Gold")
+    onNodeWithContentDescription("Job name").performTextClearance()
+    waitForIdle()
+    onNodeWithText("Give the job a name.").assertExists()
+    onNodeWithText("Create job").assertIsNotEnabled()
+    onNodeWithContentDescription("Job name").performTextInput("For the fair")
+    waitForIdle()
+    onAllNodes(hasContentDescription("Body color")).onLast().performClick()
+    waitForIdle()
+    press("Pick Royal Purple")
+    onNodeWithContentDescription("Job name").assertTextEquals("For the fair")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals("For the fair", server.asked.single().name)
+    assertEquals(mapOf("Variant" to "Slim", "Body color" to "c3"), server.asked.single().choices)
 
-    // Another colorway starts again from its own answers.
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Colorway: The defaults").performClick()
-    waitForIdle()
+    // What was chosen in the dialog is the job's own: the page still shows what it did.
+    onNodeWithContentDescription("Variant: Slim").assertIsSelected()
+    press("Colorway: The defaults")
     assertEquals(ResolveRequest(), server.resolved)
   }
 
-  @Test
-  fun `with more than one printer a job can be given one, and that is what is sliced for`() = runComposeUiTest {
-    val server = FakeServer()
-    val presets = FakePresets()
-    presets.printers += listOf(p2s, Printer("p1s", "P1S", "Bambu Lab P1S", "m2"))
-    val services = services(server, presets = presets)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    // Left alone, the server picks, and the chip it picked says so.
-    for (job in listOf("Inserts", "Case and lid")) assertChosen(job, "P2S", auto = true)
-    onNodeWithContentDescription("Let the server pick").assertDoesNotExist()
-
-    onNodeWithContentDescription("Print Inserts on P1S").performClick()
-    waitForIdle()
-    assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s")), server.resolved)
-    assertChosen("Inserts", "P1S", auto = false)
-    assertChosen("Case and lid", "P2S", auto = true)
-    shot("19-pick-printer")
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    assertEquals(mapOf("Inserts" to "p1s"), server.packaged.last().printers)
-
-    // The choice is still there after a look at the queue.
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    assertChosen("Inserts", "P1S", auto = false)
-    assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s")), server.resolved)
-
-    // Sliced, the printer can still be changed: that puts the slice aside and the job is sliced for the other.
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    assertEquals(2, handOffs().fetchSemanticsNodes().size)
-    onNodeWithContentDescription("Print Case and lid on P1S").performClick()
-    waitForIdle()
-    assertEquals(0, handOffs().fetchSemanticsNodes().size)
-    assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s", "Case and lid" to "p1s")), server.resolved)
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    assertEquals(mapOf("Inserts" to "p1s", "Case and lid" to "p1s"), server.packaged.last().printers)
-    onAllNodes(hasContentDescription("Let the server pick"))[0].performClick()
-    waitForIdle()
-    assertChosen("Case and lid", "P2S", auto = true)
-
-    // Back to the server's pick.
-    onNodeWithContentDescription("Colorway: Royal").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Let the server pick").performClick()
-    waitForIdle()
-    assertEquals(ResolveRequest(colorway = "cw1"), server.resolved)
-    assertEquals(RunChoices(colorway = "cw1"), services.runChoices["p1"])
-
-    // Pressing the chip the server picked makes it the person's own.
-    onNodeWithContentDescription("Print Inserts on P2S").performClick()
-    waitForIdle()
-    assertChosen("Inserts", "P2S", auto = false)
-    assertEquals(ResolveRequest(colorway = "cw1", printers = mapOf("Inserts" to p2s.id)), server.resolved)
+  /** The machines of two printers: a busy and an idle P1S, and an idle P2S with what the job needs. */
+  private fun workshop() = twoMachines().apply {
+    kept!!.add(machine("m3", "Bench P2S", p2s))
+    machines = {
+      if (lookedAt.last() == p2s.id) listOf(MachineStatus("m3", "Bench P2S", readAt, state(tray(0, "PLA", "#161616"), tray(1, "PLA", "#C9A24A")), null))
+      else listOf(MachineStatus("m1", "Left P1S", readAt, state(tray(0, "PLA", "#161616"), activity = PrinterActivity.PRINTING, progress = 43, minutes = 75), null), MachineStatus("m2", "Right P1S", readAt, state(tray(2, "PLA", "#C9A24A")), null))
+    }
   }
 
-  /** A job's name in the tray: the same words are also on the model's tab for that job, which can be pressed. */
-  private fun ComposeUiTest.jobName(job: String) = onNode(androidx.compose.ui.test.hasText(job) and !androidx.compose.ui.test.hasClickAction())
+  @Test
+  fun `three copies are split over two machines, which have to add up, and each printer's file is sliced once`() = runDesktopComposeUiTest(1280, 820) {
+    val server = workshop()
+    openProject(services(server, presets = printers()))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    // Each printer that has machines was read once, for the page and the dialog alike.
+    assertEquals(listOf(p2s.id, "p1s"), server.lookedAt)
+    repeat(2) { press("Quantity: one more") }
+    onNodeWithText("2 files, 6 prints").assertExists()
+    onNodeWithText("Slices 2 files for 6 prints. Nothing is sent yet.").assertExists()
 
-  /** Which chip of a job is chosen, and whether it says that the server chose it. */
-  private fun ComposeUiTest.assertChosen(job: String, printer: String, auto: Boolean) {
-    val chosen = onAllNodes(hasContentDescription("Print $job on ", substring = true) and androidx.compose.ui.test.isSelected()).fetchSemanticsNodes().single()
-    assertEquals(listOf("Print $job on $printer"), chosen.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription])
-    assertEquals(listOfNotNull(printer, "AUTO".takeIf { auto }), chosen.config[androidx.compose.ui.semantics.SemanticsProperties.Text].map { it.text })
+    press("Add a machine for Case and lid")
+    onNodeWithContentDescription("Copies of Case and lid 1: 2").assertExists()
+    onNodeWithContentDescription("Copies of Case and lid 2: 1").assertExists()
+    press("Machine for Case and lid 2")
+    shot("7-new-job-machines")
+    onAllNodesWithTextCompat("Right P1S").onLast().performClick()
+    waitForIdle()
+    onNodeWithText("3 files, 6 prints").assertExists()
+    // The counts must come to the quantity before it can be created, and it says where they do not.
+    press("Copies of Case and lid 1: one less")
+    onNodeWithText("Case and lid has 2 of 3 copies placed.").assertExists()
+    onNodeWithText("Create job").assertIsNotEnabled()
+    press("Copies of Case and lid 2: one more")
+    onNodeWithText("Create job").assertIsEnabled()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("8-new-job-three")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+
+    assertEquals(listOf(PlateCopies("Case and lid", listOf(CopiesOn(1, "m3"), CopiesOn(2, "m2"))), PlateCopies("Inserts", listOf(CopiesOn(3, "m3")))), server.asked.single().plates)
+    assertEquals(List(6) { PrintStatus.READY }, server.made.single().states)
+    assertEquals(listOf("Case and lid for P2S", "Case and lid for P1S", "Inserts for P2S"), slices)
+    onNodeWithText("6 prints to send").assertExists()
+  }
+
+  @Test
+  fun `a plate left out is not printed, and a job needs at least one`() = runComposeUiTest {
+    val server = FakeServer()
+    openProject(services(server, presets = printers()))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Print Inserts")
+    press("Print Case and lid")
+    onNodeWithText("Tick at least one plate.").assertExists()
+    onNodeWithText("Create job").assertIsNotEnabled()
+    press("Print Case and lid")
+    // With no machines set up a printer is chosen instead.
+    press("Machine for Case and lid")
+    onAllNodesWithTextCompat("P1S").onLast().performClick()
+    waitForIdle()
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(listOf(PlateCopies("Case and lid", listOf(CopiesOn(1, null, "p1s")))), server.asked.single().plates)
+    assertEquals(listOf("Case and lid for P1S"), slices)
+  }
+
+  @Test
+  fun `a project that is not set up says what is missing, and the plates that are can still be printed`() = runComposeUiTest {
+    val server = FakeServer(ready = false)
+    openProject(services(server))
+    onNodeWithText("• plate 'Inserts' has no recipe").assertExists()
+    shot("9-not-ready")
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithText("Some plates cannot be sliced yet.").assertExists()
+    onNodeWithText("Create job").assertIsNotEnabled()
+    press("Print Inserts")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(listOf(PrintStatus.READY), server.made.single().states)
+  }
+
+  @Test
+  fun `one plate that cannot be sliced does not stop the other, says why, and can be tried again`() = runComposeUiTest {
+    val server = FakeServer()
+    var broken = true
+    openProject(services(server, fails = { broken && it.jobId == "j1" }))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Quantity: one more")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(listOf(PrintStatus.FAILED, PrintStatus.FAILED, PrintStatus.READY, PrintStatus.READY), server.made.single().states)
+    // The copies share the failure as they would the slice.
+    assertEquals(listOf("Case and lid for P2S", "Inserts for P2S"), slices)
+    press("Open job Pocket Case · Black, Gold")
+    assertEquals(2, onAllNodesWithTextCompat("Case and lid could not be sliced for P2S: it does not fit").fetchSemanticsNodes().size)
+    onNodeWithContentDescription("Send Inserts 1 of 2").assertExists()
+
+    broken = false
+    press("Slice Case and lid 1 of 2 again")
+    assertEquals(listOf(PrintStatus.READY, PrintStatus.FAILED, PrintStatus.READY, PrintStatus.READY), server.made.single().states)
+  }
+
+  @Test
+  fun `what the server will not have sliced is the print's failure, and a server out of reach is not`() = runComposeUiTest {
+    val server = FakeServer().apply { refusePackage = "color 'Black', which slot 'Body' of this job is printed in, no longer exists" }
+    val services = services(server)
+    openProject(services)
+    makeJob()
+    assertEquals("color 'Black', which slot 'Body' of this job is printed in, no longer exists", server.made.single().prints[0].message)
+    press("Open job Pocket Case · Black, Gold")
+
+    server.refusePackage = null
+    onNodeWithText("Re-slice").performClick()
+    waitForIdle()
+    assertEquals(listOf(PrintStatus.READY, PrintStatus.READY), server.made.single().states)
+    // Everything is sliced anew when asked, whatever is on disk.
+    assertEquals(2, slices.size)
+    onNodeWithText("Re-slice").performClick()
+    waitForIdle()
+    assertEquals(4, slices.size)
+
+    server.jobsFail = { java.net.ConnectException("the server is off") }
+    onNodeWithText("Reload").performClick()
+    waitForIdle()
+    onNodeWithText("The jobs could not be read: the server is off").assertExists()
+    server.jobsFail = null
+    mainClock.advanceTimeBy(16_000)
+    waitForIdle()
+    onNodeWithText("The jobs could not be read: the server is off").assertDoesNotExist()
+  }
+
+  @Test
+  fun `the jobs screen has what waits first, finds jobs, and sends from there`() = runDesktopComposeUiTest(1280, 820) {
+    val server = workshop()
+    val sent = Sent()
+    val services = services(server, sent, presets = printers())
+    startConnected(services)
+    press("Jobs")
+    onNodeWithText("No jobs. Make one with New job, here or on a project's page.").assertExists()
+    fun make(name: String, order: String?, quantity: Int = 1) {
+      onNodeWithText("New job").performClick()
+      waitForIdle()
+      press("New job of Pocket Case")
+      onNodeWithContentDescription("Job name").performTextClearance()
+      onNodeWithContentDescription("Job name").performTextInput(name)
+      order?.let { onNodeWithContentDescription("Order reference").performTextInput(it) }
+      repeat(quantity - 1) { press("Quantity: one more") }
+      waitForIdle()
+      onNodeWithText("Create job").performClick()
+      waitForIdle()
+    }
+    make("Ready one", "1184")
+    make("Printing one", "1182", quantity = 3)
+    make("Over", null)
+    make("Elsewhere", "1190")
+    make("Stopped", "1179")
+    val (ready, printing, over, elsewhere, stopped) = server.made.toList()
+    printing.prints.forEachIndexed { at, print -> server.change(printing.id, print.id) { if (at < 2) it.copy(status = PrintStatus.DONE, finishedAtEpochMillis = services.now()) else if (at == 2) it.copy(status = PrintStatus.PRINTING, progress = 42, startedAtEpochMillis = services.now()) else it.copy(status = PrintStatus.SENT) } }
+    over.prints.forEach { server.savePrintStatus(over.id, it.id, PrintStatus.DONE) }
+    elsewhere.prints.forEach { print -> server.change(elsewhere.id, print.id) { it.copy(id = "other-${it.id}", code = "${it.code}9", status = PrintStatus.SLICING, slice = null) } }
+    server.change(stopped.id, stopped.prints[1].id) { it.copy(status = PrintStatus.ATTENTION, message = "stopped on the printer at 61%") }
+    // Nothing tells the app yet, so it asks by itself every fifteen seconds.
+    mainClock.advanceTimeBy(16_000)
+    waitForIdle()
+
+    onNodeWithText("WAITING FOR YOU · 2").assertExists()
+    onNodeWithText("ON THE MACHINES · 1").assertExists()
+    onNodeWithText("SLICING · 1").assertExists()
+    onNodeWithText("2 waiting").assertExists()
+    onNodeWithText("Active 4").assertExists()
+    onNodeWithText("4 active jobs · 12 prints").assertExists()
+    onNodeWithText("Inserts: stopped on the printer at 61% · 1 ready").assertExists()
+    onNodeWithText("Printing 42%").assertExists()
+    press("Show the prints of Ready one")
+    press("Show the prints of Elsewhere")
+    onNodeWithContentDescription("Slice Inserts here").assertExists()
+    shot("10-jobs")
+
+    press("Send Case and lid")
+    onNodeWithText("Before you send Case and lid").assertExists()
+    onNodeWithText("This print is for Bench P2S. Choose it in Bambu Connect.").assertExists()
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    handOffs().onLast().performClick()
+    waitForIdle()
+    assertEquals(listOf(PrintStatus.SENT, PrintStatus.READY), server.made[0].states)
+    assertEquals(listOf("Pocket Case - Case and lid PD-TEST1-1.gcode.3mf"), sent.files.map { it.name })
+
+    // Found by order or by a print's code; and those that are over are behind the other tab.
+    fun find(words: String) {
+      onNodeWithContentDescription("Find a job").performTextClearance()
+      onNodeWithContentDescription("Find a job").performTextInput(words)
+      waitForIdle()
+    }
+    find("1182")
+    onNodeWithContentDescription("Open job Printing one").assertExists()
+    onNodeWithContentDescription("Open job Ready one").assertDoesNotExist()
+    find("pd-test5-2")
+    onNodeWithContentDescription("Open job Stopped").assertExists()
+    onNodeWithContentDescription("Open job Printing one").assertDoesNotExist()
+    find("nothing like it")
+    onNodeWithText("No job matches.").assertExists()
+    onNodeWithContentDescription("Find a job").performTextClearance()
+    onNodeWithText("Done 1").performClick()
+    waitForIdle()
+    press("Open job Over")
+    // Back from the job, the screen is as it was left.
+    services.commands.tryEmit(Command.Back)
+    waitForIdle()
+    onNodeWithContentDescription("Open job Over").assertExists()
+  }
+
+  @Test
+  fun `a job's page sets a status by hand, moves a print to another printer, and edits its details`() = runDesktopComposeUiTest(1440, 900) {
+    val server = workshop()
+    openProject(services(server, presets = printers()))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Quantity: one more")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    press("Open job Pocket Case · Black, Gold")
+    onNodeWithText("0 of 4 prints done · 4 ready to send").assertExists()
+    val first = slices.size
+
+    // The same printer's other machine would need no slice; another printer does.
+    press("Machine for Case and lid 2 of 2")
+    onAllNodesWithTextCompat("Left P1S").onLast().performClick()
+    waitForIdle()
+    assertEquals("m1", server.made.single().prints[1].machineId)
+    assertEquals(first + 1, slices.size)
+    assertEquals("Case and lid for P1S", slices.last())
+    press("Machine for Case and lid 2 of 2")
+    onAllNodesWithTextCompat("Right P1S").onLast().performClick()
+    waitForIdle()
+    assertEquals("m2", server.made.single().prints[1].machineId)
+    assertEquals(PrintStatus.READY, server.made.single().prints[1].status)
+    assertEquals(first + 1, slices.size)
+
+    press("Status of Case and lid 1 of 2")
+    onAllNodesWithTextCompat("Done").onLast().performClick()
+    waitForIdle()
+    assertEquals(PrintStatus.DONE, server.made.single().prints[0].status)
+    server.change("job1", "job1-3") { it.copy(status = PrintStatus.PRINTING, progress = 42) }
+    onNodeWithText("Reload").performClick()
+    waitForIdle()
+    onNodeWithText("1 of 4 prints done · 1 printing · 2 ready to send").assertExists()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("11-job")
+
+    onNodeWithText("Edit").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Order reference").performTextInput("1182")
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    assertEquals("1182", server.made.single().orderRef)
+    press("Rename Pocket Case · Black, Gold")
+    onNodeWithContentDescription("Job name").performTextClearance()
+    onNodeWithContentDescription("Job name").performTextInput("For the fair")
+    onNodeWithText("Save").performClick()
+    waitForIdle()
+    assertEquals("For the fair" to "1182", server.made.single().let { it.name to it.orderRef })
+
+    onNodeWithText("Mark done").performClick()
+    waitForIdle()
+    assertEquals(List(4) { PrintStatus.DONE }, server.made.single().states)
+    onNodeWithText("Mark done").assertIsNotEnabled()
+  }
+
+  @Test
+  fun `a job is duplicated into a new one, and deleted with its files after a second press`() = runComposeUiTest {
+    val server = FakeServer()
+    val services = services(server)
+    openProject(services)
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Print Inserts")
+    press("Quantity: one more")
+    onNodeWithContentDescription("Order reference").performTextInput("1184")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    press("Open job Pocket Case · Black, Gold")
+    onNodeWithText("Duplicate").performClick()
+    waitForIdle()
+    onNodeWithContentDescription("Order reference").assertTextEquals("1184")
+    onNodeWithContentDescription("Quantity: 2").assertExists()
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    // The same in everything but who it is, and it is the one now open.
+    assertEquals(server.asked[0].plates, server.asked[1].plates)
+    assertEquals(server.asked[0].name, server.asked[1].name)
+    onNodeWithText("PD-TEST2").assertExists()
+
+    val files = server.made[1].prints.map { assertNotNull(services.jobs.local(it)).file }
+    assertTrue(files.all { it.isFile })
+    onNodeWithText("Delete").performClick()
+    waitForIdle()
+    assertEquals(2, server.made.size)
+    onNodeWithText("Really delete?").performClick()
+    waitForIdle()
+    assertEquals(listOf("job1"), server.made.map { it.id })
+    assertTrue(files.none { it.exists() })
+    // Back where the first was opened from, with that one still there.
+    onNodeWithText("JOBS · 1").assertExists()
+    assertTrue(server.made[0].prints.all { services.jobs.local(it) != null })
+  }
+
+  @Test
+  fun `prints left over at the last quit are sliced at launch, and another computer's are only when asked`() = runComposeUiTest {
+    val server = FakeServer()
+    val before = services(server)
+    before.session = before.open(Connection("https://printdesk.test", "pd_good"))
+    // Created, and the app quit before its worker got to it.
+    kotlinx.coroutines.runBlocking { before.jobs.create(CreatePrintJob("p1", "Left over", 1, listOf(PlateCopies("Inserts", listOf(CopiesOn(1, null, p2s.id)))))) }
+    server.createPrintJob(CreatePrintJob("p1", "Of another", 1, listOf(PlateCopies("Inserts", listOf(CopiesOn(1, null, p2s.id))))))
+    val done = server.createPrintJob(CreatePrintJob("p1", "Sliced there", 1, listOf(PlateCopies("Inserts", listOf(CopiesOn(1, null, p2s.id))))))
+    server.change(done.id, done.prints[0].id) { it.copy(status = PrintStatus.READY, slice = app.printdesk.model.PrintSlice(60, 1.0, listOf(1.0), "ab", "Other Mac")) }
+
+    openProject(services(server))
+    assertEquals(listOf(PrintStatus.READY, PrintStatus.SLICING, PrintStatus.READY), server.made.map { it.prints[0].status })
+    press("Open job Of another")
+    onNodeWithText("Waiting for another computer").assertExists()
+    press("Slice Inserts here")
+    assertEquals(PrintStatus.READY, server.made[1].prints[0].status)
+    onNode(hasClickLabel("Back to Pocket Case")).performClick()
+    waitForIdle()
+    press("Open job Sliced there")
+    onNodeWithText("Sliced on another computer").assertExists()
+    onNodeWithContentDescription("Send Inserts").assertDoesNotExist()
+    press("Slice Inserts here")
+    onNodeWithContentDescription("Send Inserts").assertExists()
+    assertEquals("Bench Mac", server.made[2].prints[0].slice?.slicedOn)
+  }
+
+  @Test
+  fun `how a project was looked at is there at the next launch, taken over from the queue's file, which goes`() = runComposeUiTest {
+    val old = File(root, "work/queue.json").apply { parentFile.mkdirs(); writeText("""{"server":"https://printdesk.test","queue":[{"anything":1}],"choices":{"p1":{"colorway":"cw1","printers":{"Inserts":"p1s"},"picture":true}}}""") }
+    val server = FakeServer()
+    val services = services(server)
+    openProject(services)
+    assertEquals(ViewChoices(colorway = "cw1", picture = true), services.views["p1"])
+    onNodeWithContentDescription("Colorway: Royal").assertIsSelected()
+    onNodeWithText("JOBS · 0").assertExists()
+    assertTrue(!old.exists())
+
+    val again = services(server)
+    again.open(Connection("https://printdesk.test", "pd_good"))
+    assertEquals(ViewChoices(colorway = "cw1", picture = true), again.views["p1"])
+    again.open(Connection("https://other.test", "pd_good"))
+    assertEquals(emptyMap(), again.views.toMap())
+  }
+
+  @Test
+  fun `old slices are counted and cleared, but never one that a job still going uses`() = runComposeUiTest {
+    val server = FakeServer()
+    val services = services(server)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    // Two earlier slices on disk, and something that is not a slice at all.
+    val stale = listOf("0123456789abcdef-printer", "fedcba9876543210-printer").map { File(services.workRoot, it).apply { mkdirs(); File(this, "old.gcode.3mf").writeBytes(ByteArray(1500)) } }
+    val other = File(services.workRoot, "notes").apply { mkdirs() }
+    start(services)
+    press("Jobs")
+    onNodeWithText("2 old slices on disk, 3 KB").assertExists()
+    press("Open Pocket Case")
+    makeJob()
+    press("Jobs")
+    onNodeWithText("2 old slices on disk, 3 KB").assertExists()
+    onNodeWithText("Clear old slices").performClick()
+    waitForIdle()
+
+    onNodeWithText("Cleared 2 old slices, 3 KB.").assertExists()
+    assertEquals(listOf(false, false), stale.map { it.exists() })
+    assertTrue(other.exists() && server.made.single().prints.all { services.jobs.local(it) != null })
+    onNodeWithText("Clear old slices").assertIsNotEnabled()
+  }
+
+  @Test
+  fun `the job screens keep their names and buttons in the smallest windows`() {
+    for ((width, height) in listOf(1120 to 640, 1280 to 820)) runDesktopComposeUiTest(width, height) {
+      val server = workshop()
+      openProject(services(server, presets = printers()))
+      fun whole(description: String, right: Int) {
+        val at = onAllNodes(hasContentDescription(description)).onLast().fetchSemanticsNode().boundsInRoot
+        assertTrue(at.width >= 48 && at.right <= right, "$description is cut at $width")
+      }
+      onNodeWithText("New job").performClick()
+      waitForIdle()
+      shot("12-new-job-$width")
+      press("Quantity: one more")
+      onNodeWithText("Create job").performClick()
+      waitForIdle()
+      shot("12-project-jobs-$width")
+      press("Open job Pocket Case · Black, Gold")
+      whole("Send Case and lid 1 of 2", width - 281)
+      whole("Show the file of Case and lid 1 of 2", width - 281)
+      shot("12-job-$width")
+      press("Jobs")
+      press("Show the prints of Pocket Case · Black, Gold")
+      whole("Send Case and lid 1 of 2", width)
+      shot("12-jobs-$width")
+    }
+  }
+
+  @Test
+  fun `a computer's name does not give away whose it is`() {
+    assertEquals("MacBook Pro", computerName("Sams-MacBook-Pro.local", "sam"))
+    assertEquals("Mac mini", computerName("Sams-Mac-mini.local", "sam"))
+    assertEquals("workbench", computerName("workbench.local", "sam"))
+    assertEquals("a Mac", computerName("sam.local", "sam"))
+    assertEquals("a Mac", computerName("", ""))
   }
 
   private fun ComposeUiTest.awaitText(text: String) = waitUntil(timeoutMillis = 5_000) { onAllNodesWithTextCompat(text).fetchSemanticsNodes().isNotEmpty() }
@@ -791,20 +1280,20 @@ class AppTest {
     onNodeWithText("Picture").performClick()
     waitForIdle()
     assertOnPicture()
-    onNodeWithContentDescription("Queue").performClick()
+    onNodeWithContentDescription("Jobs").performClick()
     waitForIdle()
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
     assertOnPicture()
     assertEquals(listOf("j1"), server.meshed)
-    assertEquals(RunChoices(picture = true), services.runChoices["p1"])
+    assertEquals(ViewChoices(picture = true), services.views["p1"])
     // And at the next launch.
     services.keep()
-    assertEquals(RunChoices(picture = true), services.runs.load("https://printdesk.test")?.second?.get("p1"))
+    assertEquals(ViewChoices(picture = true), services.viewStore.load("https://printdesk.test")["p1"])
 
     onNodeWithText("3D").performClick()
     awaitText(turning)
-    assertEquals(RunChoices(), services.runChoices["p1"])
+    assertEquals(ViewChoices(), services.views["p1"])
 
     // Chosen by hand, it stays and says why there is nothing on it.
     onNodeWithText("Picture").performClick()
@@ -823,7 +1312,7 @@ class AppTest {
 
     assertOnPicture()
     assertEquals(listOf("j1"), server.meshed)
-    assertEquals(RunChoices(), services.runChoices["p1"])
+    assertEquals(ViewChoices(), services.views["p1"])
 
     server.models = true
     services.commands.tryEmit(Command.Reload)
@@ -846,109 +1335,73 @@ class AppTest {
   }
 
   @Test
-  fun `sending opens one job and says what to do next`() = runComposeUiTest {
+  fun `a print is sent only after each filament is ticked as loaded, and a sent one opens again at once`() = runComposeUiTest {
     val sent = Sent()
     val server = FakeServer()
-    val services = services(server, sent)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
+    val services = services(server, sent, warnings = listOf("Purge volumes are placeholders."))
+    openProject(services)
+    makeJob()
+    press("Open job Pocket Case · Black, Gold")
 
-    sendThroughCheck(0)
-
-    assertEquals(listOf("Case and lid"), sent.jobs)
-    onNodeWithText("Open again").assertExists()
-    onNodeWithText("In Bambu Connect, choose the printer and start it there.").assertExists()
-    shot("7-sent")
-  }
-
-  /** Presses the hand-off of the job at [index] among those not sent, ticks every filament, and confirms. */
-  private fun ComposeUiTest.sendThroughCheck(index: Int) {
-    handOffs()[index].performClick()
-    waitForIdle()
-    onNodeWithText("Tick all").performClick()
-    waitForIdle()
-    // The dialog is the newest layer, so its button is the last with this label.
-    handOffs().onLast().performClick()
-    waitForIdle()
-  }
-
-  @Test
-  fun `a job is sent only after each filament is ticked as loaded, and a sent one opens again at once`() = runComposeUiTest {
-    val sent = Sent()
-    val services = services(FakeServer(), sent, warnings = listOf("Purge volumes are placeholders."))
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-
-    // The second job's parts were placed again, so its check has every kind of line.
-    handOffs()[1].performClick()
-    waitForIdle()
+    // The second plate's parts were placed again, so its check has every kind of line.
+    press("Send Inserts")
     val confirm = { handOffs().onLast() }
     onNodeWithText("Before you send Inserts").assertExists()
     onNodeWithText("Sliced for P2S · 25m · 143.3 g").assertExists()
-    // Both lines are on the page behind as well: the warning once for each job, the other under its row.
-    assertEquals(3, onAllNodesWithTextCompat("Purge volumes are placeholders.").fetchSemanticsNodes().size)
-    assertEquals(2, onAllNodesWithTextCompat("Parts were placed again to fit this printer.").fetchSemanticsNodes().size)
+    onNodeWithText("Purge volumes are placeholders.").assertExists()
+    onNodeWithText("Parts were placed again to fit this printer.").assertExists()
     onNodeWithText("Which printer it goes to is chosen in Bambu Connect.").assertExists()
     onNodeWithContentDescription("Not loaded: 1, Black").assertExists()
     onNodeWithContentDescription("Not loaded: 2, Gold").assertExists()
     confirm().assertIsNotEnabled()
 
     // One tick is not enough; both are, and taking one back is not again.
-    onNodeWithContentDescription("Not loaded: 1, Black").performClick()
-    waitForIdle()
+    press("Not loaded: 1, Black")
     onNodeWithContentDescription("Loaded: 1, Black").assertIsSelected()
     confirm().assertIsNotEnabled()
     shot("21-preflight")
-    onNodeWithContentDescription("Not loaded: 2, Gold").performClick()
-    waitForIdle()
+    press("Not loaded: 2, Gold")
     confirm().assertIsEnabled()
-    onNodeWithContentDescription("Loaded: 1, Black").performClick()
-    waitForIdle()
+    press("Loaded: 1, Black")
     confirm().assertIsNotEnabled()
-    onNodeWithText("Tick all").performClick()
-    waitForIdle()
-    confirm().assertIsEnabled()
 
     // Cancelling sends nothing, and the ticks are gone the next time.
     onNodeWithText("Cancel").performClick()
     waitForIdle()
     onNodeWithText("Before you send Inserts").assertDoesNotExist()
     assertEquals(emptyList(), sent.jobs)
-    handOffs()[1].performClick()
-    waitForIdle()
+    press("Send Inserts")
     onNodeWithContentDescription("Not loaded: 1, Black").assertExists()
-    confirm().assertIsNotEnabled()
     onNodeWithText("Tick all").performClick()
     waitForIdle()
     confirm().performClick()
     waitForIdle()
     onNodeWithText("Before you send Inserts").assertDoesNotExist()
     assertEquals(listOf("Inserts"), sent.jobs)
+    assertEquals(PrintStatus.SENT, server.made.single().prints[1].status)
 
-    // Sent once, it opens again without the check, here and in the queue.
-    onNodeWithText("Open again").performClick()
+    // Sent once, it opens again without the check.
+    press("Send Inserts again")
+    assertEquals(listOf("Inserts", "Inserts"), sent.jobs)
+
+    // A hand-off that fails leaves the print ready, and a file written over since is not sent.
+    sent.fails = "it did not start"
+    press("Send Case and lid")
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    confirm().performClick()
+    waitForIdle()
+    onNodeWithText("Bambu Connect could not be opened: it did not start").assertExists()
+    assertEquals(PrintStatus.READY, server.made.single().prints[0].status)
+    sent.fails = null
+    services.jobs.local(server.made.single().prints[0])!!.file.apply { setWritable(true); appendText("spoiled") }
+    press("Send Case and lid")
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    confirm().performClick()
     waitForIdle()
     assertEquals(listOf("Inserts", "Inserts"), sent.jobs)
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    onNodeWithText("Open again").performClick()
-    waitForIdle()
-    assertEquals(listOf("Inserts", "Inserts", "Inserts"), sent.jobs)
-    // A job not sent yet is checked in the queue too.
-    onNodeWithText("Open in Bambu Connect").performClick()
-    waitForIdle()
-    onNodeWithText("Before you send Case and lid").assertExists()
-    onNodeWithText("Close").performClick()
-    waitForIdle()
-    assertEquals(3, sent.jobs.size)
+    assertEquals(PrintStatus.READY, server.made.single().prints[0].status)
   }
 
   private val readAt = 1_700_000_000_000
@@ -963,17 +1416,13 @@ class AppTest {
   private fun read(name: String, state: PrinterState) = MachineStatus("id-$name", name, readAt, state, null)
   private fun unread(name: String, message: String) = MachineStatus("id-$name", name, readAt, null, StatusProblem(StatusProblem.Kind.UNREACHABLE, message))
 
-  /** Slices the project and opens the check of its first job. */
-  private fun ComposeUiTest.openCheck(server: FakeServer, sent: Sent = Sent()) {
-    val services = services(server, sent)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    handOffs()[0].performClick()
-    waitForIdle()
+  /** Makes a job of the project, which is sliced at once, and opens the check of its first print. */
+  private fun ComposeUiTest.openCheck(server: FakeServer, sent: Sent = Sent(), warnings: List<String> = emptyList()) {
+    val services = services(server, sent, warnings = warnings)
+    openProject(services)
+    makeJob()
+    press("Open job Pocket Case · Black, Gold")
+    press("Send Case and lid")
   }
 
   /** The check still asks for every tick, whatever the machine said, and then sends. */
@@ -1089,8 +1538,7 @@ class AppTest {
     // Nothing is remembered: opened again, the better one is first and nothing is ticked.
     onNodeWithText("Cancel").performClick()
     waitForIdle()
-    handOffs()[0].performClick()
-    waitForIdle()
+    press("Send Case and lid")
     onNodeWithText("Workshop right").assertIsSelected()
     onNodeWithContentDescription("Not loaded: 2, Gold").assertExists()
   }
@@ -1140,214 +1588,41 @@ class AppTest {
   }
 
   @Test
-  fun `a status call that never answers does not hold up ticking and sending`() = runComposeUiTest {
+  fun `machines that never answer hold up neither making a job, slicing it, ticking nor sending`() = runComposeUiTest {
     val sent = Sent()
     val never = CountDownLatch(1)
-    val stopped = CountDownLatch(1)
-    val server = FakeServer().apply { machines = { try { never.await(); null } finally { stopped.countDown() } } }
+    val server = twoMachines().apply { kept!!.add(machine("m3", "Bench P2S", p2s)); machines = { never.await(); null } }
     // Off the test's thread, as in the real app, or the wait would hold the test up.
-    val services = services(server, sent, io = Dispatchers.IO)
+    val services = services(server, sent, presets = printers(), io = Dispatchers.IO)
     services.store.save(Connection("https://printdesk.test", "pd_good"))
-    fun appears(text: String) = waitUntil(timeoutMillis = 10_000) { onAllNodesWithTextCompat(text).fetchSemanticsNodes().isNotEmpty() }
+    fun until(done: () -> Boolean) = waitUntil(timeoutMillis = 10_000) { done() }
+    fun appears(text: String) = until { onAllNodesWithTextCompat(text).fetchSemanticsNodes().isNotEmpty() }
+    fun described(text: String) = until { onAllNodes(hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty() }
     start(services)
-    waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("Open Pocket Case")).fetchSemanticsNodes().isNotEmpty() }
+    described("Open Pocket Case")
     onNodeWithContentDescription("Open Pocket Case").performClick()
-    appears("Slice 2 plates")
-    onNodeWithText("Slice 2 plates").performClick()
-    waitUntil(timeoutMillis = 10_000) { handOffs().fetchSemanticsNodes().size == 2 }
-    handOffs()[0].performClick()
+    appears("New job")
+    onNodeWithText("New job").performClick()
+    appears("Slices in the background. Nothing is sent yet.")
+    onNodeWithText("Create job").performClick()
+    described("Open job Pocket Case · Black, Gold")
+    onNodeWithContentDescription("Open job Pocket Case · Black, Gold").performClick()
+    described("Send Case and lid")
+    onNodeWithContentDescription("Send Case and lid").performClick()
     appears("Reading what is loaded…")
-    onNodeWithText("Reading…").assertIsNotEnabled()
     onNodeWithContentDescription("Not loaded: 1, Black").performClick()
     onNodeWithContentDescription("Not loaded: 2, Gold").performClick()
-    handOffs().onLast().assertIsEnabled()
     handOffs().onLast().performClick()
-    waitUntil(timeoutMillis = 10_000) { sent.jobs == listOf("Case and lid") }
-    // The closed check gave up waiting.
-    waitUntil(timeoutMillis = 10_000) { stopped.count == 0L }
+    until { sent.jobs == listOf("Case and lid") }
+    never.countDown()
   }
 
   @Test
-  fun `sliced jobs keep readable names in a narrow window, where the hand-off's label gives way`() {
-    // The tests' usual window, the smallest the real one can be, and the size it opens at.
-    for ((width, height, label) in listOf(Triple(1024, 768, "Open"), Triple(1120, 640, "Open"), Triple(1280, 820, "Open in Bambu Connect"))) {
-      runDesktopComposeUiTest(width, height) {
-        val presets = FakePresets()
-        presets.printers += listOf(p2s, Printer("p1s", "P1S", "Bambu Lab P1S", "m2"))
-        val services = services(FakeServer(), presets = presets)
-        services.store.save(Connection("https://printdesk.test", "pd_good"))
-        start(services)
-        onNodeWithContentDescription("Open Pocket Case").performClick()
-        waitForIdle()
-        onNodeWithText("Slice 2 plates").performClick()
-        waitForIdle()
-        shot("22-sliced-$width")
-        val name = jobName("Case and lid").fetchSemanticsNode().boundsInRoot
-        assertTrue(name.width >= 140, "the name has ${name.width} at $width")
-        assertEquals(2, onAllNodesWithTextCompat(label).fetchSemanticsNodes().size, "at $width")
-        assertEquals(2, handOffs().fetchSemanticsNodes().size)
-        handOffs()[0].performClick()
-        waitForIdle()
-        onNodeWithText("Before you send Case and lid").assertExists()
-      }
-    }
-  }
-
-  /** The grams on the same line as each showing of [color], to its right. */
-  private fun ComposeUiTest.gramsBeside(color: String): List<String> {
-    val weights = onAllNodes(androidx.compose.ui.test.hasText(" g", substring = true)).fetchSemanticsNodes()
-    return onAllNodesWithTextCompat(color).fetchSemanticsNodes().map { name ->
-      weights.filter { it.boundsInRoot.left > name.boundsInRoot.right }.minBy { kotlin.math.abs(it.boundsInRoot.center.y - name.boundsInRoot.center.y) }
-        .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
-    }
-  }
-
-  @Test
-  fun `each color shows its own grams, whatever order the package lists its filaments in`() = runComposeUiTest {
+  fun `each color shows its own grams in the check, whatever order the package lists its filaments in`() = runComposeUiTest {
     // The stand-in slicer uses 140.19 g of the filament listed first, here the gold in position 2.
-    val services = services(FakeServer(logoFirst = true))
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    assertEquals(listOf("140.2 g", "140.2 g"), gramsBeside("Gold"))
-    assertEquals(listOf("3.1 g", "3.1 g"), gramsBeside("Black"))
-
-    handOffs()[0].performClick()
-    waitForIdle()
+    openCheck(FakeServer(logoFirst = true))
     onNode(hasContentDescription("Not loaded: 2, Gold") and androidx.compose.ui.test.hasText("140.2 g")).assertExists()
     onNode(hasContentDescription("Not loaded: 1, Black") and androidx.compose.ui.test.hasText("3.1 g")).assertExists()
-    onNodeWithText("Cancel").performClick()
-    waitForIdle()
-
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    assertEquals(listOf("140.2 g", "140.2 g"), gramsBeside("Gold"))
-    assertEquals(listOf("3.1 g", "3.1 g"), gramsBeside("Black"))
-  }
-
-  @Test
-  fun `the queue keeps sliced jobs across screens, a run at a time, and they are sent, shown and removed there`() = runComposeUiTest {
-    val sent = Sent()
-    val services = services(FakeServer(), sent)
-    val shown = mutableListOf<String>()
-    services.reveal = { shown += it.name }
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    onNodeWithText("Nothing sliced yet. Open a project and slice it; its plates wait here until you send them.").assertExists()
-    onNodeWithText("No plates queued").assertExists()
-
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    // One run, with what it comes to, and what to load for each job.
-    onNodeWithText("2 plates · 4h 18m · 286.5 g").assertExists()
-    onNodeWithText("2 plates · 4h 18m of printing · 286.5 g").assertExists()
-    assertEquals(2, onAllNodesWithTextCompat("PLA Basic · Body").fetchSemanticsNodes().size)
-    sendThroughCheck(1)
-    assertEquals(listOf("Case and lid"), sent.jobs)
-    onNodeWithText("Sent").assertExists()
-    onNodeWithText("Open again").assertExists()
-    shot("5-queue-run")
-
-    onNodeWithContentDescription("Show the file of Inserts").performClick()
-    assertEquals(listOf("Inserts.gcode.3mf"), shown)
-    onNodeWithText("Clear 1 sent plate").performClick()
-    waitForIdle()
-    assertEquals(listOf("Inserts"), services.queue.map { it.sliced.job.jobName })
-    onNodeWithText("Open again").assertDoesNotExist()
-
-    // A job is taken out on its own; and the run's project is a press away.
-    onNodeWithContentDescription("Open project Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").assertExists()
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Remove Inserts").performClick()
-    waitForIdle()
-    assertEquals(0, services.queue.size)
-    onNodeWithText("No plates queued").assertExists()
-  }
-
-  @Test
-  fun `the queue and a project's run choices are there at the next launch, for the same server only`() = runComposeUiTest {
-    val server = FakeServer()
-    val presets = FakePresets()
-    presets.printers += listOf(p2s, Printer("p1s", "P1S", "Bambu Lab P1S", "m2"))
-    val services = services(server, presets = presets)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Colorway: Royal").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Print Inserts on P1S").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    sendThroughCheck(0)
-    // The stand-in slicer writes no files; a real one would have left these.
-    services.queue.forEach { it.sliced.file.apply { parentFile.mkdirs(); writeText("gcode") } }
-
-    // The app, started again on the same folders.
-    val again = services(server, presets = presets)
-    again.session = again.open(Connection("https://printdesk.test", "pd_good"))
-    assertEquals(listOf("Inserts" to true, "Case and lid" to false), again.queue.map { it.sliced.job.jobName to it.sent })
-    assertEquals(listOf("Royal", "Royal"), again.queue.map { it.colorway })
-    assertEquals(RunChoices(colorway = "cw1", printers = mapOf("Inserts" to "p1s")), again.runChoices["p1"])
-
-    // A job whose sliced file is gone is not brought back; and another server sees none of it.
-    again.queue.first().sliced.file.delete()
-    val later = services(server, presets = presets)
-    later.open(Connection("https://printdesk.test", "pd_good"))
-    assertEquals(listOf("Case and lid"), later.queue.map { it.sliced.job.jobName })
-    val elsewhere = services(server, presets = presets)
-    elsewhere.open(Connection("https://other.test", "pd_good"))
-    assertEquals(0, elsewhere.queue.size)
-    assertEquals(emptyMap(), elsewhere.runChoices.toMap())
-  }
-
-  @Test
-  fun `old slices are counted and cleared, but never one a queued job uses, and a project can be sliced anew`() = runComposeUiTest {
-    val server = FakeServer()
-    val services = services(server)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    // Two earlier slices on disk, and something that is not a slice at all.
-    val stale = listOf("0123456789abcdef-printer", "fedcba9876543210-printer").map { File(services.workRoot, it).apply { mkdirs(); File(this, "old.gcode.3mf").writeBytes(ByteArray(1500)) } }
-    val other = File(services.workRoot, "notes").apply { mkdirs() }
-    start(services)
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    onNodeWithText("2 old slices on disk, 3 KB").assertExists()
-
-    // Slicing puts jobs in the queue; their folders are not old.
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    val before = server.packaged.size
-    onNodeWithText("Slice again").performClick()
-    waitForIdle()
-    assertEquals(before + 2, server.packaged.size)
-    val queued = services.queue.map { it.sliced.file.parentFile.apply { mkdirs() } }
-    onNodeWithContentDescription("Queue").performClick()
-    waitForIdle()
-    onNodeWithText("Clear old slices").performClick()
-    waitForIdle()
-
-    onNodeWithText("Cleared 2 old slices, 3 KB.").assertExists()
-    assertEquals(listOf(false, false), stale.map { it.exists() })
-    assertTrue(other.exists() && queued.all { it.exists() })
-    onNodeWithText("Clear old slices").assertIsNotEnabled()
   }
 
   /** Puts the cursor at the end of the project's name and types over all of it. */
@@ -1358,13 +1633,10 @@ class AppTest {
   }
 
   @Test
-  fun `renaming from the project page renames the title, the sidebar, the queue and the list`() = runComposeUiTest {
+  fun `renaming from the project page renames the title, the sidebar and the list`() = runComposeUiTest {
     val server = FakeServer()
     val services = services(server)
     openProject(services)
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-
     shot("32-project-rename-pencil")
     press("Rename Pocket Case")
     typeName("  Travel Case ")
@@ -1376,9 +1648,6 @@ class AppTest {
     onNodeWithContentDescription("Project name").assertDoesNotExist()
     onNodeWithContentDescription("Rename Travel Case").assertExists()
     onNodeWithContentDescription("Open Travel Case").assertExists()
-    assertEquals(listOf("Travel Case", "Travel Case"), services.queue.map { it.project })
-    // The slice made under the old name is still on the page.
-    assertEquals(2, handOffs().fetchSemanticsNodes().size)
 
     // Configure has the same pencil, and Save does what Return does.
     onNodeWithText("Configure").performClick()
@@ -1452,7 +1721,7 @@ class AppTest {
     // The first slot is in hand, and says what it needs. Slicing belongs to the other mode.
     onNodeWithContentDescription("Slot Body").assertIsSelected()
     assertEquals(2, onAllNodesWithTextCompat("needs a material").fetchSemanticsNodes().size)
-    onNodeWithText("Slice 2 plates").assertDoesNotExist()
+    onNodeWithText("New job").assertDoesNotExist()
     shot("14-setup-empty")
 
     // A material with no colors cannot be what a slot is printed in.
@@ -1653,17 +1922,14 @@ class AppTest {
     val warning = "The seam of Case body was not moved to the chosen corner: no surface there faces out of the corner."
     val server = FakeServer().apply { withObjects() }
     server.project = server.project.copy(seams = listOf(JobSeam("Case and lid", "Case body", 1, SeamCorner.LOW_X_LOW_Y)))
-    val services = services(server, warnings = listOf(warning))
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
+    openProject(services(server, warnings = listOf(warning)))
     onNodeWithText("$turning · the green post is where the seam is hidden").assertExists()
     shot("33-seam-model")
 
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-    assertEquals(2, onAllNodesWithTextCompat(warning).fetchSemanticsNodes().size)
+    makeJob()
+    press("Open job Pocket Case · Black, Gold")
+    press("Send Case and lid")
+    onNodeWithText(warning).assertExists()
   }
 
   @Test
@@ -1729,32 +1995,6 @@ class AppTest {
     waitForIdle()
     assertEquals(emptyList(), server.project.colorways)
     onNodeWithContentDescription("Colorway Royal").assertDoesNotExist()
-  }
-
-  @Test
-  fun `a project that is not ready says what is missing and cannot be sliced`() = runComposeUiTest {
-    val services = services(FakeServer(ready = false))
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-
-    onNodeWithText("• plate 'Inserts' has no recipe").assertExists()
-    onNodeWithText("Slice 2 plates").assertIsNotEnabled()
-    shot("8-not-ready")
-  }
-
-  @Test
-  fun `a failed slice shows the slicer's reason`() = runComposeUiTest {
-    val services = services(FakeServer(), failSlice = true)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    waitForIdle()
-    onNodeWithText("Slice 2 plates").performClick()
-    waitForIdle()
-
-    onNodeWithText("Case and lid could not be sliced for P2S: it does not fit").assertExists()
   }
 
   private fun ComposeUiTest.openPresets(services: Services) {
@@ -2135,12 +2375,20 @@ class AppTest {
     }
   }
 
-  private fun ComposeUiTest.openProject(services: Services, printers: Map<String, String> = emptyMap()) {
+  private fun ComposeUiTest.openProject(services: Services) {
     services.store.save(Connection("https://printdesk.test", "pd_good"))
-    services.runChoices["p1"] = RunChoices(printers = printers)
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
+  }
+
+  /** Presses New job and creates it as the dialog has it. */
+  private fun ComposeUiTest.makeJob() {
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    onNodeWithText("Create job").assertDoesNotExist()
   }
 
   private fun ComposeUiTest.assertMachine(name: String, words: String) =
@@ -2149,142 +2397,6 @@ class AppTest {
   private fun ComposeUiTest.press(description: String) {
     onNodeWithContentDescription(description).performClick()
     waitForIdle()
-  }
-
-  @Test
-  fun `where a printer is chosen its machines are named, and each one's state is read once`() {
-    for ((width, height) in listOf(1024 to 768, 1120 to 640, 1280 to 820)) runDesktopComposeUiTest(width, height) {
-      val server = twoMachines()
-      openProject(services(server, presets = printers()), mapOf("Inserts" to "p1s"))
-      // Under each job's chips: the P2S has none, the P1S has two.
-      onNodeWithText("No machine set up").assertExists()
-      assertMachine("Left P1S", "printing 43%")
-      assertMachine("Right P1S", "could not be read")
-      // Only the printer with machines was asked about, and only once.
-      assertEquals(listOf("p1s"), server.lookedAt)
-      shot(if (width == 1024) "27-project-machines" else "27-project-machines-$width")
-      val name = jobName("Case and lid").fetchSemanticsNode().boundsInRoot
-      assertTrue(name.width >= 140, "the name has ${name.width} at $width")
-
-      press("Print Inserts on P2S")
-      // A printer without machines is not asked about: with neither job on a P1S there is only the way to add one.
-      assertEquals(listOf("p1s"), server.lookedAt)
-      onNodeWithText("No machine set up yet. Add one under Machines.").assertExists()
-      shot("27-project-machines-none-$width")
-      press("Print Inserts on P1S")
-      assertMachine("Left P1S", "printing 43%")
-
-      onNodeWithText("Slice 2 plates").performClick()
-      waitForIdle()
-      assertEquals(listOf("p1s"), server.lookedAt)
-      assertEquals(2, handOffs().fetchSemanticsNodes().size)
-      assertTrue(jobName("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
-      shot("27-project-machines-sliced-$width")
-
-      press("Refresh machines")
-      assertEquals(listOf("p1s", "p1s"), server.lookedAt)
-      // Reading again leaves the slice as it is.
-      assertEquals(2, handOffs().fetchSemanticsNodes().size)
-      onNodeWithText("Reload").performClick()
-      waitForIdle()
-      assertEquals(listOf("p1s", "p1s", "p1s"), server.lookedAt)
-    }
-  }
-
-  @Test
-  fun `a printer chosen after the page was read is read once, and again only when asked`() = runComposeUiTest {
-    val server = twoMachines().apply { kept!!.add(machine("m3", "Bench P2S", p2s)) }
-    openProject(services(server, presets = printers()))
-    assertEquals(listOf(p2s.id), server.lookedAt)
-    fun pick(printer: String) = press("Print Inserts on $printer")
-    pick("P1S")
-    assertEquals(listOf(p2s.id, "p1s"), server.lookedAt)
-    assertMachine("Left P1S", "printing 43%")
-    pick("P2S")
-    pick("P1S")
-    assertEquals(listOf(p2s.id, "p1s"), server.lookedAt)
-    press("Refresh machines")
-    assertEquals(listOf(p2s.id, "p1s", p2s.id, "p1s"), server.lookedAt)
-  }
-
-  @Test
-  fun `changing picks while a printer is being read starts no second reading of it`() = runComposeUiTest {
-    val answer = CountDownLatch(1)
-    val server = twoMachines().apply { machines = { answer.await(); emptyList() } }
-    val services = services(server, presets = printers(), io = Dispatchers.IO)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    start(services)
-    fun until(done: () -> Boolean) = waitUntil(timeoutMillis = 10_000) { done() }
-    until { onAllNodes(hasContentDescription("Open Pocket Case")).fetchSemanticsNodes().isNotEmpty() }
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    until { onAllNodes(hasContentDescription("Print Inserts on P1S")).fetchSemanticsNodes().isNotEmpty() }
-    fun pick(printer: String) = press("Print Inserts on $printer")
-    pick("P1S")
-    until { server.lookedAt.isNotEmpty() }
-    pick("P2S")
-    pick("P1S")
-    // Slicing does not wait for the reading.
-    onNodeWithText("Slice 2 plates").performClick()
-    until { handOffs().fetchSemanticsNodes().size == 2 }
-    assertEquals(listOf("p1s"), server.lookedAt)
-    answer.countDown()
-    until { onAllNodesWithTextCompat("reading machines…").fetchSemanticsNodes().isEmpty() }
-    assertEquals(listOf("p1s"), server.lookedAt)
-  }
-
-  @Test
-  fun `with no machine for any of its printers the project page points to where they are added`() = runComposeUiTest {
-    val server = FakeServer().apply { kept = mutableListOf() }
-    openProject(services(server, presets = printers()))
-    onNodeWithText("Open Machines").performClick()
-    waitForIdle()
-    onNodeWithText("No machines yet. Add the first to see what it has loaded.").assertExists()
-    assertEquals(emptyList(), server.lookedAt)
-  }
-
-  @Test
-  fun `a server without machines, or whose list fails, leaves the project page as it was`() = runComposeUiTest {
-    val server = FakeServer()
-    openProject(services(server, presets = printers()))
-    fun asBefore() {
-      onNodeWithText("no machine set up", substring = true).assertDoesNotExist()
-      onNodeWithText("Open Machines").assertDoesNotExist()
-      onNodeWithText("something broke").assertDoesNotExist()
-      onNodeWithText("Slice 2 plates").assertIsEnabled()
-      assertEquals(emptyList(), server.lookedAt)
-    }
-    asBefore()
-    server.kept = mutableListOf(machine("m1", "Bench P2S", p2s))
-    server.listFails = true
-    onNodeWithText("Reload").performClick()
-    waitForIdle()
-    asBefore()
-  }
-
-  @Test
-  fun `slicing works while the machines' state is awaited, and when it fails`() = runComposeUiTest {
-    val never = CountDownLatch(1)
-    val server = twoMachines().apply { machines = { never.await(); null } }
-    val services = services(server, presets = printers(), io = Dispatchers.IO)
-    services.store.save(Connection("https://printdesk.test", "pd_good"))
-    services.runChoices["p1"] = RunChoices(printers = mapOf("Inserts" to "p1s"))
-    fun until(done: () -> Boolean) = waitUntil(timeoutMillis = 10_000) { done() }
-    start(services)
-    until { onAllNodes(hasContentDescription("Open Pocket Case")).fetchSemanticsNodes().isNotEmpty() }
-    onNodeWithContentDescription("Open Pocket Case").performClick()
-    until { onAllNodesWithTextCompat("reading machines…").fetchSemanticsNodes().isNotEmpty() }
-    // The names are there without a state.
-    onNodeWithText("Left P1S").assertExists()
-    onNodeWithText("could not be read").assertDoesNotExist()
-    onNodeWithText("Slice 2 plates").performClick()
-    until { handOffs().fetchSemanticsNodes().size == 2 }
-    onNodeWithText("reading machines…").assertExists()
-
-    server.machines = { throw ServerRefusal(500, "something broke") }
-    onNodeWithText("Reload").performClick()
-    until { onAllNodesWithTextCompat("P1S: something broke").fetchSemanticsNodes().isNotEmpty() }
-    assertMachine("Left P1S", "could not be read")
-    until { handOffs().fetchSemanticsNodes().size == 2 }
   }
 
   /** Everything on screen that is or could be read out: no text node may hold an access code. */
@@ -2529,117 +2641,6 @@ class AppTest {
     assertEquals(1, server.saves.size)
   }
 
-  /** A chip's mark, in the words it has for those who cannot see it; null when it has none. */
-  private fun ComposeUiTest.mark(job: String, printer: String): String? =
-    onNodeWithContentDescription("Print $job on $printer").fetchSemanticsNode().config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.StateDescription) { null }
-
-  @Test
-  fun `a printer's chip is marked with the best that is known of its machines`() = runComposeUiTest {
-    val unread = StatusProblem(StatusProblem.Kind.UNREACHABLE, "Nothing answered.")
-    fun says(left: PrinterState?, right: PrinterState?) = listOf("m1" to left, "m2" to right).map { (id, state) -> MachineStatus(id, id, readAt, state, if (state == null) unread else null) }
-    val printing = state(activity = PrinterActivity.PRINTING, progress = 43)
-    val idle = state(activity = PrinterActivity.IDLE)
-    val server = twoMachines().apply { machines = { says(printing, idle) } }
-    openProject(services(server, presets = printers()))
-    // Not in use, so not read, and nothing is said of it.
-    assertNull(mark("Inserts", "P1S"))
-    assertEquals("no machine set up", mark("Inserts", "P2S"))
-    press("Print Inserts on P1S")
-    assertEquals("a machine is idle", mark("Inserts", "P1S"))
-    // The same printer on another job's row has the same mark.
-    assertEquals("a machine is idle", mark("Case and lid", "P1S"))
-
-    for ((answer, mark) in listOf(
-      says(printing, printing) to "every machine is printing",
-      says(printing, null) to "every machine is printing",
-      says(null, null) to "no machine could be read",
-      says(printing, state(activity = PrinterActivity.OTHER)) to null,
-      emptyList<MachineStatus>() to null,
-    )) {
-      server.machines = { answer }
-      press("Refresh machines")
-      assertEquals(mark, mark("Inserts", "P1S"))
-    }
-    // The server itself failing to answer says why, once.
-    server.machines = { throw ServerRefusal(502, "the gateway gave up") }
-    press("Refresh machines")
-    assertEquals("no machine could be read", mark("Inserts", "P1S"))
-    onNodeWithText("P1S: the gateway gave up").assertExists()
-    onNodeWithText("Slice 2 plates").assertIsEnabled()
-  }
-
-  @Test
-  fun `the tray's chips fit beside what slicing adds, at each width`() {
-    val a1 = Printer("a1", "A1", "Bambu Lab A1", "m3")
-    for ((width, height) in listOf(1024 to 768, 1120 to 640, 1280 to 820)) runDesktopComposeUiTest(width, height) {
-      val server = twoMachines().apply { kept!!.add(machine("m3", "Bench P2S", p2s)) }
-      val both = server.machines
-      server.machines = { if (server.lookedAt.last() == p2s.id) listOf(MachineStatus("m3", "Bench P2S", readAt, state(activity = PrinterActivity.IDLE), null)) else both() }
-      openProject(services(server, presets = printers().apply { printers += a1 }), mapOf("Inserts" to "p1s"))
-      fun whole(description: String) {
-        val node = onNodeWithContentDescription(description).fetchSemanticsNode()
-        assertTrue(node.boundsInRoot.width >= 64 && node.boundsInRoot.right < width - 281, "$description is cut at $width")
-      }
-      fun check() {
-        onNodeWithText("PLATES · 2").assertExists()
-        onNodeWithText("machines read at ${timeOf(readAt)}").assertExists()
-        for (job in listOf("Case and lid", "Inserts")) for (printer in listOf("P2S", "P1S", "A1")) whole("Print $job on $printer")
-        assertTrue(jobName("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
-        assertMachine("Bench P2S", "idle")
-        assertEquals("no machine set up", mark("Inserts", "A1"))
-      }
-      shot(if (width == 1024) "28-tray-chips-before" else "28-tray-chips-before-$width")
-      check()
-      onNodeWithText("Slice 2 plates").performClick()
-      waitForIdle()
-      check()
-      assertEquals(2, handOffs().fetchSemanticsNodes().size)
-      onNodeWithText("3h 53m").assertExists()
-      shot(if (width == 1024) "29-tray-chips-sliced" else "29-tray-chips-sliced-$width")
-
-      // Another printer puts the slices aside, and the job is sliced for it.
-      press("Print Case and lid on A1")
-      assertEquals(0, handOffs().fetchSemanticsNodes().size)
-      onNodeWithText("No machine set up").assertExists()
-      onNodeWithText("Slice 2 plates").performClick()
-      waitForIdle()
-      assertEquals(mapOf("Inserts" to "p1s", "Case and lid" to "a1"), server.packaged.last().printers)
-      assertEquals(2, handOffs().fetchSemanticsNodes().size)
-      // Run choices are kept in the folder the next width starts from.
-      onAllNodes(hasContentDescription("Let the server pick"))[0].performClick()
-      waitForIdle()
-      assertChosen("Case and lid", "P2S", auto = true)
-    }
-  }
-
-  @Test
-  fun `with more printers than there is room for a job has a drop-down in place of chips`() {
-    val more = (1..6).map { Printer("more$it", "Workshop $it", "Box", "m") }
-    for ((width, height) in listOf(1024 to 768, 1280 to 820)) runDesktopComposeUiTest(width, height) {
-      val server = twoMachines()
-      openProject(services(server, presets = printers().apply { printers += more }))
-      onNodeWithContentDescription("Print Inserts on P1S").assertDoesNotExist()
-      assertEquals(2, onAllNodesWithTextCompat("picked for you").fetchSemanticsNodes().size)
-      press("Printer for Inserts")
-      onNodeWithText("P2S · no machine set up").assertExists()
-      shot("28-tray-many-printers-menu-$width")
-      onNodeWithText("P1S · Left P1S, Right P1S").performClick()
-      waitForIdle()
-      assertEquals(ResolveRequest(printers = mapOf("Inserts" to "p1s")), server.resolved)
-      onNodeWithText("your pick").assertExists()
-      assertMachine("Left P1S", "printing 43%")
-      onNodeWithText("Slice 2 plates").performClick()
-      waitForIdle()
-      assertEquals(2, handOffs().fetchSemanticsNodes().size)
-      assertTrue(jobName("Case and lid").fetchSemanticsNode().boundsInRoot.width >= 140)
-      shot("29-tray-many-printers-$width")
-      press("Printer for Inserts")
-      onNodeWithText("Let the server pick").performClick()
-      waitForIdle()
-      assertEquals(ResolveRequest(), server.resolved)
-    }
-  }
-
   @Test
   fun `deleting a machine takes a second press`() = runComposeUiTest {
     val server = twoMachines()
@@ -2664,9 +2665,11 @@ class AppTest {
     assertEquals(emptyList(), server.statusReads)
     // The project page names them and reads nothing either.
     press("Open Pocket Case")
-    press("Print Inserts on P1S")
-    onNodeWithText("Left P1S").assertExists()
     onNodeWithContentDescription("Refresh machines").assertDoesNotExist()
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Machine for Inserts")
+    onNodeWithText("Left P1S").assertExists()
     onNodeWithText("Set PRINTDESK_SECRET_KEY to use machines.").assertExists()
     assertEquals(emptyList(), server.lookedAt)
   }
@@ -2723,7 +2726,7 @@ class AppTest {
       assertTrue(logo.top >= 28f && wordmark.top >= 28f, "the window's own buttons are in the top 28")
       assertTrue(logo.width >= 28f && wordmark.left > logo.right && wordmark.right < 216f)
       assertEquals(logo.center.y, wordmark.center.y, 1f)
-      for (place in listOf("Queue", "Materials", "Presets", "Machines", "Projects")) {
+      for (place in listOf("Jobs", "Materials", "Presets", "Machines", "Projects")) {
         onNodeWithContentDescription(place).performClick()
         waitForIdle()
         onNodeWithContentDescription(place).assertIsSelected()
@@ -2907,7 +2910,7 @@ class AppTest {
       }
     }
     val base = services(server, io = Dispatchers.IO)
-    val services = Services(base.apiFor, base.presetsFor, base.materialsFor, { slow }, base.machinesFor, base.library, base.slicer, base.driver, base.store, base.workRoot, base.io)
+    val services = Services(base.apiFor, base.presetsFor, base.materialsFor, { slow }, base.machinesFor, base.jobsFor, base.library, base.slicer, base.driver, base.store, base.workRoot, base.io)
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     setContent { App(circuitFor(services), services) }
     waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("Open Wall Mount")).fetchSemanticsNodes().isNotEmpty() }
@@ -2933,8 +2936,8 @@ class AppTest {
 
       assertAtEdge("Reload") // the projects screen
       press("Open $name")
-      assertAtEdge("Slice 2 plates")
-      assertEquals(onNodeWithText("Slice 2 plates").fetchSemanticsNode().boundsInRoot.left - 8f, right("Reload"), 1f)
+      assertAtEdge("New job")
+      assertEquals(onNodeWithText("New job").fetchSemanticsNode().boundsInRoot.left - 8f, right("Reload"), 1f)
       onNodeWithText("Configure").performClick()
       waitForIdle()
       assertAtEdge("Reload")
@@ -2956,12 +2959,14 @@ class AppTest {
     start(services)
     onNodeWithContentDescription("Open Pocket Case").performClick()
     waitForIdle()
-    onNodeWithText("Slice 2 plates").assertExists()
+    onNodeWithText("New job").assertExists()
 
     // The toolbar's main action is also a menu command with a shortcut.
     services.commands.tryEmit(Command.Primary)
     waitForIdle()
-    onNodeWithText("3h 53m").assertExists()
+    onNodeWithText("Create job").assertExists()
+    onNodeWithText("Cancel").performClick()
+    waitForIdle()
 
     services.commands.tryEmit(Command.Back)
     waitForIdle()
@@ -2979,7 +2984,7 @@ class AppTest {
     val graph = dev.zacsweers.metro.createGraph<AppGraph>()
 
     assertEquals(graph.services, graph.services) // one instance, not one per ask
-    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen, app.printdesk.desktop.app.screens.QueueScreen, app.printdesk.desktop.app.screens.MaterialsScreen, app.printdesk.desktop.app.screens.MachinesScreen)) {
+    for (screen in listOf(ConnectScreen, ProjectsScreen, ProjectScreen("x"), app.printdesk.desktop.app.screens.PresetsScreen, JobsScreen, JobScreen("x"), app.printdesk.desktop.app.screens.MaterialsScreen, app.printdesk.desktop.app.screens.MachinesScreen)) {
       assertNotNull(graph.circuit.presenter(screen, com.slack.circuit.runtime.Navigator.NoOp), "presenter for $screen")
       assertNotNull(graph.circuit.ui(screen), "ui for $screen")
     }
@@ -2999,8 +3004,8 @@ class AppTest {
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.onAllNodesWithTextCompat(text: String) = onAllNodes(androidx.compose.ui.test.hasText(text))
 
-/** The buttons that hand a job over. Where room is short they read "Open" and keep the whole wording as their description. */
+/** The check's button that hands a print over. */
 @OptIn(ExperimentalTestApi::class)
-private fun ComposeUiTest.handOffs() = onAllNodes(androidx.compose.ui.test.hasText("Open in Bambu Connect") or hasContentDescription("Open in Bambu Connect"))
+private fun ComposeUiTest.handOffs() = onAllNodes(androidx.compose.ui.test.hasText("Open in Bambu Connect"))
 
 private fun hasClickLabel(label: String) = SemanticsMatcher("has click label $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }

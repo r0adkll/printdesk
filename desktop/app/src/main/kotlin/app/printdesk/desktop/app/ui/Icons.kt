@@ -42,8 +42,8 @@ object Icons {
     "M12 8 7.26 5.15", "m12 8 4.74-2.85", "M12 13.5V8",
   )
 
-  /** A list with a clock on it. The web app has no queue, so this one is the desktop app's own. */
-  val queue = line("Queue", "M3 5h18", "M3 12h6", "M3 19h6", "M11.5 16a5.25 5.25 0 1 0 10.5 0a5.25 5.25 0 1 0-10.5 0", "M16.75 13.5V16l1.75 1")
+  /** A list with a clock on it. */
+  val jobs = line("Jobs", "M3 5h18", "M3 12h6", "M3 19h6", "M11.5 16a5.25 5.25 0 1 0 10.5 0a5.25 5.25 0 1 0-10.5 0", "M16.75 13.5V16l1.75 1")
 
   /** Lucide's "spool". */
   val materials = line(
@@ -54,6 +54,13 @@ object Icons {
 
   /** Lucide's "sliders-horizontal". */
   val presets = line("Presets", "M10 5H3", "M12 19H3", "M14 3v4", "M16 17v4", "M21 12h-9", "M21 19h-5", "M21 5h-7", "M8 10v4", "M8 12H3")
+
+  /** An arrow going round. */
+  val refresh: ImageVector = ImageVector.Builder("Refresh", 13.dp, 13.dp, 16f, 16f).apply {
+    for (path in listOf("M13.5 8a5.5 5.5 0 1 1-1.7-4", "M12.5 1.5v3h-3")) {
+      addPath(addPathNodes(path), stroke = SolidColor(Ink.text), strokeLineWidth = 1.6f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+    }
+  }.build()
 
   /** Lucide's "pencil". */
   val pencil = line("Pencil", "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z", "m15 5 4 4")

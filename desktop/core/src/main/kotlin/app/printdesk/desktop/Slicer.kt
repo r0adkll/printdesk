@@ -35,6 +35,12 @@ data class SlicedJob(
 /** The sliced file is no longer what was sliced: something wrote over it since. The message says what to do. */
 class SliceChanged(message: String) : Exception(message)
 
+/** [name] with only what every program along the way takes in a file's name. */
+internal fun safeFileName(name: String): String = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim()
+
+internal fun sha256(text: String): String =
+  java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
 /** A hash of a file's bytes, or nothing when there is no such file. */
 fun fingerprintOf(file: File): String {
   if (!file.isFile) return ""
@@ -160,5 +166,5 @@ class BambuStudioCli(
     null
   }
 
-  private fun safeName(name: String) = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "plate" }
+  private fun safeName(name: String) = safeFileName(name).ifEmpty { "plate" }
 }

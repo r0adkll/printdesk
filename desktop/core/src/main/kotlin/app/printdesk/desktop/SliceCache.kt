@@ -1,6 +1,14 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.JobSeam
+import app.printdesk.model.PresetRef
 import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 
 /** How much room earlier slices take: how many job folders, and their size. */
 data class SliceUsage(val folders: Int, val bytes: Long)
@@ -23,3 +31,34 @@ fun clearSlices(workRoot: File, keep: Collection<File> = emptyList()): SliceUsag
   old(workRoot, keep).forEach { it.deleteRecursively() }
   return gone
 }
+
+/** Has the slice in folder [dir] made anew the next time it is needed. */
+internal fun forgetSlice(dir: File) {
+  File(dir, RECORD).delete()
+}
+
+/** What an earlier slice came to. */
+data class SliceNumbers(val seconds: Long, val grams: Double)
+
+/** A filament as far as it bears on a slice. */
+data class InputFilament(val slot: String, val hex: String, val preset: PresetRef)
+
+/**
+ * A name for everything a slice of a plate is made from that is known before its job file is built,
+ * so that an earlier slice's time and weight can be told while a job is still being put together.
+ * It decides nothing about reuse: that goes by the built file (see [Dispatcher]).
+ */
+fun sliceInputs(plateId: String, printerId: String, machine: PresetRef, process: PresetRef, filaments: List<InputFilament>, seams: List<JobSeam>, slicer: SlicerEngine): String =
+  sha256((listOf(plateId, printerId, machine, process) + filaments.sortedBy { it.slot } + seams.sortedBy { "$it" } + slicer.identity).joinToString("\n"))
+
+/** The slices on disk made from any of [inputs], by those. */
+fun earlierSlices(workRoot: File, inputs: Set<String>): Map<String, SliceNumbers> =
+  if (inputs.isEmpty()) emptyMap() else old(workRoot, emptyList()).mapNotNull { folder ->
+    try {
+      val record = Json.parseToJsonElement(File(folder, RECORD).readText()).jsonObject
+      val from = record["inputs"]?.jsonPrimitive?.content?.takeIf { it in inputs } ?: return@mapNotNull null
+      from to SliceNumbers(record.getValue("printSeconds").jsonPrimitive.long, record.getValue("grams").jsonArray.sumOf { it.jsonPrimitive.double })
+    } catch (_: Exception) {
+      null // Not finished, or not one of ours to read.
+    }
+  }.toMap()

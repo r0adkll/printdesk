@@ -6,7 +6,6 @@ import app.printdesk.model.Project
 import app.printdesk.model.ResolveRequest
 import java.io.File
 import java.net.URLEncoder
-import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.boolean
@@ -20,7 +19,7 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
 /** Beside each sliced file: what it was sliced from, and what the slicer said about it. */
-private const val RECORD = "printdesk-slice.json"
+internal const val RECORD = "printdesk-slice.json"
 
 /** Gets a sliced job to a printer. One implementation per way of doing that (D12). */
 interface DispatchDriver {
@@ -149,18 +148,24 @@ class Dispatcher(
     if (!resolution.ready) throw NotReady(resolution.problems + resolution.settingsProblems)
 
     return wanted.map { job ->
-      val pkg = api.jobPackage(project.id, job.jobId, resolve)
-      // Keyed by the job file's hash, so the same job with the same colours reuses its folder.
-      val dir = File(workRoot, "${pkg.file.take(16)}-${pkg.printer.id.take(8)}")
-      val key = keyOf(pkg)
-      earlier(dir, key, pkg)?.also { onProgress("Reusing the earlier slice of ${job.name}…") } ?: run {
-        onProgress("Slicing ${job.name} for ${job.printer?.name}…")
-        // Forgotten first, so a slice that fails halfway leaves nothing that looks finished.
-        File(dir, RECORD).delete()
-        // Its hash is kept, and it is made read-only: a program that opens it should not be able to save over it.
-        slicer.slice(pkg, api, dir).let { made -> made.copy(fingerprint = fingerprintOf(made.file)) }.also { record(dir, key, it); it.file.setReadOnly() }
-      }
+      slice(api.jobPackage(project.id, job.jobId, resolve), onProgress = onProgress)
     }
+  }
+
+  /** Slices one plate, or finds the slice made earlier of exactly the same. [inputs] is kept with it, for [earlierSlices]. */
+  fun slice(pkg: JobPackage, inputs: String? = null, onProgress: (String) -> Unit = {}): SlicedJob {
+    // Keyed by the job file's hash, so the same job with the same colours reuses its folder.
+    val dir = File(workRoot, "${pkg.file.take(16)}-${pkg.printer.id.take(8)}")
+    val key = keyOf(pkg)
+    earlier(dir, key, pkg)?.let { found ->
+      onProgress("Reusing the earlier slice of ${pkg.jobName}…")
+      return found
+    }
+    onProgress("Slicing ${pkg.jobName} for ${pkg.printer.name}…")
+    // Forgotten first, so a slice that fails halfway leaves nothing that looks finished.
+    forgetSlice(dir)
+    // Its hash is kept, and it is made read-only: a program that opens it should not be able to save over it.
+    return slicer.slice(pkg, api, dir).let { made -> made.copy(fingerprint = fingerprintOf(made.file)) }.also { record(dir, key, inputs, it); it.file.setReadOnly() }
   }
 
   /**
@@ -169,8 +174,7 @@ class Dispatcher(
    * gives a changed preset a new version, so tuning a preset changes the key.
    */
   private fun keyOf(pkg: JobPackage): String {
-    val text = Json.encodeToString(JobPackage.serializer(), pkg.copy(warnings = emptyList())) + "\n" + slicer.identity
-    return MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+    return sha256(Json.encodeToString(JobPackage.serializer(), pkg.copy(warnings = emptyList())) + "\n" + slicer.identity)
   }
 
   /** The slice made earlier for exactly this key, if its record is there and its file is still as it was sliced. */
@@ -200,9 +204,10 @@ class Dispatcher(
     }
   }
 
-  private fun record(dir: File, key: String, sliced: SlicedJob) {
+  private fun record(dir: File, key: String, inputs: String?, sliced: SlicedJob) {
     val record = buildJsonObject {
       put("key", key)
+      if (inputs != null) put("inputs", inputs)
       put("file", sliced.file.name)
       put("printSeconds", sliced.printSeconds)
       put("grams", buildJsonArray { sliced.grams.forEach { add(it) } })
