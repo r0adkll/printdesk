@@ -30,40 +30,6 @@ import kotlinx.serialization.json.Json
 
 class AuthTest {
 
-  private val oidcConfig = OidcConfig("https://id.test", "printdesk", "s3cret", setOf("drew@example.com"))
-  private val json = headersOf(HttpHeaders.ContentType, "application/json")
-
-  /** A stand-in sign-in provider: the code "good" belongs to [email]; any other code is refused. */
-  private fun provider(email: String = "drew@example.com") = HttpClient(
-    MockEngine { request ->
-      when (request.url.encodedPath) {
-        "/.well-known/openid-configuration" -> respond(
-          """{"authorization_endpoint":"https://id.test/authorize","token_endpoint":"https://id.test/token","userinfo_endpoint":"https://id.test/userinfo"}""",
-          headers = json,
-        )
-        "/token" -> {
-          val form = (request.body as FormDataContent).formData
-          val ok = form["code"] == "good" && form["client_secret"] == "s3cret" && !form["code_verifier"].isNullOrEmpty() &&
-            form["redirect_uri"] == "http://localhost/auth/callback"
-          if (ok) respond("""{"access_token":"at-1"}""", headers = json) else respond("no", HttpStatusCode.BadRequest)
-        }
-        "/userinfo" ->
-          if (request.headers[HttpHeaders.Authorization] == "Bearer at-1") {
-            respond("""{"sub":"u1","name":"Drew","email":"$email","preferred_username":"drew"}""", headers = json)
-          } else {
-            respond("no", HttpStatusCode.Unauthorized)
-          }
-        else -> respond("not found", HttpStatusCode.NotFound)
-      }
-    },
-  )
-
-  private suspend fun TestServer.signIn(code: String = "good"): HttpStatusCode {
-    val login = anonymous.get("/auth/login")
-    val state = Url(login.headers[HttpHeaders.Location]!!).parameters["state"]!!
-    return anonymous.get("/auth/callback?code=$code&state=$state").status
-  }
-
   private suspend fun TestServer.me(client: HttpClient = anonymous) = client.get("/api/v1/me")
 
   @Test
@@ -239,6 +205,43 @@ class AuthTest {
       assertTrue(graph.sessionKey.contentEquals(restarted.sessionKey))
     } finally {
       restarted.close()
+    }
+  }
+
+  /** Signing in through a stand-in provider, for other tests too. */
+  companion object {
+    internal val oidcConfig = OidcConfig("https://id.test", "printdesk", "s3cret", setOf("drew@example.com"))
+    private val json = headersOf(HttpHeaders.ContentType, "application/json")
+
+    /** A stand-in sign-in provider: the code "good" belongs to [email]; any other code is refused. */
+    internal fun provider(email: String = "drew@example.com") = HttpClient(
+      MockEngine { request ->
+        when (request.url.encodedPath) {
+          "/.well-known/openid-configuration" -> respond(
+            """{"authorization_endpoint":"https://id.test/authorize","token_endpoint":"https://id.test/token","userinfo_endpoint":"https://id.test/userinfo"}""",
+            headers = json,
+          )
+          "/token" -> {
+            val form = (request.body as FormDataContent).formData
+            val ok = form["code"] == "good" && form["client_secret"] == "s3cret" && !form["code_verifier"].isNullOrEmpty() &&
+              form["redirect_uri"] == "http://localhost/auth/callback"
+            if (ok) respond("""{"access_token":"at-1"}""", headers = json) else respond("no", HttpStatusCode.BadRequest)
+          }
+          "/userinfo" ->
+            if (request.headers[HttpHeaders.Authorization] == "Bearer at-1") {
+              respond("""{"sub":"u1","name":"Drew","email":"$email","preferred_username":"drew"}""", headers = json)
+            } else {
+              respond("no", HttpStatusCode.Unauthorized)
+            }
+          else -> respond("not found", HttpStatusCode.NotFound)
+        }
+      },
+    )
+
+    internal suspend fun TestServer.signIn(code: String = "good"): HttpStatusCode {
+      val login = anonymous.get("/auth/login")
+      val state = Url(login.headers[HttpHeaders.Location]!!).parameters["state"]!!
+      return anonymous.get("/auth/callback?code=$code&state=$state").status
     }
   }
 }

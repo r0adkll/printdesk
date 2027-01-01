@@ -1,0 +1,303 @@
+package app.printdesk.server
+
+import app.printdesk.server.db.Machine as Row
+import app.printdesk.status.MachineStatus
+import app.printdesk.status.PrinterState
+import app.printdesk.status.StatusProblem
+import app.printdesk.status.StatusProblem.Kind
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import org.slf4j.LoggerFactory
+
+/** How long the watch waits for things. Tests make it hurry. */
+class WatchTiming(
+  /** For a printer's full state, before making do with what it sent. */
+  val fullWithin: Duration = 8.seconds,
+  /** The pause after a first failure. It doubles with each that follows. */
+  val retryFirst: Duration = 5.seconds,
+  val retryAtMost: Duration = 1.minutes,
+  /** The pause once the printer has refused something only a person can put right. */
+  val retryRefused: Duration = 5.minutes,
+  /** Between two pushes of one machine's status. A change of what it is doing does not wait. */
+  val pushEvery: Duration = 1.seconds,
+  /** The same when only progress, time left, temperature or humidity moved. */
+  val pushProgressEvery: Duration = 5.seconds,
+  /** How long a request waits for the first word of a machine that has only just begun to be watched. */
+  val firstAnswerWithin: Duration = 15.seconds,
+)
+
+/**
+ * Stays connected to every machine, and is the only thing that does (D108): one connection each,
+ * made again when it breaks. What a machine last said is at hand in [status], is given to [changed]
+ * when it is worth passing on, and every report goes to [reported].
+ */
+class MachineWatch(
+  private val scope: CoroutineScope,
+  private val source: PrinterStatusSource,
+  private val secrets: Secrets,
+  private val clock: () -> Long,
+  private val timing: WatchTiming,
+  private val changed: (MachineStatus) -> Unit,
+  private val reported: suspend (Row, Heard.State) -> Unit,
+) {
+  private val log = LoggerFactory.getLogger(MachineWatch::class.java)
+  private val watched = ConcurrentHashMap<String, Watched>()
+
+  /** One per serial, held while connected: some printers allow very few connections at once. */
+  private val connections = ConcurrentHashMap<String, Mutex>()
+
+  /** Starts watching those of [rows] that are new or changed, and stops with those that are gone. */
+  @Synchronized
+  fun reconcile(rows: List<Row>) {
+    for (id in watched.keys - rows.map { it.id }.toSet()) watched.remove(id)?.stop()
+    for (row in rows) {
+      val old = watched[row.id]
+      if (old != null && old.row.connectsAs(row)) {
+        old.renamed(row)
+      } else {
+        old?.stop()
+        watched[row.id] = Watched(row)
+      }
+    }
+  }
+
+  private fun Row.connectsAs(other: Row) =
+    host == other.host && serial == other.serial && fingerprint == other.fingerprint && sealed_code == other.sealed_code
+
+  /** Every machine something is known of, as of now. */
+  fun statuses(): List<MachineStatus> = watched.values.mapNotNull { it.now() }.sortedBy { it.machineName }
+
+  /** What is known of a machine, waiting a little for one that has not been heard of yet. Opens no connection. */
+  suspend fun status(row: Row): MachineStatus {
+    val watched = watched[row.id]
+    return watched?.nowOrSoon() ?: MachineStatus(
+      row.id, row.name, clock(), null, StatusProblem(Kind.NO_REPORT, "The machine has not been read yet. Try again in a moment."),
+    )
+  }
+
+  /** Does [read], which connects to the printer with that serial itself, while the watch lets go of it. */
+  suspend fun <T> steppingAside(serial: String, read: suspend () -> T): T =
+    withoutWatching(serial) { connection(serial).withLock { read() } }
+
+  /** Keeps the watch from connecting to the printer with that serial until [block] is done. */
+  suspend fun <T> withoutWatching(serial: String, block: suspend () -> T): T {
+    val watchers = watched.values.filter { it.row.serial == serial }
+    watchers.forEach { it.askedToStepAside.update { count -> count + 1 } }
+    try {
+      return block()
+    } finally {
+      watchers.forEach { it.askedToStepAside.update { count -> count - 1 } }
+    }
+  }
+
+  private fun connection(serial: String) = connections.computeIfAbsent(serial) { Mutex() }
+
+  /** Ends every connection, and waits until they are closed. */
+  suspend fun stop() {
+    val all = synchronized(this) { watched.values.toList().also { watched.clear() } }
+    all.forEach { it.stop() }
+    all.forEach { it.job.cancelAndJoin() }
+  }
+
+  private inner class Watched(@Volatile var row: Row) {
+    val askedToStepAside = MutableStateFlow(0)
+    private val latest = MutableStateFlow<MachineStatus?>(null)
+    @Volatile private var isConnected = false
+    private val moved = Channel<Unit>(Channel.CONFLATED)
+    private val hurry = Channel<Unit>(Channel.CONFLATED)
+    @Volatile private var lastTried = TimeSource.Monotonic.markNow()
+    private var lastLogged = ""
+    private var couldFollowUp = true
+
+    // Last, so that everything above is there when it starts.
+    val job: Job = scope.launch {
+      launch { push() }
+      watch()
+    }
+
+    fun stop() = job.cancel()
+
+    fun renamed(row: Row) {
+      this.row = row
+      latest.update { it?.copy(machineName = row.name) }
+      moved.trySend(Unit)
+    }
+
+    /** A connected machine would have said so had anything changed, so what it said last is true now. */
+    fun now(): MachineStatus? = latest.value?.let { if (isConnected) it.copy(readAtEpochMillis = clock()) else it }
+
+    suspend fun nowOrSoon(): MachineStatus? {
+      if (latest.value?.problem != null && lastTried.elapsedNow() > timing.retryFirst) hurry.trySend(Unit)
+      withTimeoutOrNull(timing.firstAnswerWithin) { latest.filterNotNull().first() }
+      return now()
+    }
+
+    private fun know(state: PrinterState?, problem: StatusProblem?) {
+      latest.value = MachineStatus(row.id, row.name, clock(), state.takeIf { problem == null }, problem)
+      moved.trySend(Unit)
+      // The kind and not the message, which can name a serial.
+      val now = problem?.kind?.name ?: "read"
+      if (now == lastLogged) return
+      lastLogged = now
+      if (problem == null) log.info("machine '{}' is being read", row.name) else log.warn("machine '{}' cannot be read: {}", row.name, now)
+    }
+
+    private suspend fun watch() {
+      var failures = 0
+      while (true) {
+        askedToStepAside.first { it == 0 }
+        val code = codeOrNull()
+        // Only a person can change that, and then this is replaced.
+        if (code == null) awaitCancellation()
+
+        val started = TimeSource.Monotonic.markNow()
+        lastTried = started
+        var hasState = false
+        val ended = connectedUnlessAskedAside(PrinterTarget(row.host, row.serial, code, pinnedSha256 = row.fingerprint)) { heard ->
+          when (heard) {
+            is Heard.State -> {
+              hasState = true
+              isConnected = true
+              know(heard.state, null)
+              report(heard)
+            }
+            is Heard.Silence -> if (!hasState) know(null, heard.problem)
+          }
+        }
+        isConnected = false
+        if (ended == null) continue // stepped aside, and nothing is wrong
+        // After a break the last state stands until connecting again has failed, as most breaks are short.
+        if (!hasState) know(null, ended)
+        failures = if (hasState && started.elapsedNow() >= HELD) 1 else failures + 1
+        hurry.tryReceive()
+        withTimeoutOrNull(pause(failures, ended)) { hurry.receive() }
+      }
+    }
+
+    private fun codeOrNull(): String? {
+      secrets.problem?.let {
+        know(null, StatusProblem(Kind.CODE_NEEDED, it))
+        return null
+      }
+      return secrets.open(row.sealed_code, row.id).also { if (it == null) know(null, StatusProblem(Kind.CODE_NEEDED, CODE_NEEDED)) }
+    }
+
+    /** Why the connection ended, or null when it was given up for someone else to connect. */
+    private suspend fun connectedUnlessAskedAside(target: PrinterTarget, heard: suspend (Heard) -> Unit): StatusProblem? = coroutineScope {
+      val following = async {
+        connection(target.serial).withLock {
+          try {
+            source.follow(target, timing.fullWithin, heard)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            // Whatever it was, the other machines and the server go on. The type alone, as a message can hold anything.
+            if (lastLogged != Kind.UNREACHABLE.name) log.error("reading machine '{}' went wrong: {}", row.name, e.javaClass.name)
+            StatusProblem(Kind.UNREACHABLE, "The machine could not be read, for a reason the server did not expect.")
+          }
+        }
+      }
+      val asked = launch {
+        askedToStepAside.first { it > 0 }
+        following.cancel()
+      }
+      try {
+        following.await()
+      } catch (_: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+      } finally {
+        asked.cancel()
+      }
+    }
+
+    private suspend fun report(heard: Heard.State) {
+      try {
+        reported(row, heard)
+        couldFollowUp = true
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (couldFollowUp) log.error("what machine '{}' said could not be followed up", row.name, e)
+        couldFollowUp = false
+      }
+    }
+
+    private fun pause(failures: Int, problem: StatusProblem): Duration {
+      if (problem.kind in NEEDS_A_PERSON) return timing.retryRefused
+      val longest = minOf(timing.retryFirst * (1 shl (failures - 1).coerceAtMost(MAX_DOUBLINGS)), timing.retryAtMost)
+      return longest * Random.nextDouble(0.5, 1.0)
+    }
+
+    /** Passes changes on, no more often than they are worth. The last one is never left out. */
+    private suspend fun push() {
+      var pushed: MachineStatus? = null
+      var at = TimeSource.Monotonic.markNow()
+      for (signal in moved) {
+        while (true) {
+          val status = now() ?: break
+          val wait = when (status.differenceFrom(pushed)) {
+            Difference.NONE -> break
+            Difference.DOING -> Duration.ZERO
+            Difference.SOMETHING -> timing.pushEvery - at.elapsedNow()
+            Difference.PROGRESS -> timing.pushProgressEvery - at.elapsedNow()
+          }
+          if (wait > Duration.ZERO) {
+            withTimeoutOrNull(wait) { moved.receive() }
+            continue
+          }
+          changed(status)
+          pushed = status
+          at = TimeSource.Monotonic.markNow()
+        }
+      }
+    }
+  }
+
+  private companion object {
+    /** How long a connection must have lasted for its end to be no sign of trouble. */
+    val HELD = 1.minutes
+    const val MAX_DOUBLINGS = 10
+    val NEEDS_A_PERSON = setOf(Kind.NOT_AUTHORIZED, Kind.CERTIFICATE_CHANGED, Kind.WRONG_PRINTER)
+  }
+}
+
+private enum class Difference { NONE, PROGRESS, SOMETHING, DOING }
+
+private fun MachineStatus.differenceFrom(old: MachineStatus?): Difference = when {
+  old == null || machineName != old.machineName || problem != old.problem -> Difference.DOING
+  state?.activityName != old.state?.activityName || state?.jobName != old.state?.jobName -> Difference.DOING
+  state?.withoutTime() == old.state?.withoutTime() -> Difference.NONE
+  state?.withoutProgress() == old.state?.withoutProgress() -> Difference.PROGRESS
+  else -> Difference.SOMETHING
+}
+
+private fun PrinterState.withoutTime() = copy(updatedAtEpochMillis = 0)
+
+private fun PrinterState.withoutProgress() = copy(
+  updatedAtEpochMillis = 0, progressPercent = null, remainingMinutes = null, layer = null,
+  amsUnits = amsUnits.map { it.copy(humidity = null, temperatureCelsius = null) },
+)

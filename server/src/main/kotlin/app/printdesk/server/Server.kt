@@ -1,6 +1,7 @@
 package app.printdesk.server
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import app.printdesk.live.LiveMessage
 import app.printdesk.model.AddCatalogColors
 import app.printdesk.model.AddVersion
 import app.printdesk.model.AddedVersion
@@ -70,6 +71,9 @@ import io.ktor.server.sessions.cookie
 import io.ktor.server.sessions.get
 import io.ktor.server.sessions.sessions
 import io.ktor.server.sessions.set
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -80,7 +84,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 
 /** Where state lives and how people sign in. All state is under one folder so one backup path covers it (D17). */
@@ -136,6 +142,9 @@ class ServerGraph(
   catalogFetch: (() -> ByteArray)? = null,
   /** Reads printers over the network; tests pass one that leads to a fake printer. */
   printerStatus: PrinterStatusSource = MqttPrinterStatus(stepTimeout = 5.seconds, now = clock),
+  watchTiming: WatchTiming = WatchTiming(),
+  /** Everyone told of changes as they happen (D108). */
+  val live: LiveHub = LiveHub(clock),
 ) {
   private val driver = run {
     File(config.dataDir, "db").mkdirs()
@@ -150,19 +159,25 @@ class ServerGraph(
   val projects = Projects(db, clock)
   val settings = Settings(db, clock).also { projects.settings = it }
   val options = Options(db, clock, settings).also { projects.options = it; settings.materialUse = it::materialUse }
-  val machines = Machines(db, clock, printerStatus, config.secrets)
   val seams = Seams(db, files).also { projects.seams = it }
-  val printJobs = PrintJobs(db, clock, projects, options, settings)
+  val printJobs = PrintJobs(db, clock, projects, options, settings, changed = live::jobChanged)
   val packages = Packages(db, files, options, settings, seams)
   val previews = Previews(files, options)
   val snapshots = Snapshots(driver, config.dataDir, clock)
   val catalog = Catalog(File(config.dataDir, "catalog"), clock, catalogFetch ?: config.catalogUrl?.let(Catalog::fetcher), settings, options)
   private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val watch = MachineWatch(
+    background, printerStatus, config.secrets, clock, watchTiming,
+    changed = { live.publish(LiveMessage.MachineStatusChanged(it)) },
+    reported = PrintFollower(printJobs, clock)::reported,
+  ).also { live.machineStatuses = it::statuses }
+  val machines = Machines(db, clock, printerStatus, config.secrets, watch)
 
   /** Starts the work that runs on a clock. Not started in tests or for one-off commands. */
   fun startSchedules() {
     config.snapshotAt?.let { snapshots.schedule(background, it) }
     catalog.schedule(background)
+    machines.startWatching()
   }
   val tokens = Tokens(db, clock)
   val oidc: Oidc? = config.oidc?.let { Oidc(it, config.publicUrl, http ?: ownedHttp!!) }
@@ -183,6 +198,8 @@ class ServerGraph(
   }
 
   fun close() {
+    // Before the database goes, since what the machines say is written to it.
+    runBlocking { withTimeoutOrNull(5.seconds) { watch.stop() } }
     background.cancel()
     ownedHttp?.close()
     driver.close()
@@ -212,6 +229,18 @@ fun Application.printdesk(graph: ServerGraph) {
   val signKey = graph.sessionKey.copyOfRange(32, 64)
 
   install(ContentNegotiation) { json() }
+  install(WebSockets) {
+    pingPeriod = 20.seconds
+    timeout = 20.seconds
+    // Clients only listen, so nothing long is expected from one.
+    maxFrameSize = 4096
+    // Without limits, as it is by default, what a slow listener does not take would pile up here
+    // instead of in its queue in the hub, where it is noticed.
+    channels {
+      incoming = bounded(8)
+      outgoing = bounded(8)
+    }
+  }
   install(Sessions) {
     cookie<UserSession>("printdesk_session") {
       cookie.path = "/"
@@ -336,6 +365,9 @@ fun Application.printdesk(graph: ServerGraph) {
 
     authenticate("token", "session") {
       route("/api/v1") {
+        tellOfChanges(graph.live, "/api/v1")
+        live(graph.live, graph.config.publicUrl)
+
         get("/openapi.json") { call.respondText(OpenApi.text(), ContentType.Application.Json) }
 
         get("/me") {
@@ -355,6 +387,7 @@ fun Application.printdesk(graph: ServerGraph) {
         delete("/tokens/{id}") {
           if (!call.requireSession()) return@delete
           if (graph.tokens.revoke(call.parameters["id"].orEmpty())) {
+            graph.live.tokenRevoked(call.parameters["id"].orEmpty())
             call.respond(HttpStatusCode.NoContent)
           } else {
             call.respond(HttpStatusCode.NotFound, ApiError("no such live token"))

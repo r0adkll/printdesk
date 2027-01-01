@@ -33,6 +33,8 @@ class PrintJobs(
   private val settings: Settings,
   private val newId: () -> String = { UUID.randomUUID().toString() },
   private val newCode: () -> String = ::randomCode,
+  /** Told of every job made, changed or deleted, as it was and as it is now, once that is saved. */
+  private val changed: (before: PrintJob?, after: PrintJob?) -> Unit = { _, _ -> },
 ) {
   private val q get() = db.printJobQueries
   private val stringMap = MapSerializer(String.serializer(), String.serializer())
@@ -53,7 +55,7 @@ class PrintJobs(
   fun create(request: CreatePrintJob): PrintJob {
     val name = cleanName(request.name)
     if (request.quantity !in 1..MAX_QUANTITY) throw InvalidException("the quantity must be from 1 to $MAX_QUANTITY")
-    return db.transactionWithResult {
+    return saving {
       val project = projects.get(request.projectId) ?: throw InvalidException("the job is for a project that does not exist")
       val version = project.versions.last()
       val asked = ResolveRequest(request.colorway, request.choices)
@@ -110,8 +112,14 @@ class PrintJobs(
         }
       }
       get(id)!!
-    }
+    }.also { changed(null, it) }
   }
+
+  /**
+   * One at a time, as SQLite turns away a transaction that has read and then finds another writing.
+   * With the machines followed, there is one writing at any moment.
+   */
+  private fun <T> saving(block: () -> T): T = synchronized(this) { db.transactionWithResult { block() } }
 
   private fun checkPlates(request: CreatePrintJob, all: Set<String>, included: Set<String>) {
     if (request.plates.isEmpty()) throw InvalidException("choose at least one plate to print")
@@ -130,19 +138,25 @@ class PrintJobs(
   /** Null when there is no such job. */
   fun saveDetails(id: String, request: SavePrintJob): PrintJob? {
     val name = cleanName(request.name)
-    return db.transactionWithResult {
-      q.printJobById(id).executeAsOneOrNull() ?: return@transactionWithResult null
+    val (before, after) = saving {
+      val before = get(id) ?: return@saving null
       q.updatePrintJob(name, request.note.orNull(), request.orderRef.orNull(), clock(), id)
-      get(id)
-    }
+      before to get(id)
+    } ?: return null
+    changed(before, after)
+    return after
   }
 
   /** Deletes a job with its prints, whatever their status. Its code is never given out again. */
-  fun delete(id: String): Boolean = db.transactionWithResult {
-    q.printJobById(id).executeAsOneOrNull() ?: return@transactionWithResult false
-    q.deletePrintsOf(id)
-    q.deletePrintJob(id)
-    true
+  fun delete(id: String): Boolean {
+    val before = saving {
+      get(id)?.also {
+        q.deletePrintsOf(id)
+        q.deletePrintJob(id)
+      }
+    } ?: return false
+    changed(before, null)
+    return true
   }
 
   // Each of these changes one print, and answers its whole job, or null when there is no such print.
@@ -167,9 +181,32 @@ class PrintJobs(
   fun saveStatus(id: String, printId: String, request: SavePrintStatus): PrintJob? =
     change(id, printId) { it.setByHand(request.status, request.message.orNull(), clock()) }
 
-  private fun change(id: String, printId: String, step: (JobPrint) -> JobPrint): PrintJob? = db.transactionWithResult {
-    val before = get(id)?.prints?.firstOrNull { it.id == printId } ?: return@transactionWithResult null
-    val after = step(before)
+  // And these are for following the machines (D108).
+
+  /** The print with this code, and the id of its job. */
+  fun findPrint(code: String): Pair<String, JobPrint>? = q.printByCode(code).executeAsOneOrNull()?.let { print(it.print_job_id, it.id) }
+
+  /** Prints a machine was seen printing and has not been seen to end, each with the id of its job. */
+  fun printsSeenPrintingOn(machineId: String): List<Pair<String, JobPrint>> =
+    q.printsSeenPrintingOn(machineId).executeAsList().mapNotNull { print(it.print_job_id, it.id) }
+
+  private fun print(jobId: String, printId: String) =
+    q.printsOf(jobId).executeAsList().firstOrNull { it.id == printId }?.let { jobId to print(it) }
+
+  /** As the others, but [step] can answer null to leave the print as it is. */
+  fun changeFromMachine(id: String, printId: String, step: (JobPrint) -> JobPrint?): PrintJob? = change(id, printId, step)
+
+  private fun change(id: String, printId: String, step: (JobPrint) -> JobPrint?): PrintJob? {
+    val (before, after) = saving { changeUntold(id, printId, step) } ?: return null
+    if (after !== before) changed(before, after)
+    return after
+  }
+
+  /** The job before and after, which are the same one when nothing was to change. */
+  private fun changeUntold(id: String, printId: String, step: (JobPrint) -> JobPrint?): Pair<PrintJob, PrintJob>? {
+    val job = get(id) ?: return null
+    val before = job.prints.firstOrNull { it.id == printId } ?: return null
+    val after = step(before) ?: return job to job
     q.updatePrint(
       printer_id = after.printerId,
       printer_name = after.printerName,
@@ -190,7 +227,7 @@ class PrintJobs(
       id = printId,
     )
     q.touchPrintJob(clock(), id)
-    get(id)
+    return job to get(id)!!
   }
 
   /** [what] is being given the machine, for a refusal to name. */

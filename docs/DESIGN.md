@@ -1387,6 +1387,53 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     separate mechanical pass. Until then the entries above use "job" in the
     old sense.
 
+- **D108. The server watches every machine, follows prints, and tells clients
+  over a live connection** (2027-01-01, owner's choices). Finishes what D105
+  left open, and changes D96, where status was read only when asked for.
+  - The server holds one connection to each machine for as long as it runs,
+    and is the only thing that talks to them. It connects again when that
+    breaks, waiting 5 seconds and then longer up to a minute, or 5 minutes
+    after the machine refused the code or showed another certificate. Asking
+    for the status of one that cannot be read has it tried again sooner. All of
+    D95, D96 and D101 about certificates and codes holds for it. The full
+    state is asked for once for each connection.
+  - The status routes answer from what was last heard and open nothing. A
+    short break is not shown as a problem; one that outlasts a new attempt is.
+    Trying or saving a machine still connects once by itself, and the watch
+    lets go of that printer meanwhile, as some allow few connections.
+  - A print is found by its code in the name the machine gives its print
+    (`subtask_name`), or else in its file (`gcode_file`). The code counts only
+    when whole. It is trusted over the machine that was chosen, and the machine
+    it was seen on is written down.
+  - **Not known yet: whether that name arrives unchanged** when a file goes
+    through Bambu Connect. Each new print's name is logged, so that the first
+    real one shows it. The rule is one function, `printCodeIn`.
+  - A print that was ready, sent or printing is printing once its machine says
+    so, done when it finishes, and needs attention when it fails or is stopped.
+    Paused is still printing, with a message. What a person marked done or
+    cancelled stays so.
+  - Three things beyond that, as a machine goes on naming its last print: an
+    end is counted only once, so that a print sent again is not done at once;
+    an end that came while the server was not listening is counted on
+    connecting; and a print its machine has not mentioned for a minute needs
+    attention, since how it ended was not seen. A print that stopped is
+    printing again when its machine starts it again.
+  - Clients listen on one WebSocket, `/api/v1/live`, signed in like the rest of
+    the API. It carries notices that something changed, to be read again, and
+    machine statuses whole, as they are small and change often. Clients only
+    listen. A browser session is accepted only from the server's own pages,
+    since browsers send its cookie whichever page opens the connection.
+  - Nothing is kept for a client that is away; it reads everything again. One
+    that is too slow is dropped, so that it holds up nobody. Connections end
+    after 12 hours, or when their token is revoked, so that no one listens for
+    longer than they may.
+  - Three events are also sent as notifications, once: a print finished, a
+    print needs attention, a job finished. Each client decides how to show
+    them. What a person does by hand is no news about that print, but can
+    finish its job.
+  - Tested with stand-in printers and a real server on one computer. Not tried
+    with a real printer, nor behind a reverse proxy.
+
 - **D109. The web app shows jobs, and changes little about them** (2027-01-01).
   Builds on D105. Jobs are made, sliced and sent in the desktop app, which has
   the slicer and the files; the web app says so.

@@ -1,5 +1,6 @@
 package app.printdesk.server
 
+import app.printdesk.live.LiveMessage
 import app.printdesk.model.AddCatalogColors
 import app.printdesk.model.AddVersion
 import app.printdesk.model.AddedCatalogColors
@@ -58,6 +59,7 @@ import app.printdesk.status.TestMachine
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.descriptors.PolymorphicKind
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
@@ -165,14 +167,14 @@ object OpenApi {
     Operation("POST", "$P/printers", "Add a printer", SavePrinter.serializer(), Printer.serializer(), 201),
     Operation("PUT", "$P/printers/{id}", "Change a printer", SavePrinter.serializer(), Printer.serializer()),
     Operation("DELETE", "$P/printers/{id}", "Delete a printer and the presets materials and recipes had for it", status = 204, alsoAnswers = mapOf(409 to "Machines are still of the printer")),
-    Operation("GET", "$P/printers/{id}/status", "Read every machine of a printer now, each with its state or why there is none", response = list(MachineStatus.serializer()), alsoAnswers = mapOf(503 to NO_KEY)),
+    Operation("GET", "$P/printers/{id}/status", "Every machine of a printer as the server last heard it, each with its state or why there is none", response = list(MachineStatus.serializer()), alsoAnswers = mapOf(503 to NO_KEY)),
 
     Operation("GET", "$P/machines", "List machines, the physical printers on the network, without their access codes", response = Machines.serializer()),
     Operation("POST", "$P/machines", "Read a machine's status and, only if that worked, add it. A certificate from no known authority is refused unless its fingerprint is accepted", SaveMachine.serializer(), Machine.serializer(), 201, mapOf(502 to NOT_READ, 503 to NO_KEY), mapOf(502 to MachineNotRead.serializer())),
     Operation("POST", "$P/machines/test", "Connect to a machine once and say how far it got; stores nothing. A certificate from no known authority stops it unless its fingerprint is accepted", TestMachine.serializer(), MachineTest.serializer()),
     Operation("PUT", "$P/machines/{id}", "Change a machine; another address, serial or access code is tried first", SaveMachine.serializer(), Machine.serializer(), alsoAnswers = mapOf(409 to "The stored access code cannot be decrypted, so it must be sent again", 502 to NOT_READ, 503 to NO_KEY), errorBodies = mapOf(502 to MachineNotRead.serializer())),
     Operation("DELETE", "$P/machines/{id}", "Delete a machine", status = 204),
-    Operation("GET", "$P/machines/{id}/status", "Read a machine now: its state, or why there is none", response = MachineStatus.serializer(), alsoAnswers = mapOf(503 to NO_KEY)),
+    Operation("GET", "$P/machines/{id}/status", "A machine as the server last heard it: its state, or why there is none", response = MachineStatus.serializer(), alsoAnswers = mapOf(503 to NO_KEY)),
 
     Operation("GET", "$P/materials", "List materials", response = list(Material.serializer())),
     Operation("POST", "$P/materials", "Add a material", SaveMaterial.serializer(), Material.serializer(), 201),
@@ -195,6 +197,8 @@ object OpenApi {
     Operation("POST", "$PRINT/reslice", "Ask for a ready or failed print to be sliced again", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
     Operation("POST", "$PRINT/sent", "Report that a ready print was sent, or sent again", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
     Operation("PUT", "$PRINT/status", "Set a print's status by hand, whatever it was", SavePrintStatus.serializer(), PrintJob.serializer()),
+
+    Operation("GET", "$P/live", "Listen for changes over a WebSocket. Each text frame the server sends is one LiveMessage; see docs/LIVE.md", response = LiveMessage.serializer(), status = 101, alsoAnswers = mapOf(403 to "A browser session used from a page that is not this server's own")),
 
     Operation("GET", "$P/files/{hash}", "A stored file by its content hash", binaryResponse = true),
   )
@@ -241,7 +245,7 @@ object OpenApi {
         putJsonObject("responses") {
           val answers = sortedMapOf<Int, JsonObject>()
           val ok = buildJsonObject {
-            put("description", "OK")
+            put("description", if (op.status == 101) "The connection is now a WebSocket" else "OK")
             when {
               op.binaryResponse -> putJsonObject("content") { putJsonObject("application/octet-stream") { put("schema", binary) } }
               op.response != null -> putJsonObject("content") { putJsonObject("application/json") { put("schema", ref(op.response.descriptor, schemas)) } }
@@ -346,9 +350,30 @@ object OpenApi {
           put("required", JsonArray((0 until descriptor.elementsCount).map { JsonPrimitive(descriptor.getElementName(it)) }))
         }
       }
+      PolymorphicKind.SEALED -> named(serialName, schemas) {
+        val kinds = descriptor.getElementDescriptor(1)
+        buildJsonObject {
+          putJsonArray("oneOf") { for (i in 0 until kinds.elementsCount) add(kindOf(serialName, kinds.getElementDescriptor(i), schemas)) }
+        }
+      }
       else -> JsonObject(emptyMap())
     }
   }
+
+  /** One of the types of a sealed one, told apart from the others by its `type`. Named after both. */
+  @OptIn(ExperimentalSerializationApi::class)
+  private fun kindOf(parent: String, descriptor: SerialDescriptor, schemas: MutableMap<String, JsonObject>): JsonObject =
+    named(parent + descriptor.serialName.replaceFirstChar(Char::uppercase), schemas) {
+      val fields = (0 until descriptor.elementsCount).map { descriptor.getElementName(it) }
+      buildJsonObject {
+        put("type", "object")
+        putJsonObject("properties") {
+          putJsonObject("type") { put("type", "string"); put("const", descriptor.serialName) }
+          for ((i, name) in fields.withIndex()) put(name, ref(descriptor.getElementDescriptor(i), schemas))
+        }
+        put("required", JsonArray((listOf("type") + fields).map(::JsonPrimitive)))
+      }
+    }
 
   private fun named(serialName: String, schemas: MutableMap<String, JsonObject>, build: () -> JsonObject): JsonObject {
     val name = serialName.substringAfterLast('.')

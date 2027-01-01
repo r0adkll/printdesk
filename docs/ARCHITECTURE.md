@@ -25,11 +25,17 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   disabled [D25].
 - **Printer status** [D23, D95]: `observe(printer) -> state, loaded filaments`.
   Optional; nothing in version 1 may require it. It informs the pre-print
-  check and never ticks or blocks it. So far there is one timed reading,
-  `PrinterStatusSource.read`, on the server, used by `printer-probe` and by
-  `Machines`, which reads a machine when a client asks [D96]. On first contact
+  check and never ticks or blocks it. On the server, `MachineWatch` stays
+  connected to every machine through `PrinterStatusSource.follow`, and is what
+  the status routes answer from [D108]. `PrinterStatusSource.read` is a single
+  timed reading, for `printer-probe` and for trying a machine before it is
+  saved [D96]; the watch steps aside for it. On first contact
   the printer's certificate must come from a bundled Bambu Lab authority
   (`PrinterAuthorities`), or be accepted by its fingerprint [D101].
+- **Live connection** [D108]: `LiveHub` tells every listener what changed and
+  never waits for one. `PrintJobs` tells of jobs; `Notices` lists what every
+  other changing route tells. `PrintFollower` moves prints along by what the
+  machines say, through `PrintJobs`.
 - **Platform services** on the desktop [D36]: slicer location, Bambu Studio
   preset folder, Connect launch.
 - **Shopkeep** [D16, D27]: nothing in the model may assume it exists.
@@ -113,6 +119,7 @@ shared/threemf      read, strip, rewrite 3mf
 shared/presets      flatten, diff, flavor handling
 shared/status       printer report parsing and merging [D95], machines and
                     loaded-filament comparison [D96]
+shared/live         live connection: its messages and the client [D108]
 shared/purge        purge matrix calculation
 shared/preview      flat layered preview rendering
 shared/engine       slicer-engine interface

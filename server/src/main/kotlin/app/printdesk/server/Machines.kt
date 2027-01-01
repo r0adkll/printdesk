@@ -10,13 +10,10 @@ import app.printdesk.status.SaveMachine
 import app.printdesk.status.StatusProblem
 import app.printdesk.status.TestMachine
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** A machine was not saved, because its status could not be read. */
 class MachineNotReadException(val problem: StatusProblem, val test: MachineTest) : Exception("the machine was not read")
@@ -24,27 +21,33 @@ class MachineNotReadException(val problem: StatusProblem, val test: MachineTest)
 /** The stored access code is needed but cannot be decrypted. */
 class CodeNeededException : Exception(CODE_NEEDED)
 
-private const val CODE_NEEDED = 
+internal const val CODE_NEEDED =
   "The access code must be entered again: the server's PRINTDESK_SECRET_KEY has changed, or the stored code is damaged."
 private const val CODE_MISSING = "a machine needs its access code"
 
-/** The physical printers on the network, and their status when asked for (D96). */
+/** The physical printers on the network (D96), and their status as the [watch] has it (D108). */
 class Machines(
   private val db: PrintdeskDb,
   private val clock: () -> Long,
   private val source: PrinterStatusSource,
   private val secrets: Secrets,
+  private val watch: MachineWatch,
   private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
   private val q get() = db.machineQueries
 
-  /** One per serial, held while connected: some printers allow very few connections at once. */
-  private val connections = ConcurrentHashMap<String, Mutex>()
+  @Volatile private var isWatching = false
 
-  /** The last status of each machine, good only for the row it was read with. */
-  private val recent = ConcurrentHashMap<String, Recent>()
+  /** Connects to every machine and stays connected, from now on also to those added later. */
+  fun startWatching() {
+    isWatching = true
+    watchAll()
+  }
 
-  private class Recent(val row: Row, val status: MachineStatus)
+  @Synchronized
+  private fun watchAll() {
+    if (isWatching) watch.reconcile(q.machines().executeAsList())
+  }
 
   fun list() = MachineList(q.machines().executeAsList().map(::machine), secrets.problem)
 
@@ -72,29 +75,33 @@ class Machines(
     val machineId = id ?: newId()
     checkFits(machineId, name, request.printerId, serial)
 
-    val access = if (newCode == null) {
-      keptAccess(old, host, serial)
-    } else {
-      val certificate = certificateSeen(PrinterTarget(host, serial, newCode, acceptedSha256 = accepted))
-      Access(certificate.sha256, secrets.seal(newCode, machineId), if (certificate.isIssuerKnown == true) 1 else 0)
+    suspend fun save(): Machine? {
+      val access = access(old, machineId, host, serial, newCode, accepted)
+      return db.transactionWithResult {
+        // Again, because connecting took a while.
+        checkFits(machineId, name, request.printerId, serial)
+        if (old == null) {
+          q.insertMachine(machineId, name, request.printerId, host, serial, access.fingerprint, access.sealedCode, clock(), access.issuerVerified)
+        } else {
+          q.updateMachine(name, request.printerId, host, serial, access.fingerprint, access.sealedCode, access.issuerVerified, machineId)
+        }
+        q.machineById(machineId).executeAsOneOrNull()?.let(::machine)
+      }.also { watchAll() }
     }
+    // From before it is tried until it is saved, so that the watch does not come back with what is being replaced.
+    return if (newCode == null && old?.host == host) save() else watch.withoutWatching(serial) { save() }
+  }
 
-    return db.transactionWithResult {
-      // Again, because connecting took a while.
-      checkFits(machineId, name, request.printerId, serial)
-      if (old == null) {
-        q.insertMachine(machineId, name, request.printerId, host, serial, access.fingerprint, access.sealedCode, clock(), access.issuerVerified)
-      } else {
-        q.updateMachine(name, request.printerId, host, serial, access.fingerprint, access.sealedCode, access.issuerVerified, machineId)
-      }
-      q.machineById(machineId).executeAsOneOrNull()?.let(::machine)
-    }
+  private suspend fun access(old: Row?, id: String, host: String, serial: String, newCode: String?, accepted: String?): Access {
+    if (newCode == null) return keptAccess(old, host, serial)
+    val certificate = certificateSeen(PrinterTarget(host, serial, newCode, acceptedSha256 = accepted))
+    return Access(certificate.sha256, secrets.seal(newCode, id), if (certificate.isIssuerKnown == true) 1 else 0)
   }
 
   fun delete(id: String): Boolean {
     q.machineById(id).executeAsOneOrNull() ?: return false
     q.deleteMachine(id)
-    recent.remove(id)
+    watchAll()
     return true
   }
 
@@ -102,31 +109,20 @@ class Machines(
   suspend fun status(id: String): MachineStatus? {
     val row = q.machineById(id).executeAsOneOrNull() ?: return null
     secrets.requireKey()
-    return status(row)
+    return watch.status(row)
   }
 
-  /** Of every machine of a printer, read side by side; null when there is no such printer. */
+  /** Of every machine of a printer, as the watch has it; null when there is no such printer. */
   suspend fun statusOfPrinter(printerId: String): List<MachineStatus>? {
     db.settingsQueries.printerById(printerId).executeAsOneOrNull() ?: return null
     val rows = q.machinesOfPrinter(printerId).executeAsList()
     // Someone with no machines has no use for the key, so is not told to set one.
     if (rows.isNotEmpty()) secrets.requireKey()
-    return coroutineScope { rows.map { async { status(it) } }.awaitAll() }
-  }
-
-  private suspend fun status(row: Row): MachineStatus = connection(row.serial).withLock {
-    recent[row.id]?.takeIf { it.row == row && clock() - it.status.readAtEpochMillis in 0 until RECENT_MILLIS }?.let { return it.status }
-
-    val code = secrets.open(row.sealed_code, row.id)
-    val reading = code?.let { source.read(PrinterTarget(row.host, row.serial, it, pinnedSha256 = row.fingerprint), LISTEN_FOR, untilFull = true) }
-    val problem = if (reading == null) StatusProblem(StatusProblem.Kind.CODE_NEEDED, CODE_NEEDED) else reading.problem
-    MachineStatus(row.id, row.name, clock(), reading?.state.takeIf { problem == null }, problem).also { recent[row.id] = Recent(row, it) }
+    return coroutineScope { rows.map { async { watch.status(it) } }.awaitAll() }
   }
 
   private suspend fun read(target: PrinterTarget): StatusReading =
-    connection(target.serial).withLock { source.read(target, LISTEN_FOR, untilFull = true) }
-
-  private fun connection(serial: String) = connections.computeIfAbsent(serial) { Mutex() }
+    watch.steppingAside(target.serial) { source.read(target, LISTEN_FOR, untilFull = true) }
 
   /** The certificate of a machine whose status was read; anything less is refused. */
   private suspend fun certificateSeen(target: PrinterTarget): PresentedCertificate {
@@ -202,7 +198,6 @@ class Machines(
   private companion object {
     /** How long to wait for a full report. */
     val LISTEN_FOR = 8.seconds
-    const val RECENT_MILLIS = 5_000L
 
     /** Names, IPv4 and IPv6. */
     val HOST = Regex("[A-Za-z0-9._-]{1,253}|[0-9A-Fa-f.]*(:[0-9A-Fa-f.]*){2,8}")
