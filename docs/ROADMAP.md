@@ -258,8 +258,7 @@ printer, shipped disabled.
   the second one, chosen on a recipe [D114]. Tried on real plates with one and
   two filaments through a local server and the command line; not yet printed.
 - Done: the server can slice with the same engines and keeps the sliced files
-  for a while [D115]. Switched off until its image has the slicers and the apps
-  leave slicing to it.
+  for a while [D115]. Its image has both slicers, and CI has them slice in it.
 - Next: direct LAN sending from the server, from the files it keeps.
 
 ## Later, unscheduled

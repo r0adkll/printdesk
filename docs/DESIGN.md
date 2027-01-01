@@ -1724,3 +1724,11 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Whether the server slices, and how many at once, is set while it runs
     (`/api/v1/slicing`), which also lists the slicers it found, by release.
     Schema 10 (`9.sqm`).
+  - The image has both slicers' official Linux builds, unpacked, by release and
+    checksum. There is none of Bambu Studio for arm64, so that image has only
+    OrcaSlicer. Each slicer is started by a script of ours that gives it a
+    display of its own, without which the file has no pictures of the plate:
+    `cage` with a small preloaded library for Bambu Studio, `xvfb` for
+    OrcaSlicer. Both are AGPL-3.0, like Printdesk; `THIRD_PARTY.md`, also in
+    the image, names the exact source. CI has the built image slice a made-up
+    model with each and looks for G-code and a picture.

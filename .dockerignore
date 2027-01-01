@@ -8,6 +8,7 @@ docs/*
 !docs/openapi.json
 spikes
 *.md
+!THIRD_PARTY.md
 web/node_modules
 web/dist
 web/src/lib/api.gen.ts
