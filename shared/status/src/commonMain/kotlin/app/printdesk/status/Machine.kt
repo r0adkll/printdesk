@@ -19,6 +19,11 @@ data class Machine(
   val fingerprint: String,
   /** False when the stored access code cannot be decrypted, and so must be entered again. */
   val hasCode: Boolean,
+  /**
+   * Whether a known authority issued the certificate; false when someone added the machine without
+   * that, null for one added before it was checked (D101).
+   */
+  val issuerVerified: Boolean? = null,
 )
 
 @Serializable
@@ -37,11 +42,23 @@ class SaveMachine(
   val serial: String,
   /** Needed for a new machine or another serial. Left out, the stored one is kept. */
   val code: String? = null,
+  /**
+   * SHA-256 of the one certificate to accept although no known authority issued it. The access code
+   * is then sent to whatever holds that certificate, so a person must have been shown it (D101).
+   * Means nothing without a [code].
+   */
+  val acceptFingerprint: String? = null,
 )
 
 /** Not a data class, for the same reason as [SaveMachine]. */
 @Serializable
-class TestMachine(val host: String, val serial: String, val code: String)
+class TestMachine(
+  val host: String,
+  val serial: String,
+  val code: String,
+  /** As in [SaveMachine]. */
+  val acceptFingerprint: String? = null,
+)
 
 /** How far a connection to a machine got, stage by stage. */
 @Serializable
@@ -60,6 +77,15 @@ data class MachineTest(
   val state: PrinterState?,
   /** What stopped it, or null when the status was read. */
   val problem: StatusProblem?,
+  /** Who the certificate says issued it; null when none was presented. */
+  val issuer: String? = null,
+  /**
+   * Whether a known authority issued the certificate. Null when that was not looked at: no
+   * certificate, one for another serial, or a machine whose certificate is already remembered.
+   */
+  val issuerVerified: Boolean? = null,
+  /** How many certificates were presented, the machine's own included. */
+  val certificateCount: Int? = null,
 )
 
 /** The answer when a machine was not saved because its status could not be read. */

@@ -1,0 +1,3 @@
+-- Whether the machine's certificate was issued by an authority Printdesk knows (D101). Nobody looked
+-- for the machines already here, so theirs stays null.
+ALTER TABLE machine ADD COLUMN issuer_verified INTEGER;

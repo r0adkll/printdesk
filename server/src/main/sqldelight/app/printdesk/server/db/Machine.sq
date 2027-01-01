@@ -9,7 +9,10 @@ CREATE TABLE machine (
   fingerprint TEXT NOT NULL,
   -- The access code, encrypted for this row alone; see Secrets.
   sealed_code TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- 1 when a known authority issued the certificate, 0 when a person accepted it without (D101).
+  -- Null for a machine from before that was checked.
+  issuer_verified INTEGER
 );
 
 machines:
@@ -28,10 +31,10 @@ machineBySerial:
 SELECT * FROM machine WHERE serial = ?;
 
 insertMachine:
-INSERT INTO machine (id, name, printer_id, host, serial, fingerprint, sealed_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO machine (id, name, printer_id, host, serial, fingerprint, sealed_code, created_at, issuer_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 updateMachine:
-UPDATE machine SET name = ?, printer_id = ?, host = ?, serial = ?, fingerprint = ?, sealed_code = ? WHERE id = ?;
+UPDATE machine SET name = ?, printer_id = ?, host = ?, serial = ?, fingerprint = ?, sealed_code = ?, issuer_verified = ? WHERE id = ?;
 
 deleteMachine:
 DELETE FROM machine WHERE id = ?;

@@ -27,7 +27,9 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   Optional; nothing in version 1 may require it. It informs the pre-print
   check and never ticks or blocks it. So far there is one timed reading,
   `PrinterStatusSource.read`, on the server, used by `printer-probe` and by
-  `Machines`, which reads a machine when a client asks [D96].
+  `Machines`, which reads a machine when a client asks [D96]. On first contact
+  the printer's certificate must come from a bundled Bambu Lab authority
+  (`PrinterAuthorities`), or be accepted by its fingerprint [D101].
 - **Platform services** on the desktop [D36]: slicer location, Bambu Studio
   preset folder, Connect launch.
 - **Shopkeep** [D16, D27]: nothing in the model may assume it exists.
@@ -42,7 +44,7 @@ Project 1─* Colorway (named option choices)
 Material 1─* Color (shade)              Material 1─* Preset (per printer)
 Recipe 1─* Preset (process, per printer)   Job ─ Recipe
 Printer ─ machine Preset, dispatch driver, plate type
-Printer 1─* Machine (address, serial, pinned certificate, encrypted access code) [D96]
+Printer 1─* Machine (address, serial, pinned certificate, whether its issuer was verified, encrypted access code) [D96, D101]
 Run (project version, option choices, quantity) 1─* RunJob
 RunJob ─ resolved presets (exact versions), colors, printer, SlicedFile, outcome
 Preset: slicer flavor, system base version, document, version history [D4, D29]

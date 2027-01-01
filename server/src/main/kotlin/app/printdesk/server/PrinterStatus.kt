@@ -22,8 +22,16 @@ class PrinterTarget(
   val serial: String,
   val accessCode: String,
   val port: Int = 8883,
-  /** The SHA-256 the certificate must have, as lowercase hex; null accepts any that names the serial. */
+  /**
+   * The SHA-256 the certificate must have, as lowercase hex. Null on first contact, when the
+   * certificate must name the serial and come from a known authority (D101).
+   */
   val pinnedSha256: String? = null,
+  /**
+   * On first contact, the SHA-256 of the one certificate a person has agreed to without a known
+   * authority behind it. It lets no other one through.
+   */
+  val acceptedSha256: String? = null,
 ) {
   init {
     // The serial becomes part of a topic name, where some characters have a meaning.
@@ -34,8 +42,12 @@ class PrinterTarget(
 
   companion object {
     private val SERIAL = Regex("[A-Za-z0-9]{1,64}")
+    private val SHA256 = Regex("[0-9a-f]{64}")
 
     fun isSerial(text: String) = SERIAL.matches(text)
+
+    /** As it is compared, from any usual way of writing one; null when [text] is not one. */
+    fun sha256(text: String): String? = text.trim().replace(":", "").lowercase().takeIf(SHA256::matches)
   }
 }
 
@@ -66,6 +78,10 @@ class PresentedCertificate(
   /** Of the whole certificate, as lowercase hex. */
   val sha256: String,
   val isForSerial: Boolean,
+  /** How many certificates the printer sent, this one included. */
+  val sentCount: Int,
+  /** Whether a known authority issued it. Null when that was not looked at: another serial's, or a pinned one. */
+  val isIssuerKnown: Boolean?,
 )
 
 enum class FullStateRequest {

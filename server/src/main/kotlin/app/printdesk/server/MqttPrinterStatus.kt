@@ -17,11 +17,10 @@ import java.net.NoRouteToHostException
 import java.net.Socket
 import java.net.UnknownHostException
 import java.security.KeyStore
-import java.security.MessageDigest
 import java.security.Provider
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
-import java.util.HexFormat
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.naming.ldap.LdapName
@@ -52,6 +51,8 @@ class MqttPrinterStatus(
   /** Applies to each step on its own: the socket, the TLS handshake, the sign-in, the subscription. */
   private val stepTimeout: Duration = 10.seconds,
   private val now: () -> Long = System::currentTimeMillis,
+  /** Who may have issued the certificate of a printer met for the first time. */
+  private val authorities: PrinterAuthorities = PrinterAuthorities.bundled,
 ) : PrinterStatusSource {
 
   override suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean): StatusReading {
@@ -84,7 +85,7 @@ class MqttPrinterStatus(
 
   /** One connection, from opening it to closing it. */
   private inner class Session(private val target: PrinterTarget) {
-    private val trust = PrinterTrustManager(target.serial, target.pinnedSha256)
+    private val trust = PrinterTrustManager(target, authorities)
     private val merger = PrinterStateMerger()
     private val reports = mutableListOf<ReceivedReport>()
     private val events = Channel<Event>(Channel.UNLIMITED)
@@ -242,6 +243,7 @@ class MqttPrinterStatus(
           "This is not the printer that was added (its certificate changed). The access code was not sent.",
         )
       }
+      trust.presented?.takeIf { trust.isIssuerRefused }?.let { return unknownIssuer(it) }
       if (causes.any { it is ConnectException || it is NoRouteToHostException }) {
         return if (causes.any { it.message.orEmpty().contains("refused", ignoreCase = true) }) {
           StatusProblem(
@@ -262,6 +264,18 @@ class MqttPrinterStatus(
       }
       val detail = causes.lastOrNull { it is SSLException }?.message?.let { " ($it)" }.orEmpty()
       return StatusProblem(Kind.TLS_FAILED, "$where is open, but no secure connection could be made with TLS 1.2$detail.".capitalized())
+    }
+
+    private fun unknownIssuer(certificate: PresentedCertificate): StatusProblem {
+      val now = Instant.now()
+      val isOutOfDate = now < certificate.validFrom || now > certificate.validUntil
+      return StatusProblem(
+        Kind.UNKNOWN_ISSUER,
+        "This device's certificate was not issued by a Bambu Lab authority this version of Printdesk knows. " +
+          "It names '${certificate.issuer}' as its issuer" +
+          (if (isOutOfDate) ", and is valid only from ${certificate.validFrom} to ${certificate.validUntil}" else "") +
+          ". The access code was not sent.",
+      )
     }
 
     private fun refusedSignIn(code: Mqtt3ConnAckReturnCode) = when (code) {
@@ -300,33 +314,38 @@ class MqttPrinterStatus(
 private fun String.capitalized() = replaceFirstChar(Char::uppercase)
 
 /**
- * Accepts any issuer but only a certificate whose common name is the serial, and keeps what was
- * presented. Printers use certificates from the maker's own authority, which is not bundled here;
- * instead the fingerprint is reported, and once it is pinned no other certificate is accepted.
+ * Accepts only a certificate whose common name is the serial, and keeps what was presented. Once a
+ * fingerprint is pinned no other certificate is accepted, and the issuer no longer matters. Until
+ * then a known authority must have issued it, or a person must have accepted this very one (D101).
  *
  * Refusing here ends the TLS handshake, and the sign-in that carries the access code is only sent
  * over a finished one.
  */
-private class PrinterTrustManager(private val serial: String, private val pinnedSha256: String?) : X509ExtendedTrustManager() {
+private class PrinterTrustManager(private val target: PrinterTarget, private val authorities: PrinterAuthorities) : X509ExtendedTrustManager() {
   @Volatile var presented: PresentedCertificate? = null
     private set
-  val isPinBroken get() = pinnedSha256 != null && presented?.let { it.sha256 != pinnedSha256 } == true
+  val isPinBroken get() = target.pinnedSha256 != null && presented?.let { it.sha256 != target.pinnedSha256 } == true
+  val isIssuerRefused get() = presented?.let { it.isIssuerKnown == false && it.sha256 != target.acceptedSha256 } == true
 
   private fun check(chain: Array<out X509Certificate>) {
     val leaf = chain.firstOrNull() ?: throw CertificateException("no certificate was presented")
     val commonName = LdapName(leaf.subjectX500Principal.name).rdns
       .firstOrNull { it.type.equals("CN", ignoreCase = true) }?.value as? String
+    val isForSerial = commonName == target.serial
     val certificate = PresentedCertificate(
       commonName = commonName,
-      issuer = leaf.issuerX500Principal.name,
+      issuer = leaf.issuerX500Principal.name.take(MAX_NAME),
       validFrom = leaf.notBefore.toInstant(),
       validUntil = leaf.notAfter.toInstant(),
-      sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(leaf.encoded)),
-      isForSerial = commonName == serial,
+      sha256 = leaf.sha256(),
+      isForSerial = isForSerial,
+      sentCount = chain.size,
+      isIssuerKnown = if (isForSerial && target.pinnedSha256 == null) authorities.issued(leaf, chain.drop(1)) else null,
     )
     presented = certificate
     if (!certificate.isForSerial) throw CertificateException("the certificate is for another serial")
     if (isPinBroken) throw CertificateException("the certificate is not the pinned one")
+    if (isIssuerRefused) throw CertificateException("no known authority issued the certificate")
   }
 
   override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) = check(chain)
@@ -339,6 +358,11 @@ private class PrinterTrustManager(private val serial: String, private val pinned
   override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String, engine: SSLEngine) = refuseClients()
 
   override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+
+  private companion object {
+    /** A name is whatever the other side says it is, so a very long one is cut. */
+    const val MAX_NAME = 200
+  }
 }
 
 /** The MQTT library takes a factory, not a trust manager. */

@@ -4,12 +4,14 @@ import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
 import app.printdesk.model.SavePrinter
 import app.printdesk.status.SaveMachine
+import app.printdesk.status.TestMachine
 import java.io.File
 import java.nio.file.Files
 import java.sql.DriverManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlinx.coroutines.runBlocking
 
 class MigrationTest {
@@ -79,6 +81,41 @@ class MigrationTest {
           val machine = upgraded.machines.save(null, SaveMachine("Left", p1s.id, "192.0.2.10", TEST_SERIAL, TEST_CODE))
           assertEquals(listOf(machine), upgraded.machines.list().machines)
           assertFailsWith<InUseException> { upgraded.settings.deletePrinter(p1s.id) }
+        } finally {
+          upgraded.close()
+        }
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+    Unit
+  }
+
+  @Test
+  fun `a machine from before issuers were checked says so, and is read as before`() = runBlocking {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      // Its issuer is one the check would refuse, which must not matter any more.
+      FakePrinter(issued = Issued.BY_ITSELF, onRequest = listOf(FULL_REPORT)).use { printer ->
+        val network = FakeNetwork("192.0.2.10" to printer)
+        val config = Config(dir, 0, secrets = Secrets.fromText(Secrets.newKey()))
+        val before = ServerGraph(config, { TEST_NOW }, printerStatus = network)
+        val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+        val shown = before.machines.test(TestMachine("192.0.2.10", TEST_SERIAL, TEST_CODE)).fingerprint
+        val machine = before.machines.save(null, SaveMachine("Left", p1s.id, "192.0.2.10", TEST_SERIAL, TEST_CODE, shown))!!
+        before.close()
+        DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+          connection.createStatement().use {
+            it.executeUpdate("ALTER TABLE machine DROP COLUMN issuer_verified")
+            it.executeUpdate("PRAGMA user_version = 3")
+          }
+        }
+
+        val upgraded = ServerGraph(config, { TEST_NOW }, printerStatus = network)
+        try {
+          assertEquals(listOf(machine.copy(issuerVerified = null)), upgraded.machines.list().machines)
+          assertNull(upgraded.machines.status(machine.id)!!.problem)
+          assertNull(upgraded.machines.list().machines.single().issuerVerified)
         } finally {
           upgraded.close()
         }

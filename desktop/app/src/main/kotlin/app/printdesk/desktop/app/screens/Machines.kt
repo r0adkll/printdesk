@@ -104,6 +104,8 @@ data object MachinesScreen : Screen {
     /** Null for a new machine. */
     val machine: Machine?,
     val doing: Doing? = null,
+    /** What [test] came from. */
+    val tried: Doing? = null,
     val test: MachineTest? = null,
     val refusal: String? = null,
     /** Why the access code has to be entered again, once the server has said so. */
@@ -210,7 +212,7 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
 
     /** Starts a test or a save from the open form; null when one is already going. */
     fun start(doing: MachinesScreen.Doing): MachinesScreen.Form? =
-      form?.takeIf { it.doing == null }?.also { form = it.copy(doing = doing, test = null, refusal = null) }
+      form?.takeIf { it.doing == null }?.also { form = it.copy(doing = doing, tried = doing, test = null, refusal = null) }
 
     val current = found
     val machines = current?.machines
@@ -351,6 +353,7 @@ private fun MachineRow(machine: Machine, state: MachinesScreen.State) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(machine.name, style = Type.heading, maxLines = 1)
+        if (machine.issuerVerified == false) Text("Issuer not verified", style = Type.label.copy(color = Ink.warn), maxLines = 1)
         Text("${machine.host} · ${shortSerial(machine.serial)}", style = Type.mono.copy(color = Ink.muted), maxLines = 1)
       }
       if (readable) {
@@ -437,12 +440,24 @@ private fun MachineForm(form: MachinesScreen.Form, printers: List<Printer>, even
   var host by remember { mutableStateOf(machine?.host.orEmpty()) }
   var serial by remember { mutableStateOf(machine?.serial.orEmpty()) }
   var code by remember { mutableStateOf("") }
+  // The one certificate someone has agreed to although its issuer is unknown.
+  var accepted by remember { mutableStateOf<String?>(null) }
   val idle = form.doing == null
   // Compared as the server keeps it. A different serial is a different physical printer (D96).
   val otherSerial = machine != null && serial.trim().uppercase() != machine.serial
   val codeRequired = machine == null || otherSerial || form.codeNeeded != null
   val addressed = host.isNotBlank() && serial.isNotBlank()
   val close = { eventSink(MachinesScreen.Event.Close) }
+  val canSave = idle && name.isNotBlank() && printerId != null && addressed && (!codeRequired || code.isNotBlank())
+  val changed = {
+    accepted = null
+    eventSink(MachinesScreen.Event.Changed)
+  }
+  val test = { eventSink(MachinesScreen.Event.Test(TestMachine(host, serial, code, accepted))) }
+  val save = {
+    printerId?.let { eventSink(MachinesScreen.Event.Save(SaveMachine(name.trim(), it, host, serial, code.ifBlank { null }, accepted))) }
+    Unit
+  }
 
   // A press outside does nothing, so that what was typed is not lost to a stray one.
   Dialog(onDismissRequest = close, properties = DialogProperties(dismissOnClickOutside = false)) {
@@ -456,11 +471,11 @@ private fun MachineForm(form: MachinesScreen.Form, printers: List<Printer>, even
           Select("Printer", listOf<Pair<String?, String>>(null to "Choose which it is").filter { printerId == null } + printers.map { it.id to it.name }, printerId, { printerId = it }, Modifier.weight(1f), enabled = idle)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-          Field("Address", host, { if (it != host) { host = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), placeholder = "192.0.2.10", enabled = idle)
-          Field("Serial number", serial, { if (it != serial) { serial = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), placeholder = "01P00A000000000", enabled = idle)
+          Field("Address", host, { if (it != host) { host = it; changed() } }, Modifier.weight(1f), placeholder = "192.0.2.10", enabled = idle)
+          Field("Serial number", serial, { if (it != serial) { serial = it; changed() } }, Modifier.weight(1f), placeholder = "01P00A000000000", enabled = idle)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-          Field("Access code", code, { if (it != code) { code = it; eventSink(MachinesScreen.Event.Changed) } }, Modifier.weight(1f), secret = true, enabled = idle)
+          Field("Access code", code, { if (it != code) { code = it; changed() } }, Modifier.weight(1f), secret = true, enabled = idle)
           val hint = when {
             machine == null -> "Stored encrypted, and never shown again."
             otherSerial -> "Needed: a different serial is a different printer."
@@ -472,50 +487,71 @@ private fun MachineForm(form: MachinesScreen.Form, printers: List<Printer>, even
         form.codeNeeded?.let { Notice(listOf(it), Tone.Warning) }
         if (machine == null) Text("The serial number and access code are in the printer's own settings. LAN Only mode does not need to be on.", style = Type.muted)
         form.refusal?.let { Notice(listOf(it), Tone.Bad) }
-        form.test?.let { TestResult(it) }
+        form.test?.let { result ->
+          val again = form.tried == MachinesScreen.Doing.Test
+          TestResult(result, verb = if (again) "Test" else if (machine == null) "Add" else "Save", canAccept = again || canSave) { fingerprint ->
+            accepted = fingerprint
+            if (again) test() else save()
+          }
+        }
       }
       Divider()
       Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        Button(if (form.doing == MachinesScreen.Doing.Test) "Testing…" else "Test", { eventSink(MachinesScreen.Event.Test(TestMachine(host, serial, code))) }, enabled = idle && addressed && code.isNotBlank())
+        Button(if (form.doing == MachinesScreen.Doing.Test) "Testing…" else "Test", test, enabled = idle && addressed && code.isNotBlank())
         Text(if (machine != null && code.isBlank()) "Testing needs the access code." else "", Modifier.weight(1f), style = Type.muted, maxLines = 1)
         Button("Cancel", close)
         Button(
           if (form.doing == MachinesScreen.Doing.Save) "Saving…" else "Save",
-          { printerId?.let { eventSink(MachinesScreen.Event.Save(SaveMachine(name.trim(), it, host, serial, code.ifBlank { null }))) } },
-          kind = ButtonKind.Primary, enabled = idle && name.isNotBlank() && printerId != null && addressed && (!codeRequired || code.isNotBlank()),
+          save, kind = ButtonKind.Primary, enabled = canSave,
         )
       }
     }
   }
 }
 
-private enum class Outcome(val mark: String, val word: String) { Passed("✓", "passed"), Failed("✕", "failed"), NotReached("–", "not reached") }
+private enum class Outcome(val mark: String, val word: String) { Passed("✓", "passed"), Failed("✕", "failed"), Waived("!", "not verified, accepted anyway"), NotReached("–", "not reached") }
 
-/** How far a test got. The first stage that did not pass is where it stopped, and says why. */
+private class Stage(val name: String, val passed: Boolean, val waived: Boolean = false, val detail: String? = null)
+
+/**
+ * How far a test got. The first stage that did not pass is where it stopped, and says why.
+ * [onAccept] goes on with a certificate from an unknown issuer, and [verb] says what that does.
+ */
 @Composable
-private fun TestResult(test: MachineTest) {
+private fun TestResult(test: MachineTest, verb: String, canAccept: Boolean, onAccept: (String) -> Unit) {
   val problem = test.problem
-  val stages = listOf(
-    "Reachable" to test.reachable,
-    "Secure connection" to test.secure,
-    "Certificate matches the serial" to (test.certificateMatches == true),
-    "Signed in" to test.signedIn,
-    "Status received" to (test.state != null && problem == null),
+  val isIssuerUnknown = problem?.kind == StatusProblem.Kind.UNKNOWN_ISSUER
+  val count = test.certificateCount
+  val stages = listOfNotNull(
+    Stage("Reachable", test.reachable),
+    Stage("Secure connection", test.secure),
+    Stage("Certificate matches the serial", test.certificateMatches == true),
+    // Not looked at for a certificate that is already remembered, so then there is nothing to say.
+    if (test.secure && test.issuerVerified == null) null else Stage(
+      "Issued by a known Bambu authority", test.issuerVerified == true, waived = test.issuerVerified == false && !isIssuerUnknown,
+      detail = test.issuer?.takeIf { test.issuerVerified != null }?.let { "Issued by $it. " + (if (count == 1) "1 certificate" else "$count certificates") + " presented." },
+    ),
+    Stage("Signed in", test.signedIn),
+    Stage("Status received", test.state != null && problem == null),
   )
   // These two break the secure connection itself, but what they mean is about the certificate.
   val aboutCertificate = problem?.kind == StatusProblem.Kind.WRONG_PRINTER || problem?.kind == StatusProblem.Kind.CERTIFICATE_CHANGED
-  val stopped = if (aboutCertificate) 2 else stages.indexOfFirst { !it.second }
+  val stopped = if (aboutCertificate) 2 else if (isIssuerUnknown) 3 else stages.indexOfFirst { !it.passed && !it.waived }
   val shape = RoundedCornerShape(Space.radius)
   Column(Modifier.fillMaxWidth().clip(shape).background(Ink.raised).border(1.dp, Ink.border, shape).padding(Space.m), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    stages.forEachIndexed { index, (name, passed) ->
-      val outcome = if (index == stopped) Outcome.Failed else if (passed) Outcome.Passed else Outcome.NotReached
-      val color = when (outcome) { Outcome.Passed -> Ink.ok; Outcome.Failed -> Ink.warn; Outcome.NotReached -> Ink.subtle }
+    stages.forEachIndexed { index, stage ->
+      val name = stage.name
+      val outcome = if (index == stopped) Outcome.Failed else if (stage.passed) Outcome.Passed else if (stage.waived) Outcome.Waived else Outcome.NotReached
+      val color = when (outcome) { Outcome.Passed -> Ink.ok; Outcome.Failed, Outcome.Waived -> Ink.warn; Outcome.NotReached -> Ink.subtle }
       Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "$name: ${outcome.word}" }, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         Text(outcome.mark, Modifier.width(14.dp), style = Type.body.copy(color = color))
         Text(name, style = Type.body.copy(color = if (outcome == Outcome.Passed) Ink.text else color))
       }
+      stage.detail?.let { Text(it, Modifier.padding(start = 22.dp), style = Type.muted) }
       if (outcome == Outcome.Failed && problem != null) Text(problem.message, Modifier.padding(start = 22.dp), style = Type.body.copy(color = Ink.warn))
     }
+    val fingerprint = test.fingerprint
+    if (isIssuerUnknown && fingerprint != null) key(fingerprint) { UnknownIssuer(fingerprint, verb, canAccept) { onAccept(fingerprint) } }
     if (stopped < 0 && problem != null) Text(problem.message, style = Type.body.copy(color = Ink.warn))
     val state = test.state
     if (state != null && problem == null) {
@@ -524,4 +560,16 @@ private fun TestResult(test: MachineTest) {
       Summary(state)
     }
   }
+}
+
+/** What an unknown issuer can mean, and the way past it: two presses, for this certificate only. */
+@Composable
+private fun UnknownIssuer(fingerprint: String, verb: String, enabled: Boolean, onAccept: () -> Unit) {
+  var confirming by remember { mutableStateOf(false) }
+  Divider()
+  Text("The device at this address says it is the printer with this serial number, but nothing Printdesk knows of confirms it. It can be a newer printer model, or something else on your network pretending to be the printer.")
+  Text("Its certificate's SHA-256:", style = Type.muted)
+  Text(fingerprint, style = Type.mono)
+  if (confirming) Text("Your access code will be sent to this unverified device. Only go on if you are sure it is your printer.", style = Type.body.copy(color = Ink.warn))
+  Button(if (confirming) "Really send the access code?" else "$verb anyway", { if (confirming) onAccept() else confirming = true }, enabled = enabled)
 }

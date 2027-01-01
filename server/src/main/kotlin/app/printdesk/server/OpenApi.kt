@@ -150,8 +150,8 @@ object OpenApi {
     Operation("GET", "$P/printers/{id}/status", "Read every machine of a printer now, each with its state or why there is none", response = list(MachineStatus.serializer()), alsoAnswers = mapOf(503 to NO_KEY)),
 
     Operation("GET", "$P/machines", "List machines, the physical printers on the network, without their access codes", response = Machines.serializer()),
-    Operation("POST", "$P/machines", "Read a machine's status and, only if that worked, add it", SaveMachine.serializer(), Machine.serializer(), 201, mapOf(502 to NOT_READ, 503 to NO_KEY), mapOf(502 to MachineNotRead.serializer())),
-    Operation("POST", "$P/machines/test", "Connect to a machine once and say how far it got; stores nothing", TestMachine.serializer(), MachineTest.serializer()),
+    Operation("POST", "$P/machines", "Read a machine's status and, only if that worked, add it. A certificate from no known authority is refused unless its fingerprint is accepted", SaveMachine.serializer(), Machine.serializer(), 201, mapOf(502 to NOT_READ, 503 to NO_KEY), mapOf(502 to MachineNotRead.serializer())),
+    Operation("POST", "$P/machines/test", "Connect to a machine once and say how far it got; stores nothing. A certificate from no known authority stops it unless its fingerprint is accepted", TestMachine.serializer(), MachineTest.serializer()),
     Operation("PUT", "$P/machines/{id}", "Change a machine; another address, serial or access code is tried first", SaveMachine.serializer(), Machine.serializer(), alsoAnswers = mapOf(409 to "The stored access code cannot be decrypted, so it must be sent again", 502 to NOT_READ, 503 to NO_KEY), errorBodies = mapOf(502 to MachineNotRead.serializer())),
     Operation("DELETE", "$P/machines/{id}", "Delete a machine", status = 204),
     Operation("GET", "$P/machines/{id}/status", "Read a machine now: its state, or why there is none", response = MachineStatus.serializer(), alsoAnswers = mapOf(503 to NO_KEY)),

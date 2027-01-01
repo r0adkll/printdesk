@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The machine calls over HTTP, against a server that says what it is told to. */
 class MachineServerTest {
@@ -34,6 +35,8 @@ class MachineServerTest {
   fun `machines are listed, and a server from before them has none`() {
     answer = """{"machines":[$saved],"statusUnavailable":null}"""
     assertEquals(listOf("Left"), api.machines()?.machines?.map { it.name })
+    // Nor does a server from before issuers were checked say whether it was.
+    assertNull(api.machines()?.machines?.single()?.issuerVerified)
     status = 404
     answer = """{"error":"no such thing"}"""
     assertNull(api.machines())
@@ -46,6 +49,9 @@ class MachineServerTest {
     api.saveMachine("m1", SaveMachine("Left", "p", "192.0.2.10", "01P00A000000000"))
     assertEquals(listOf("POST /api/v1/machines", "PUT /api/v1/machines/m1"), asked.map { it.first })
     assertEquals(listOf(true, false), asked.map { "\"code\"" in it.second })
+    assertEquals(listOf(false, false), asked.map { "acceptFingerprint" in it.second })
+    api.saveMachine(null, SaveMachine("Left", "p", "192.0.2.10", "01P00A000000000", "12345678", "ab"))
+    assertTrue("\"acceptFingerprint\":\"ab\"" in asked.last().second)
   }
 
   @Test

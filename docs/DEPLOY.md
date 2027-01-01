@@ -135,6 +135,15 @@ address, or the printer has a new certificate. The access code was not sent.
 If you are sure it is your printer, save the machine again with its access
 code.
 
+Before a machine is added, its certificate must come from a Bambu Lab
+authority that Printdesk knows (D101). If the server says it does not, the
+access code was not sent. The device may be a newer model than this version of
+Printdesk, or something else on the network pretending to be the printer. The
+machine's form shows the certificate's issuer and SHA-256, and "Add anyway"
+goes on with that one certificate after a second press. The machine is then
+marked "Issuer not verified". A new model's authority can be added to
+Printdesk: see `server/src/main/resources/bambu-ca/README.md`.
+
 ## Probing a printer
 
 Finds out whether a printer lets the server read its status (D95). It
@@ -163,6 +172,14 @@ see those.
   line, with serial numbers, spool tags and network addresses replaced.
   Names of print jobs are kept. Look it over before sharing it. Fetch it with
   `podman cp printdesk:/tmp/reports.jsonl .`.
+- `--accept-fingerprint <sha256>` goes on although no Bambu Lab authority
+  Printdesk knows issued the certificate, if it is exactly the one with that
+  SHA-256. The access code is then sent to that device. Run the probe without
+  it first, and use it only if you are sure the device is your printer.
+
+Before the sign-in it prints the certificate: whether it matches the serial,
+how many certificates the printer presented, the issuer, whether that is a
+known Bambu Lab authority, and the SHA-256.
 
 It ends with "status can be read" and what the printer said, or with one of
 these:
@@ -174,6 +191,7 @@ these:
 | Connection refused | Something is at that address but does not listen on 8883, or a firewall turned the connection away. |
 | No secure connection could be made | The port is open but the TLS handshake failed. It may not be a printer. |
 | The certificate is for another serial | The address belongs to another printer, or the serial has a typo. The code was not sent. |
+| The certificate was not issued by a Bambu Lab authority this version knows | It is a newer model than this version of Printdesk, its certificate is out of date, or it is something else pretending to be the printer. The code was not sent. See `--accept-fingerprint`. |
 | The printer refused the access code | The code is wrong, or was changed on the printer. |
 | The printer did not answer the sign-in, or refused it for another reason | It may be busy, or have too many connections. Try again. |
 | Refused to send its reports, or never agreed to | The sign-in worked but reading did not. |

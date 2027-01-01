@@ -30,7 +30,7 @@ class PrinterProbeTest {
     port: Int = 1,
     env: Map<String, String> = mapOf("PRINTDESK_PRINTER_CODE" to TEST_CODE),
     askForCode: (() -> CharArray?)? = null,
-    source: PrinterStatusSource = MqttPrinterStatus(stepTimeout = 3.seconds),
+    source: PrinterStatusSource = MqttPrinterStatus(stepTimeout = 3.seconds, authorities = TestCertificates.authorities),
   ): Int = runBlocking { PrinterProbe(source, env, askForCode, out::add, err::add, port).run(args.toList()) }
 
   private val notUsed = PrinterStatusSource { _, _, _ -> error("nothing should be contacted") }
@@ -45,6 +45,9 @@ class PrinterProbeTest {
       for (expected in listOf(
         "TLSv1.2",
         "$TEST_SERIAL (matches the serial)",
+        "  Presented:     1 certificate",
+        "  Issuer:        CN=Test Root",
+        "  Authority:     a known Bambu Lab authority",
         "Sign-in:         accepted",
         "asked for (pushall), and a full report arrived",
         "2 within 1s; the first looked full",
@@ -57,6 +60,29 @@ class PrinterProbeTest {
         "PETG, #00FF00, filament GFG99, 0% left",
       )) assertContains(text, expected)
       assertFalse(TEST_CODE in text)
+    }
+  }
+
+  @Test
+  fun `a certificate from an unknown issuer stops it, unless its very fingerprint is given`() {
+    FakePrinter(issued = Issued.BY_STRANGER, onRequest = listOf(FULL_REPORT)).use { printer ->
+      fun probe(vararg more: String): Int {
+        out.clear()
+        return probe("--host", "127.0.0.1", "--serial", TEST_SERIAL, "--seconds", "1", *more, port = printer.port)
+      }
+      assertEquals(1, probe())
+      assertContains(text, "  Presented:     2 certificates")
+      assertContains(text, "  Issuer:        CN=Stranger")
+      assertContains(text, "  Authority:     NOT KNOWN to this version of Printdesk")
+      assertContains(text, "--accept-fingerprint")
+      val shown = Regex("SHA-256: +([0-9a-f]{64})").find(text)!!.groupValues[1]
+      assertEquals(1, probe("--accept-fingerprint", "0".repeat(64)))
+      assertEquals(emptyList(), printer.passwords)
+
+      // As other tools write it, too.
+      assertEquals(0, probe("--accept-fingerprint", shown.uppercase().chunked(2).joinToString(":")))
+      assertContains(text, "NOT KNOWN to this version of Printdesk, and accepted by its fingerprint")
+      assertContains(text, "status can be read")
     }
   }
 
@@ -100,6 +126,8 @@ class PrinterProbeTest {
       good + "--seconds",
       good + arrayOf("--code=$TEST_CODE"),
       good + TEST_CODE,
+      good + arrayOf("--accept-fingerprint", "yes"),
+      good + "--accept-fingerprint",
       good + arrayOf("--save", taken.path),
       good + arrayOf("--save", File(folder, "missing/file").path),
     )) assertEquals(2, probe(*args, source = notUsed), args.joinToString(" "))
