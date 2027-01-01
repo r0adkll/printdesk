@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.printdesk.desktop.MachineLook
 import app.printdesk.desktop.MachineLooks
-import app.printdesk.desktop.SlicedJob
+import app.printdesk.engine.SlicedJob
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.ButtonKind
 import app.printdesk.desktop.app.ui.Ink

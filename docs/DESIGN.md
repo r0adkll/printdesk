@@ -1589,3 +1589,37 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     there may lose it. An adjustment of a process or filament setting would need
     to be in that note.
   - Next, when wanted: defaults for each recipe, and for the whole server.
+
+- **D113. A slicer is one engine among several, in a module of its own**
+  (2027-01-01). Carries out D5, ahead of the second slicer. Nothing is sliced
+  otherwise than before.
+  - `shared/engine` has what turns a package into a sliced file. It is a plain
+    JVM module that knows nothing of macOS, the desktop app or HTTP, so that
+    the server can use the same code when it slices. It asks for files and
+    presets through `SliceSource`, and is told where slicers are by a
+    `SlicerLocator`. The one for a Mac is in the desktop's module.
+  - `CommandLineSlicer` has what the slicers descended from Bambu Studio share:
+    the command, the first try as laid out, reading the result, and checking
+    it. Each engine says what differs: the presets as it wants them, its own
+    options, whether it can place parts again, how it words an error, and the
+    mark by which a slice made another way is not reused (D70).
+  - A package names its slicer. One without the name is for Bambu Studio, so an
+    older server and a newer app, or the other way round, go on working. The
+    name is text, the same as its presets' flavor, and an app that does not
+    know it says so. `SlicerEngines` finds the engine for it.
+  - On the server, what is particular to a slicer's job file is behind
+    `JobFileBuilder`.
+  - Time and grams are read from the sliced file (`slice_info.config`), since
+    the printer and its apps read them there and every slicer writes it. Orca
+    leaves a `result.json` only on Linux. Where there is one it still gives the
+    error, and a warning is added when its numbers are more than 2% off.
+  - **One number changes by this.** The time shown was the printing alone. It
+    is now the whole print, with heating and leveling, as Bambu Studio and the
+    printer show it: 7 minutes more on one plate tried, and 16 on another with
+    two colors. Grams are the same. Slices made before keep the time they had.
+  - A slicer can say it was done when it was not: in trials one left an object
+    out and called that a success. So a slice fails when the file has no G-code for the
+    plate, when it has fewer objects than the plate (those switched off are not
+    counted), when it uses no filament, or when it weighs less than a third of
+    an earlier slice of the same plate with the same presets. Colors change how
+    much is purged, so the last is only for gross faults.

@@ -9,16 +9,19 @@ How the decisions in `DESIGN.md` fit together. Decision numbers in brackets.
 | **Server** | fire-nation, one rootless Podman container | Kotlin, Ktor, Metro, SQLite via SQLDelight [D17, D39] | Projects, versions, plate templates, options, colorways, materials, recipes, presets, runs, job history, previews, the sliced-file cache, API tokens |
 | **Web app** | Browser, served by the server | React, TypeScript, Vite, Tailwind, TanStack Query (as Armarium) | Managing the library: import review, projects, materials, recipes, history [D11] |
 | **Desktop app** | macOS [D36] | Compose Multiplatform, Circuit, Metro, non-Material UI [D10, D39, D42] | The workbench: run, preflight, slice, dispatch; local import; pulling presets from Bambu Studio [D11, D29] |
-| **Shared module** | Inside server and desktop (mobile later) | Kotlin Multiplatform [D24] | Domain model and API contract, API client, 3mf reading and rewriting, preset flattening, purge calculation, preview rendering, dispatch-driver and slicer-engine interfaces |
+| **Shared module** | Inside server and desktop (mobile later) | Kotlin Multiplatform [D24] | Domain model and API contract, API client, 3mf reading and rewriting, preset flattening, purge calculation, the slicer engines. The engines are for the JVM only [D113] |
 
 Later, not version 1: a mobile app as a server-only client [D24], the Shopkeep
 link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
 
 ## Boundaries that must stay clean
 
-- **Slicer engine** [D5]: `slice(plate template, machine preset, process
-  preset, filament presets, colors, purge matrix) -> sliced file + result`.
-  Implemented by Bambu Studio's command line, on the desktop [D13].
+- **Slicer engine** [D5, D113]: `slice(job package, where its files come from,
+  a folder) -> sliced file + time and grams`. `SlicerEngines` finds the one a
+  package is for. Implemented by Bambu Studio's command line, run on the
+  desktop [D13]. It knows no operating system: a `SlicerLocator` says where
+  slicers are. What the server puts in the job file for a slicer is behind
+  `JobFileBuilder`.
 - **Dispatch driver** [D12]: `dispatch(sliced file, printer, slot mapping,
   print options) -> outcome`. Implemented by the Bambu Connect hand-off
   (desktop only). The direct LAN driver is implemented against a simulator and
@@ -130,13 +133,13 @@ shared/status       printer report parsing and merging [D95], machines and
 shared/live         live connection: its messages and the client [D108]
 shared/purge        purge matrix calculation
 shared/preview      flat layered preview rendering
-shared/engine       slicer-engine interface
-shared/dispatch     dispatch-driver and status interfaces, LAN driver + simulator
+shared/engine       slicer engines: running one, reading and checking what it made [D113] (JVM)
+shared/dispatch     not there yet: dispatch-driver interface, LAN driver + simulator
 server/             Ktor app: api, db, files, import, runs, auth
 web/                React app
 desktop/app         entry point, DI graph, windows, menu bar
 desktop/ui          design system (non-Material)
 desktop/features    new job, jobs, preflight, import, presets
-desktop/platform    macOS services: Bambu Studio engine, Connect driver, preset folder
+desktop/platform    macOS services: where slicers are, Connect driver, preset folder
 gradle/build-logic  convention plugins, copied from Campfire and renamed
 ```

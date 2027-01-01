@@ -1,5 +1,9 @@
 package app.printdesk.desktop
 
+import app.printdesk.engine.SliceChanged
+import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.requireIntact
+import app.printdesk.engine.safeFileName
 import app.printdesk.model.JobPackage
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob

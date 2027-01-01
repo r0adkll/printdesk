@@ -11,10 +11,10 @@ import app.printdesk.desktop.Dispatcher
 import app.printdesk.desktop.InputFilament
 import app.printdesk.desktop.PrintFiles
 import app.printdesk.desktop.ServerRefusal
-import app.printdesk.desktop.SliceChanged
+import app.printdesk.engine.SliceChanged
 import app.printdesk.desktop.SliceUsage
-import app.printdesk.desktop.SlicedJob
-import app.printdesk.desktop.requireIntact
+import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.requireIntact
 import app.printdesk.desktop.sliceInputs
 import app.printdesk.model.Adjustment
 import app.printdesk.model.CreatePrintJob
@@ -455,7 +455,7 @@ class Jobs(private val services: Services) {
       return if (e.status == 422) Made.Failed(e.message ?: "the server will not have it sliced") else throw e
     }
     return try {
-      Made.Slice(Dispatcher(session.api, services.slicer, services.workRoot).slice(pkg, inputsOf(pkg, job)))
+      Made.Slice(Dispatcher(session.api, services.slicers, services.workRoot).slice(pkg, inputsOf(pkg, job)))
     } catch (e: ServerRefusal) {
       throw e
     } catch (e: Exception) {
@@ -466,7 +466,7 @@ class Jobs(private val services: Services) {
 
   private fun inputsOf(pkg: JobPackage, job: PrintJob): String {
     val seams = services.recent.firstOrNull { it.id == job.projectId }?.seams.orEmpty().filter { it.job == pkg.jobName }
-    return sliceInputs(pkg.jobId, pkg.printer.id, pkg.machine, pkg.process, pkg.filaments.map { InputFilament(it.slot, it.color.hex, it.preset) }, seams, services.slicer, pkg.adjustments.machineSettings)
+    return sliceInputs(pkg.jobId, pkg.printer.id, pkg.machine, pkg.process, pkg.filaments.map { InputFilament(it.slot, it.color.hex, it.preset) }, seams, services.slicers[pkg.engine], pkg.adjustments.machineSettings)
   }
 
   private companion object {

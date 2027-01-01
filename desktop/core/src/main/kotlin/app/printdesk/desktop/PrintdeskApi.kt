@@ -1,5 +1,6 @@
 package app.printdesk.desktop
 
+import app.printdesk.engine.SliceSource
 import app.printdesk.model.Adjustment
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.PrintJob
@@ -69,17 +70,10 @@ open class ServerRefusal(
 ) : Exception(message)
 
 /** The part of the server a dispatch needs. The real one speaks HTTP; tests use a fake. */
-interface PrintdeskApi {
+interface PrintdeskApi : SliceSource {
   fun projects(): List<Project>
   fun resolve(projectId: String, request: ResolveRequest): Resolution
   fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage
-  fun file(hash: String): ByteArray
-  fun flattenedPreset(ref: PresetRef): JsonObject
-  /**
-   * The settings one of the owner's own presets sets itself, over what it inherits. Empty for a
-   * preset of the slicer's. The sliced file says so, for whoever opens it in the slicer (D86).
-   */
-  fun ownSettings(ref: PresetRef): List<String> = emptyList()
 
   /** A PNG of the project, or of one job, in the colours the request gives. Null when there is nothing to draw. */
   fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null

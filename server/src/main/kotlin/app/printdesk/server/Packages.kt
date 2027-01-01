@@ -13,19 +13,13 @@ import app.printdesk.model.Project
 import app.printdesk.model.ProjectVersion
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
+import app.printdesk.model.SlicerId
 import app.printdesk.model.machineSettings
 import app.printdesk.server.db.PrintdeskDb
-import app.printdesk.threemf.Carrier
-import app.printdesk.threemf.JobFile
 import app.printdesk.threemf.PartRef
-import app.printdesk.threemf.PurgeVolumes
 import app.printdesk.threemf.ZipIo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 
 /** Turns a resolved job into the file and presets a slicer is run with (D13, D50). */
@@ -95,37 +89,27 @@ class Packages(
     // given beside it. So the package says what to lay over them (D112).
     val processSettings = flattened(process)
     val adjustments = Adjustments.settle(processSettings, chosen)
-    val carrier = Carrier.generate(
-      JsonObject(flattened(machine) + adjustments.machineSettings),
-      processSettings,
-      filaments.map { flattened(it.preset) },
-      filaments.map { it.color.hex },
-    )
     val layout = Json.parseToJsonElement(db.projectQueries.versionById(version.id).executeAsOne().layout_json).jsonObject
     val template = ZipIo.read(files.get(version.templateFile) ?: error("template ${version.templateFile} is missing from the file store"))
-
-    var archive = JobFile.withCarrier(template, Json.encodeToString(JsonObject.serializer(), carrier).encodeToByteArray(), layout)
-    // Purge volumes are calculated from the colours the way the slicer's own button does (D60).
-    // The multiplier is whatever the imported file had: someone chose it for this model.
-    val nozzleVolume = firstNumber(carrier["nozzle_volume"])?.toInt() ?: PurgeVolumes.DEFAULT_NOZZLE_MM3
-    val multiplier = firstNumber(layout["flush_multiplier"])?.takeIf { it > 0 } ?: 1.0
-    archive = JobFile.withPurge(archive, PurgeVolumes.matrix(filaments.map { it.color.hex }, nozzleVolume), multiplier)
-    archive = JobFile.withPlateFilamentCount(archive, filaments.size)
-    archive = JobFile.withEverySlot(archive, 1)
-    val (withSlots, unmatched) = JobFile.withPartSlots(archive, job.parts.associate { PartRef(it.objectId, it.partId) to position.getValue(it.slotId) })
+    val engine = SlicerId.BAMBU
+    val builder = JobFileBuilder.of(engine) ?: throw InvalidException("this server cannot make a file for ${engine.label}")
+    val (withSlots, unmatched) = builder.build(
+      JobFileParts(
+        template, layout,
+        machine = JsonObject(flattened(machine) + adjustments.machineSettings),
+        process = processSettings,
+        filaments = filaments.map { flattened(it.preset) },
+        colors = filaments.map { it.color.hex },
+        parts = job.parts.associate { PartRef(it.objectId, it.partId) to position.getValue(it.slotId) },
+      ),
+    )
     check(unmatched.isEmpty()) { "the template no longer has parts $unmatched of plate '${job.name}'" }
 
     val (painted, warnings) = seams.paint(withSlots, project, job)
 
-    return JobPackage(job.id, job.name, files.put(ZipIo.write(painted)), job.plateIndex, printer, machine, process, filaments, warnings, adjustments)
+    return JobPackage(job.id, job.name, files.put(ZipIo.write(painted)), job.plateIndex, printer, machine, process, filaments, warnings, adjustments, engine)
   }
 
   private fun flattened(ref: PresetRef): JsonObject =
     settings.presetVersion(ref.presetId, ref.version)?.flattened ?: error("preset ${ref.name} v${ref.version} is missing")
-
-  private fun firstNumber(value: JsonElement?): Double? = when (value) {
-    is JsonArray -> (value.firstOrNull() as? JsonPrimitive)?.doubleOrNull
-    is JsonPrimitive -> value.doubleOrNull
-    else -> null
-  }
 }

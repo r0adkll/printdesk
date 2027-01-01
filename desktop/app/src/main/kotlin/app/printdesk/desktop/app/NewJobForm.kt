@@ -27,6 +27,7 @@ import app.printdesk.model.ProjectOption
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
+import app.printdesk.model.SlicerId
 import app.printdesk.model.isFor
 import app.printdesk.model.machineSettings
 import app.printdesk.model.offered
@@ -324,7 +325,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
     val filaments = job.filaments.map { InputFilament(slots[it.slotId]?.name ?: return null, slots[it.slotId]?.color?.hex ?: return null, it.preset!!) }
     val process = processOn(plate, printerId) ?: return null
     val settled = Adjustments.settle(process, adjusted, services.jobs.adjustments.orEmpty())
-    return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, services.slicer, settled.machineSettings)
+    return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, services.slicers[SlicerId.BAMBU], settled.machineSettings)
   }
 
   /** The time and weight of the whole job, when every plate of it was sliced before just like this. */

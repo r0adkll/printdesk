@@ -14,6 +14,7 @@ kotlin {
 dependencies {
   api(projects.shared.model)
   api(projects.shared.presets)
+  api(projects.shared.engine)
   api(projects.shared.status)
   implementation(libs.kotlinx.serialization.json)
 

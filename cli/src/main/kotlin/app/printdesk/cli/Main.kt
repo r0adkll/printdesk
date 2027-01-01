@@ -5,7 +5,6 @@ import app.printdesk.desktop.PresetSync
 import app.printdesk.desktop.PresetUploader
 import app.printdesk.desktop.SyncResult
 import app.printdesk.desktop.BambuConnectHandoff
-import app.printdesk.desktop.BambuStudioCli
 import app.printdesk.desktop.DispatchDriver
 import app.printdesk.desktop.Dispatcher
 import app.printdesk.desktop.HttpPrintdeskApi
@@ -14,8 +13,11 @@ import app.printdesk.desktop.NotReady
 import app.printdesk.desktop.PrintdeskApi
 import app.printdesk.desktop.RunRequest
 import app.printdesk.desktop.ServerRefusal
-import app.printdesk.desktop.SliceFailed
-import app.printdesk.desktop.SlicerEngine
+import app.printdesk.desktop.MacSlicers
+import app.printdesk.desktop.slicerEngines
+import app.printdesk.engine.SliceFailed
+import app.printdesk.engine.SlicerEngines
+import app.printdesk.model.SlicerId
 import app.printdesk.presets.PresetKind
 import java.io.File
 import kotlin.system.exitProcess
@@ -155,7 +157,8 @@ fun run(
 /** What `print` is made of, so tests can stand in for the server, the slicer and Bambu Connect. */
 class Printing(
   val api: (server: String, token: String) -> PrintdeskApi = ::HttpPrintdeskApi,
-  val slicer: (binary: File) -> SlicerEngine = { BambuStudioCli(it) },
+  /** The slicers for someone's home folder, with the programs to run in place of the installed ones. */
+  val slicers: (home: File, programs: Map<SlicerId, File>) -> SlicerEngines = { home, programs -> slicerEngines(MacSlicers(home), programs) },
   val driver: DispatchDriver = BambuConnectHandoff(),
 )
 
@@ -165,11 +168,11 @@ private fun print(parsed: Arguments, env: Map<String, String>, out: (String) -> 
   val server = parsed.one("--server") ?: throw UsageException("print needs --server, such as --server https://printdesk.example.com")
   val project = parsed.one("--project") ?: throw UsageException("print needs --project, the project's name")
   val token = env["PRINTDESK_TOKEN"]?.takeIf { it.isNotBlank() } ?: throw UsageException("set PRINTDESK_TOKEN to an API token for $server")
-  val binary = File(parsed.one("--slicer") ?: "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio")
+  val programs = listOfNotNull(parsed.one("--slicer")?.let { SlicerId.BAMBU to File(it) }).toMap()
   val home = File(env["HOME"] ?: System.getProperty("user.home"))
   val workRoot = File(parsed.one("--out") ?: File(home, "Library/Caches/Printdesk").path)
 
-  val dispatcher = Dispatcher(printing.api(server, token), printing.slicer(binary), workRoot, reuse = !parsed.has("--fresh"))
+  val dispatcher = Dispatcher(printing.api(server, token), printing.slicers(home, programs), workRoot, reuse = !parsed.has("--fresh"))
   val sliced = try {
     dispatcher.prepare(RunRequest(project, parsed.one("--colorway"), parsed.all("--job")), out)
   } catch (e: NotReady) {

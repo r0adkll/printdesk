@@ -1,5 +1,13 @@
 package app.printdesk.desktop
 
+import app.printdesk.engine.BambuStudioCli
+import app.printdesk.engine.ProcessRunner
+import app.printdesk.engine.SliceChanged
+import app.printdesk.engine.SliceFailed
+import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.SlicerInstall
+import app.printdesk.engine.isIntact
+import app.printdesk.engine.requireIntact
 import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.Color
 import app.printdesk.model.Colorway
@@ -14,8 +22,13 @@ import app.printdesk.model.ProjectVersion
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
+import app.printdesk.model.SlicerId
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,6 +59,8 @@ class DispatchTest {
   )
   private val insertsPackage = casePackage.copy(jobId = "job-inserts", jobName = "Inserts", file = "b".repeat(64), plateIndex = 2, filaments = casePackage.filaments.take(1).map { it.copy(position = 1) })
 
+  private fun entry(file: File, path: String) = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry(path)).readBytes().decodeToString() }
+
   /** Stands in for the server, with one project that has a colorway and two jobs. */
   private inner class FakeApi(var ready: Boolean = true) : PrintdeskApi {
     val asked = mutableListOf<String>()
@@ -62,12 +77,15 @@ class DispatchTest {
     }
     /** What the server says the case job needs; a test changes it to stand for a retuned preset. */
     var case = casePackage
-    override fun file(hash: String) = "3mf:$hash".encodeToByteArray()
+    override fun file(hash: String) = zip("hash" to hash, "Metadata/model_settings.config" to "<config/>")
     override fun flattenedPreset(ref: PresetRef) = JsonObject(mapOf("name" to JsonPrimitive(ref.name), "version" to JsonPrimitive(ref.version)))
   }
 
+  /** What a slicer leaves: a 3mf with the plate's G-code, and its numbers. */
+  private class FakeSlice(val grams: Double = 140.19)
+
   /** Stands in for Bambu Studio: records the command and writes the files the real one would. */
-  private class FakeStudio(val failUnlessArranged: Boolean = false, val alwaysFail: Boolean = false) : ProcessRunner {
+  private class FakeStudio(val failUnlessArranged: Boolean = false, val alwaysFail: Boolean = false, var slice: FakeSlice = FakeSlice()) : ProcessRunner {
     val commands = mutableListOf<List<String>>()
     override fun run(command: List<String>, log: File): Int {
       commands += command
@@ -79,15 +97,22 @@ class DispatchTest {
         File(out, "result.json").writeText("""{"error_string":"Some objects are located over the boundary of the heated bed.","return_code":-100}""")
         return 156
       }
-      File(out, command[command.indexOf("--export-3mf") + 1]).writeText("gcode")
+      val plate = command[command.indexOf("--slice") + 1]
+      File(out, command[command.indexOf("--export-3mf") + 1]).writeBytes(
+        zip(
+          "Metadata/plate_$plate.gcode" to "gcode",
+          "Metadata/slice_info.config" to "<config><plate><metadata key=\"index\" value=\"$plate\"/><metadata key=\"prediction\" value=\"13985\"/>" +
+            "<filament id=\"1\" used_g=\"${slice.grams}\"/><filament id=\"2\" used_g=\"3.06\"/></plate></config>",
+        ),
+      )
       File(out, "result.json").writeText(
-        """{"error_string":"Success.","return_code":0,"sliced_plates":[{"main_predication":13985.4,"filaments":[{"id":1,"total_used_g":140.19},{"id":2,"total_used_g":3.06}]}]}""",
+        """{"error_string":"Success.","return_code":0,"sliced_plates":[{"total_predication":13985.4,"filaments":[{"id":1,"total_used_g":${slice.grams}},{"id":2,"total_used_g":3.06}]}]}""",
       )
       return 0
     }
   }
 
-  private fun slicer(studio: FakeStudio) = BambuStudioCli(File("/fake/BambuStudio"), studio)
+  private fun slicer(studio: FakeStudio) = BambuStudioCli(SlicerInstall(File("/fake/BambuStudio"), File("/fake/profiles"), null), studio)
 
   @Test
   fun `the slicer is given the job file, the plate, and the package's presets in filament order`() {
@@ -106,7 +131,7 @@ class DispatchTest {
       ),
       command,
     )
-    assertEquals("3mf:${"a".repeat(64)}", File(work, "job.3mf").readText())
+    assertEquals("a".repeat(64), entry(File(work, "job.3mf"), "hash"))
     assertEquals("""{"name":"Case 0.20","version":2}""", File(work, "process.json").readText())
     assertEquals(File(work, "Case _ lid.gcode.3mf"), sliced.file)
     assertTrue(sliced.file.isFile)
@@ -237,7 +262,7 @@ class DispatchTest {
 
     val again = slice()
     assertFalse(again.reused)
-    assertEquals("gcode", again.file.readText())
+    assertEquals("gcode", entry(again.file, "Metadata/plate_1.gcode"))
     assertEquals(2, studio.commands.size)
   }
 
@@ -291,6 +316,39 @@ class DispatchTest {
     assertFalse(again().reused)
     api.case = adjusted(AdjustmentOutcome.OFF)
     assertFalse(again().reused)
+  }
+
+  @Test
+  fun `a slice far lighter than an earlier one with the same presets is refused, and not kept`() {
+    val api = FakeApi()
+    val studio = FakeStudio()
+    fun slice() = Dispatcher(api, slicer(studio), root).prepare(RunRequest("Pocket Case", jobs = listOf("Case / lid"))).single()
+    slice()
+    // Other colors make another job file; the presets are the same.
+    api.case = casePackage.copy(file = "c".repeat(64))
+    studio.slice = FakeSlice(grams = 30.0)
+
+    val refused = assertFailsWith<SliceFailed> { slice() }
+
+    assertEquals(
+      "Case / lid was sliced for P2S at 33 g, where an earlier slice with the same presets took 143 g. Something is probably missing from it. " +
+        "If it is right, clear the old slices and slice it again.",
+      refused.message,
+    )
+    assertFailsWith<SliceFailed> { slice() }
+    // With a retuned preset a slice may well be this much lighter.
+    api.case = api.case.copy(process = casePackage.process.copy(version = 3))
+    assertEquals(33.06, slice().grams.sum(), 0.001)
+  }
+
+  @Test
+  fun `a package for a slicer this app does not have says so`() {
+    val api = FakeApi()
+    api.case = casePackage.copy(engine = SlicerId("other"))
+
+    val refused = assertFailsWith<SliceFailed> { Dispatcher(api, slicer(FakeStudio()), root).prepare(RunRequest("Pocket Case", jobs = listOf("Case / lid"))) }
+
+    assertEquals("This version of Printdesk cannot slice with other. Update it, or choose another slicer.", refused.message)
   }
 
   @Test
@@ -405,3 +463,8 @@ class DispatchTest {
     BambuConnectHandoff().send(SlicedJob(casePackage, file, 1, listOf(1.0, 1.0), false))
   }
 }
+
+/** A zip with these files in it, by path. */
+private fun zip(vararg files: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
+  ZipOutputStream(out).use { zip -> files.forEach { (path, text) -> zip.putNextEntry(ZipEntry(path)); zip.write(text.encodeToByteArray()); zip.closeEntry() } }
+}.toByteArray()
