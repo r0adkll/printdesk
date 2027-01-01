@@ -5,6 +5,7 @@ import app.printdesk.live.LiveMessage
 import app.printdesk.model.AddCatalogColors
 import app.printdesk.model.AddVersion
 import app.printdesk.model.AddedVersion
+import app.printdesk.model.Adjustments
 import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.CreatePrintJob
@@ -639,6 +640,9 @@ fun Application.printdesk(graph: ServerGraph) {
             ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such plate"))
           call.respond(built)
         }
+
+        // What can be set on top of the presets when slicing (D112). The apps name and explain them from here.
+        get("/adjustments") { call.respond(Adjustments.all) }
 
         // Jobs in the glossary's sense (D105). The jobs under a project, above, are its plates.
         get("/jobs") {

@@ -38,6 +38,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.printdesk.desktop.app.Adjusting
 import app.printdesk.desktop.app.CopyRow
 import app.printdesk.desktop.app.Divider
 import app.printdesk.desktop.app.NewJobForm
@@ -120,7 +121,7 @@ private fun FormWindow(services: Services, form: NewJobForm, onClose: () -> Unit
   LaunchedEffect(form) { form.load() }
   LaunchedEffect(form, form.asked) { form.resolve() }
   val using = form.using
-  LaunchedEffect(form, form.resolution, using, form.ticked) { form.checkPrinters(using) }
+  LaunchedEffect(form, form.resolution, using, form.ticked, form.adjusted) { form.checkPrinters(using) }
   // Once the machines have answered, the one offered stays put.
   LaunchedEffect(form, form.resolution, services.watch.reading) { if (!services.watch.reading) form.settle() }
 
@@ -134,6 +135,11 @@ private fun FormWindow(services: Services, form: NewJobForm, onClose: () -> Unit
         Options(services, form)
         Divider()
         Plates(services, form)
+        val adjustments = form.adjustments
+        if (adjustments == null || adjustments.isNotEmpty()) {
+          Divider()
+          Slicing(form, adjustments)
+        }
       }
       Divider(vertical = true)
       Column(Modifier.weight(1f).fillMaxHeight().background(Ink.sunken).verticalScroll(rememberScrollState())) { Outcome(services, form) }
@@ -285,6 +291,41 @@ private fun CopiesRow(services: Services, form: NewJobForm, plate: String, at: I
   }
 }
 
+/** What Printdesk sets on top of the presets (D112). Seldom changed, so it is folded up until asked for. */
+@Composable
+private fun Slicing(form: NewJobForm, adjustments: List<Adjusting>?) {
+  var open by remember(form) { mutableStateOf(false) }
+  val on = adjustments.orEmpty().count { it.on && it.isApplicable }
+  Section("Slicing", beside = {
+    Text(if (adjustments == null) "Not known" else if (on == 0) "No adjustments" else "${count(on, "adjustment")} on", style = Type.muted, maxLines = 1)
+    Button(if (open) "Hide" else "Show", { open = !open }, Modifier.semantics { contentDescription = if (open) "Hide slicing adjustments" else "Show slicing adjustments" })
+  }) {
+    if (!open) return@Section
+    Text("Set on top of the presets when this job is sliced.", style = Type.muted)
+    if (adjustments == null) Text("The server did not say what there is. Each goes by its default.", style = Type.muted)
+    for (each in adjustments.orEmpty()) AdjustmentRow(form, each)
+  }
+}
+
+@Composable
+private fun AdjustmentRow(form: NewJobForm, each: Adjusting) {
+  val can = each.isApplicable
+  val ticked = each.on && can
+  Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(enabled = can, role = Role.Checkbox) { form.adjust(each.about.id, !each.on) }
+      .semantics(mergeDescendants = true) { toggleableState = if (ticked) ToggleableState.On else ToggleableState.Off; contentDescription = each.about.label },
+    horizontalArrangement = Arrangement.spacedBy(Space.s),
+  ) {
+    Tick(ticked, Modifier.alpha(if (can) 1f else 0.5f))
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+      Text(each.about.label, Modifier.alpha(if (can) 1f else 0.5f), style = Type.heading)
+      if (!can) Text("${each.about.notApplicable}.", style = Type.body)
+      else if (each.plates != null && each.plates.size < form.ticked.size) Text("Changes only ${each.plates.joinToString(", ")}.", style = Type.body)
+      Text(each.about.explanation, Modifier.alpha(if (can) 1f else 0.5f), style = Type.muted)
+    }
+  }
+}
+
 /** The right-hand pane: what will come of it. */
 @Composable
 private fun Outcome(services: Services, form: NewJobForm) {
@@ -309,6 +350,10 @@ private fun Outcome(services: Services, form: NewJobForm) {
           Text(on, Modifier.widthIn(max = 170.dp), maxLines = 1)
         }
       }
+    }
+    for (each in form.adjustments.orEmpty().filter { it.on && !it.plates.isNullOrEmpty() }) {
+      val only = each.plates.orEmpty().takeIf { it.size < form.ticked.size }?.joinToString(", ", " (", ")").orEmpty()
+      Text("Adjusted: ${each.about.label.replaceFirstChar { it.lowercase() }}$only", style = Type.muted)
     }
   }
   Divider()

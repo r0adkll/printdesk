@@ -1,5 +1,8 @@
 package app.printdesk.server
 
+import app.printdesk.model.Adjustment
+import app.printdesk.model.AdjustmentValue
+import app.printdesk.model.Adjustments
 import app.printdesk.model.AddVersion
 import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
@@ -131,6 +134,23 @@ class PrintJobsApiTest {
   private suspend fun HttpResponse.refused(status: HttpStatusCode, reason: String) {
     assertEquals(reason, read(ApiError.serializer()).error)
     assertEquals(status, this.status, reason)
+  }
+
+  @Test
+  fun `a job keeps what its adjustments were set to, and takes only those there are`() = scene {
+    assertEquals(Adjustments.all, get("/adjustments").read(ListSerializer(Adjustment.serializer())))
+    val off = mapOf("route-layer-starts" to AdjustmentValue.OFF)
+    val job = create(request().copy(adjustments = off))
+    assertEquals(off, job.adjustments)
+    assertEquals(off, get("/jobs/${job.id}").job().adjustments)
+    assertEquals(off, put("/jobs/${job.id}", SavePrintJob.serializer(), SavePrintJob("Renamed")).job().adjustments)
+    assertEquals(emptyMap(), create().adjustments)
+
+    for ((wrong, why) in listOf(mapOf("nope" to AdjustmentValue.ON) to "there is no adjustment 'nope'", mapOf("route-layer-starts" to AdjustmentValue("MAYBE")) to "adjustment 'route-layer-starts' can be ON or OFF, not 'MAYBE'")) {
+      val refused = post("/jobs", CreatePrintJob.serializer(), request().copy(adjustments = wrong))
+      assertEquals(HttpStatusCode.UnprocessableEntity, refused.status)
+      assertEquals(why, refused.read(ApiError.serializer()).error)
+    }
   }
 
   @Test

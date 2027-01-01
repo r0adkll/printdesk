@@ -4,6 +4,7 @@ import type { components } from "./api.gen";
 type Schemas = components["schemas"];
 export type Me = Schemas["Me"];
 export type PrintJob = Schemas["PrintJob"];
+export type Adjustment = Schemas["Adjustment"];
 export type JobPrint = Schemas["JobPrint"];
 export type PrintStatus = Schemas["PrintStatus"];
 export type SavePrintJob = Schemas["SavePrintJob"];
@@ -117,6 +118,8 @@ export const api = {
     return json<PrintJob[]>("GET", `${v1}/jobs?${query}`);
   },
   printJob: (id: string) => json<PrintJob>("GET", `${v1}/jobs/${id}`),
+  /** What Printdesk can set on top of the presets when slicing (D112). */
+  adjustments: () => json<Adjustment[]>("GET", `${v1}/adjustments`),
   savePrintJob: (id: string, details: SavePrintJob) => json<PrintJob>("PUT", `${v1}/jobs/${id}`, details),
   savePrintStatus: (jobId: string, printId: string, status: PrintStatus) =>
     json<PrintJob>("PUT", `${v1}/jobs/${jobId}/prints/${printId}/status`, { status }),

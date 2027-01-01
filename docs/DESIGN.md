@@ -1545,3 +1545,47 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - A browser cannot send an API token with a WebSocket, so on a server with no
     sign-in provider, signed in by token, there is no connection and no mark of
     one. Job pages ask on a clock.
+
+- **D112. Printdesk sets a few things on top of the presets when it slices, and
+  the first routes layer starts around walls** (2027-01-01, owner's decision:
+  automatic, and able to be set per job). Adds to D50 and D105.
+  - The fault: Bambu Studio 02.09.02.65 puts its timelapse command at every
+    layer change and then treats the nozzle's position as unknown, so "Avoid
+    crossing walls" is skipped for the first travel of each layer. On a tall
+    open TPU tray, 115 of 174 layers began with a move straight across the open
+    middle. With the printer setting `farthest_point_timelapse` at 1, which
+    Bambu's P1S profile has at 0, it was 3 of 174. Retractions, filament and
+    extrusion stayed the same, and an 8 hour print took about 37 seconds longer.
+    This was measured in the G-code; it has not been printed yet.
+  - Tried without effect: emptying the timelapse command, and the detour limit.
+    The other timelapse type is refused for plates printed by object, so it is
+    left alone.
+  - The cost: the timelapse command then comes partway along a wall on every
+    layer, which may leave small marks when a timelapse is recorded. The app
+    says so where it is switched.
+  - Such a thing is called an adjustment. The list of them is in the shared
+    module: an id, what people read, a default, the process setting that
+    a plate has to have for it, and the printer settings it sets. This one is
+    on by default, and is only for recipes with Avoid crossing walls on. The
+    apps get the list from `GET /adjustments`, so they can show one they were
+    not built with.
+  - The server decides, where it makes the package, so the desktop app and the
+    command line slice alike. The package says for each whether it was applied,
+    is off, or does not apply, with the settings to lay over the printer's
+    preset. The slicer goes by the preset files it is given over the job file,
+    so whoever runs it has to lay them over; a desktop app from before this
+    slices as it did. The stored presets are never changed.
+  - What was applied is part of what an earlier slice is matched by (D70). One
+    that is off or does not apply changes nothing there, so those slices stay
+    good.
+  - A job keeps only what the person set, by id, and that is fixed like its
+    options; Duplicate takes it along. The rest goes by the default at the time
+    of slicing, as do all jobs from before this. A plate sliced outside a job
+    has the defaults. Values are kept as text, on or off for now, so that a
+    later one can have a number.
+  - Bambu Studio's window has no control for the setting. And the note of D86
+    cannot tell of it, as the command line never keeps a printer's differences.
+    So a sliced file opened there gives no sign of it, and one sliced again
+    there may lose it. An adjustment of a process or filament setting would need
+    to be in that note.
+  - Next, when wanted: defaults for each recipe, and for the whole server.

@@ -105,6 +105,8 @@ data class JobPackage(
   val filaments: List<PackageFilament>,
   /** Things that work but are not yet right, such as placeholder purge volumes. */
   val warnings: List<String> = emptyList(),
+  /** What became of every adjustment there is. Whoever slices lays the settings of the applied ones over the presets. */
+  val adjustments: List<PackageAdjustment> = emptyList(),
 )
 
 @Serializable

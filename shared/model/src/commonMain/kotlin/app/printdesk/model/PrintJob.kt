@@ -42,6 +42,11 @@ data class PrintJob(
   val status: PrintStatus = overallStatus(prints.map { it.status }),
   /** How many prints have each status, those no print has included. */
   val counts: Map<PrintStatus, Int> = PrintStatus.entries.associateWith { status -> prints.count { it.status == status } },
+  /**
+   * What its slicing adjustments were set to when it was made, by [Adjustment.id] (D112). One that is
+   * not here goes by its default when the job is sliced.
+   */
+  val adjustments: Map<String, AdjustmentValue> = emptyMap(),
 )
 
 /** What a slot was printed in, by name and shade, so that it can be read after the color is changed or deleted. */
@@ -141,6 +146,8 @@ data class CreatePrintJob(
   val choices: Map<String, String> = emptyMap(),
   val note: String? = null,
   val orderRef: String? = null,
+  /** What to set slicing adjustments to, by [Adjustment.id]. Those left out go by their defaults. */
+  val adjustments: Map<String, AdjustmentValue> = emptyMap(),
 )
 
 /** Where the copies of one plate are printed. They add up to the job's quantity. */

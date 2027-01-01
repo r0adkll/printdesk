@@ -1,5 +1,7 @@
 package app.printdesk.server
 
+import app.printdesk.model.AdjustmentValue
+import app.printdesk.model.Adjustments
 import app.printdesk.model.Color
 import app.printdesk.model.Job
 import app.printdesk.model.JobPackage
@@ -11,6 +13,7 @@ import app.printdesk.model.Project
 import app.printdesk.model.ProjectVersion
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
+import app.printdesk.model.machineSettings
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.threemf.Carrier
 import app.printdesk.threemf.JobFile
@@ -34,7 +37,7 @@ class Packages(
   private val seams: Seams,
 ) {
 
-  /** Null when the project's latest version has no job with that id. Refused when the job is not ready. */
+  /** Null when the project's latest version has no job with that id. Refused when the job is not ready. Adjustments are at their defaults. */
   fun build(project: Project, jobId: String, request: ResolveRequest): JobPackage? {
     val version = project.versions.last()
     val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
@@ -42,7 +45,7 @@ class Packages(
     val resolved = resolution.jobs.firstOrNull { it.jobId == jobId }
       ?: throw InvalidException("these choices leave plate '${job.name}' out")
     val colors = resolution.slots.mapNotNull { slot -> slot.color?.let { slot.slotId to it } }.toMap()
-    return build(project, version, job, resolved, colors, resolution.problems + resolution.settingsProblems)
+    return build(project, version, job, resolved, colors, resolution.problems + resolution.settingsProblems, emptyMap())
   }
 
   /**
@@ -65,10 +68,10 @@ class Packages(
     }
     val problems = mutableListOf<String>()
     val resolved = settings.resolveJob(project.id, plate, version.slots, colors, print.printerId, problems)
-    return build(project, version, plate, resolved, colors, problems)
+    return build(project, version, plate, resolved, colors, problems, made.adjustments)
   }
 
-  private fun build(project: Project, version: ProjectVersion, job: Job, resolved: ResolvedJob, colors: Map<String, Color>, problems: List<String>): JobPackage {
+  private fun build(project: Project, version: ProjectVersion, job: Job, resolved: ResolvedJob, colors: Map<String, Color>, problems: List<String>, chosen: Map<String, AdjustmentValue>): JobPackage {
     val printer = resolved.printer
     val machine = resolved.machine
     val process = resolved.process
@@ -88,9 +91,13 @@ class Packages(
       PackageFilament(position.getValue(slot.id), slot.name, colors.getValue(slot.id), filament.material!!, filament.preset!!)
     }
 
+    // The job file has the adjusted settings too, but what the slicer goes by are the presets it is
+    // given beside it. So the package says what to lay over them (D112).
+    val processSettings = flattened(process)
+    val adjustments = Adjustments.settle(processSettings, chosen)
     val carrier = Carrier.generate(
-      flattened(machine),
-      flattened(process),
+      JsonObject(flattened(machine) + adjustments.machineSettings),
+      processSettings,
       filaments.map { flattened(it.preset) },
       filaments.map { it.color.hex },
     )
@@ -110,7 +117,7 @@ class Packages(
 
     val (painted, warnings) = seams.paint(withSlots, project, job)
 
-    return JobPackage(job.id, job.name, files.put(ZipIo.write(painted)), job.plateIndex, printer, machine, process, filaments, warnings)
+    return JobPackage(job.id, job.name, files.put(ZipIo.write(painted)), job.plateIndex, printer, machine, process, filaments, warnings, adjustments)
   }
 
   private fun flattened(ref: PresetRef): JsonObject =

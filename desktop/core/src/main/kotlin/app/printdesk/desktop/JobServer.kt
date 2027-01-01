@@ -1,5 +1,6 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.Adjustment
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPackage
 import app.printdesk.model.PrintJob
@@ -19,6 +20,9 @@ interface JobServer {
   fun printJobs(projectId: String? = null, active: Boolean? = null, limit: Int = 50, before: String? = null): List<PrintJob>
   /** Null when there is no such job. */
   fun printJob(id: String): PrintJob?
+  /** What can be set on top of the presets when slicing (D112). None when the server is too old to have any. */
+  fun adjustments(): List<Adjustment> = emptyList()
+
   fun createPrintJob(job: CreatePrintJob): PrintJob
   fun savePrintJob(id: String, details: SavePrintJob): PrintJob
   fun deletePrintJob(id: String)

@@ -19,7 +19,7 @@ async function send(request: APIRequestContext, method: "post" | "put", url: str
 let projectId = "";
 let printerId = "";
 
-async function makeJob(request: APIRequestContext, name: string, extra: { quantity?: number; orderRef?: string; note?: string } = {}): Promise<Job> {
+async function makeJob(request: APIRequestContext, name: string, extra: { quantity?: number; orderRef?: string; note?: string; adjustments?: Record<string, string> } = {}): Promise<Job> {
   const quantity = extra.quantity ?? 1;
   const plates = ["Case", "Inserts"].map((plate) => ({ plate, copies: [{ count: quantity, printerId }] }));
   return send(request, "post", "/jobs", { projectId, name, ...extra, quantity, plates });
@@ -185,6 +185,8 @@ test("jobs: a job's page shows every copy, and its details can be changed", asyn
   await expect(options).toContainText("Jobs PLA Charcoal");
   await expect(options).toContainText("Version 1");
   await expect(page.getByText("Jobs are created and sent from the desktop app.")).toBeVisible();
+  // The job said nothing of it, so it goes by the default.
+  await expect(options).toContainText("Route layer starts around wallsOn by default, for plates whose recipe avoids crossing walls");
   await shot(page, "job-page-desktop");
 
   await expect(page.getByRole("listitem", { name: "Case 2 of 3" }).getByRole("progressbar", { name: "Printed" })).toHaveAttribute("value", "42");
@@ -210,6 +212,15 @@ test("jobs: a job's page shows every copy, and its details can be changed", asyn
   await page.reload();
   await expect(details).toContainText("1190");
   await expect(details).toContainText("None");
+});
+
+test("jobs: a job's page says what its slicing adjustments were set to", async ({ page, request }) => {
+  const job = await makeJob(request, "As the presets have it", { adjustments: { "route-layer-starts": "OFF" } });
+  await page.setViewportSize(desktop);
+  await signedIn(page, `/jobs/${job.id}`);
+  await expect(page.getByRole("region", { name: "Options and colors" })).toContainText("Route layer starts around wallsOff");
+  await shot(page, "job-page-adjustment-off");
+  expect((await request.delete(`/api/v1/jobs/${job.id}`, { headers: auth() })).ok()).toBeTruthy();
 });
 
 test("jobs: a status given by hand, then the whole job marked done, which moves it", async ({ page }) => {

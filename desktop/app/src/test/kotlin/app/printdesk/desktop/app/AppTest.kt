@@ -20,6 +20,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -40,6 +43,9 @@ import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.SliceFailed
 import app.printdesk.desktop.SlicedJob
 import app.printdesk.desktop.SlicerEngine
+import app.printdesk.model.AdjustmentOutcome
+import app.printdesk.model.AdjustmentValue
+import app.printdesk.model.Adjustments
 import app.printdesk.model.Color
 import app.printdesk.model.Colorway
 import app.printdesk.model.Job
@@ -292,7 +298,7 @@ class AppTest {
       val now = ++clock
       return PrintJob(
         "job$n", "PD-TEST$n", job.projectId, project(job.projectId).name, "v1", 2, job.name, job.note, job.orderRef, job.quantity, job.colorway, project.colorways.firstOrNull { it.id == job.colorway }?.name,
-        project.options.mapNotNull { option -> answer(request, option)?.let { option.name to it } }.toMap(), slots, prints, now, now,
+        project.options.mapNotNull { option -> answer(request, option)?.let { option.name to it } }.toMap(), slots, prints, now, now, adjustments = job.adjustments,
       ).also { made += it }
     }
     private fun put(job: PrintJob): PrintJob {
@@ -308,7 +314,13 @@ class AppTest {
       val print = find(jobId).prints.first { it.id == printId }
       refusePackage?.let { throw ServerRefusal(422, it) }
       return jobPackage(find(jobId).projectId, print.plateId, ResolveRequest(find(jobId).colorwayId, find(jobId).choices, mapOf(print.plateName to print.printerId)))
+        .let { it.copy(adjustments = Adjustments.settle(flattenedPreset(it.process), find(jobId).adjustments)) }.also { given += it }
     }
+    /** Every package a print was sliced from. */
+    val given = CopyOnWriteArrayList<JobPackage>()
+    override fun adjustments() = Adjustments.all
+    /** Whether the recipe has Avoid crossing walls on. */
+    var avoidsWalls = false
     var refusePackage: String? = null
     override fun savePrintMachine(jobId: String, printId: String, machine: SavePrintMachine) = change(jobId, printId) { print ->
       if (print.status !in listOf(PrintStatus.SLICING, PrintStatus.READY, PrintStatus.FAILED)) throw ServerRefusal(409, "${print.code} was already sent")
@@ -403,7 +415,7 @@ class AppTest {
       )
       return app.printdesk.model.MeshPack.encode(listOf(box("s1", 0f, 0f, 0f, 60f, 40f, 8f), box("s2", 20f, 12f, 8f, 40f, 28f, 10f)))
     }
-    override fun flattenedPreset(ref: PresetRef) = JsonObject(mapOf(if (ref.presetId == "p") "layer_height" to JsonPrimitive("0.2") else "nozzle_diameter" to JsonArray(listOf(JsonPrimitive("0.4")))))
+    override fun flattenedPreset(ref: PresetRef) = JsonObject(mapOf(*(if (ref.presetId == "p") arrayOf("layer_height" to JsonPrimitive("0.2"), "reduce_crossing_wall" to JsonPrimitive(if (avoidsWalls) "1" else "0")) else arrayOf("nozzle_diameter" to JsonArray(listOf(JsonPrimitive("0.4")))))))
     override fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray {
       pictured = request
       val body = project.options.firstOrNull { it.slot == "Body" }
@@ -1157,6 +1169,78 @@ class AppTest {
     // Back where the first was opened from, with that one still there.
     onNodeWithText("JOBS · 1").assertExists()
     assertTrue(server.made[0].prints.all { services.jobs.local(it) != null })
+  }
+
+  private val routing = "Route layer starts around walls"
+
+  @Test
+  fun `layer starts are routed around walls unless the job has that off, which a duplicate keeps`() = runDesktopComposeUiTest(1280, 820) {
+    val server = workshop().apply { avoidsWalls = true }
+    openProject(services(server, presets = printers()))
+    makeJob()
+    assertEquals(emptyMap(), server.asked.single().adjustments)
+    assertTrue(server.given.isNotEmpty() && server.given.all { it.adjustments.single().outcome == AdjustmentOutcome.APPLIED })
+
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithText("1 adjustment on").assertExists()
+    onNodeWithText("Adjusted: route layer starts around walls").assertExists()
+    // As it was made before, so its numbers are known. Set otherwise, they are not.
+    onNodeWithText("4h 18m · 286.5 g in all, as sliced before.").assertExists()
+    onNodeWithContentDescription(routing).assertDoesNotExist()
+    press("Show slicing adjustments")
+    onNodeWithContentDescription(routing).performScrollTo().assertIsOn()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("45-new-job-slicing")
+    press(routing)
+    onNodeWithContentDescription(routing).assertIsOff()
+    onNodeWithText("No adjustments").assertExists()
+    onNodeWithText("Adjusted: route layer starts around walls").assertDoesNotExist()
+    onNodeWithText("Time and weight are known once it is sliced.").assertExists()
+    server.given.clear()
+    onNodeWithContentDescription("Job name").performTextClearance()
+    onNodeWithContentDescription("Job name").performTextInput("As the presets have it")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    val off = mapOf("route-layer-starts" to AdjustmentValue.OFF)
+    assertEquals(off, server.asked.last().adjustments)
+    assertTrue(server.given.isNotEmpty() && server.given.all { it.adjustments.single().let { each -> each.outcome == AdjustmentOutcome.OFF && each.machineSettings.isEmpty() } })
+
+    press("Open job As the presets have it")
+    onNode(androidx.compose.ui.test.hasText(routing) and androidx.compose.ui.test.hasText("Off")).performScrollTo()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("46-job-slicing-off")
+    onNodeWithText("Duplicate").performClick()
+    waitForIdle()
+    onNodeWithText("No adjustments").assertExists()
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(off, server.asked.last().adjustments)
+  }
+
+  @Test
+  fun `an adjustment that does nothing for the recipe is shown as such, and cannot be ticked`() = runDesktopComposeUiTest(1280, 820) {
+    val server = workshop()
+    openProject(services(server, presets = printers()))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithText("No adjustments").assertExists()
+    press("Show slicing adjustments")
+    onNodeWithContentDescription(routing).performScrollTo().assertIsOff().assertIsNotEnabled()
+    onNode(hasContentDescription(routing) and androidx.compose.ui.test.hasText("Avoid crossing walls is off in this recipe.")).assertExists()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("45-new-job-slicing-not-applicable")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(emptyMap(), server.asked.single().adjustments)
+    press("Open job Pocket Case · Black, Gold")
+    onNode(androidx.compose.ui.test.hasText(routing) and androidx.compose.ui.test.hasText("On by default, for plates whose recipe avoids crossing walls")).performScrollTo()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("46-job-slicing-default")
   }
 
   @Test
