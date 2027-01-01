@@ -875,6 +875,8 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     graphics library added.
   - Not done: panning (the owner does not need it), and showing what the
     slicer made (supports, the purge tower, layers).
+  - 2026-12-31: the desktop project page now opens in 3D, and shows Picture by
+    itself when there is no model. Choosing Picture is remembered per project.
 - **D85. The sidebar runs to the top of the window and holds its
   buttons** (2026-12-30, owner: the header "looks awkward with the mac
   window controls"). Changes the shell of D67.

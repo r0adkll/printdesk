@@ -216,11 +216,14 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     var draft by remember { mutableStateOf<Map<String, String>?>(null) }
     var picks by remember { mutableStateOf(left.picks) }
     var printers by remember { mutableStateOf(left.printers) }
-    LaunchedEffect(colorway, picks, printers) { services.runChoices[screen.projectId] = RunChoices(colorway, picks, printers) }
-    var model by remember { mutableStateOf(false) }
+    // The page opens on the model. [view] is what the person chose, if anything: true for the model, false for the picture.
+    var view by remember { mutableStateOf(if (left.picture) false else null) }
+    LaunchedEffect(colorway, picks, printers, view) { services.runChoices[screen.projectId] = RunChoices(colorway, picks, printers, picture = view == false) }
     var modelJob by remember { mutableStateOf<String?>(null) }
     var solid by remember { mutableStateOf<Solid?>(null) }
     var modelNote by remember { mutableStateOf<String?>(null) }
+    // The job, version and load that turned out to have no model to show. Another of any is tried afresh.
+    var without by remember { mutableStateOf<Triple<String, String?, Int>?>(null) }
     // Changes are made one after another, each starting from what the last one left.
     val changes = remember { Mutex() }
     val scope = rememberCoroutineScope()
@@ -254,6 +257,10 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
     // The model follows the job being looked at; a job that stops printing gives way to the first that does.
     val printing = resolution?.jobs.orEmpty()
     val looking = printing.firstOrNull { it.jobId == modelJob } ?: printing.firstOrNull()
+    // Left to itself, the stage gives way to the picture when there is no model to show.
+    val wanted = looking?.let { Triple(it.jobId, project?.versions?.lastOrNull()?.id, load) }
+    val nothing = if (wanted == null) resolution != null || error != null else wanted == without
+    val model = view ?: !nothing
     LaunchedEffect(model, looking?.jobId, project?.versions?.lastOrNull()?.id) {
       solid = null
       modelNote = null
@@ -261,10 +268,19 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
       if (!model || current == null || looking == null) return@LaunchedEffect
       try {
         val pack = withContext(services.io) { session.api.mesh(current.id, looking.jobId) }
-        if (pack == null) modelNote = "The server sent no model for this job. If it has not been updated since models were added, update it."
-        else solid = withContext(services.io) { Solid(MeshPack.decode(pack)) }
+        if (pack == null) {
+          modelNote = "The server sent no model for this job. If it has not been updated since models were added, update it."
+          without = wanted
+        } else {
+          val found = withContext(services.io) { Solid(MeshPack.decode(pack)) }
+          solid = found
+          if (found.triangles == 0) without = wanted
+        }
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         modelNote = e.message ?: "The model could not be loaded."
+        without = wanted
       }
     }
 
@@ -370,8 +386,9 @@ class ProjectPresenter(private val screen: ProjectScreen, private val navigator:
 
     return ProjectScreen.State(project, colorway, resolution, picture, run, sent, sending, services.driver.name, error, mode, setup, part, refusal, saving > 0, picks, printers, model, looking?.jobId, solid, modelNote, services::lookAtMachines, listed?.second, readings) { event ->
       when (event) {
-        is ProjectScreen.Event.Model -> model = event.on
-        is ProjectScreen.Event.ModelJob -> modelJob = event.jobId
+        is ProjectScreen.Event.Model -> view = event.on
+        // Asking for another job's model is asking for the model: it stays, whatever comes of it.
+        is ProjectScreen.Event.ModelJob -> { modelJob = event.jobId; view = true }
         is ProjectScreen.Event.Printer -> printers = if (event.printerId == null) printers - event.job else printers + (event.job to event.printerId)
         is ProjectScreen.Event.Choose -> picks = picks + (event.option to event.value)
         is ProjectScreen.Event.Mode -> { mode = event.mode; draft = null; refusal = null }
@@ -544,7 +561,7 @@ private fun ModelStage(state: ProjectScreen.State) {
       val colors = solid.slots.map { slot -> shades[slot]?.removePrefix("#")?.toIntOrNull(16) ?: 0x8A8F98 }
       ModelView(solid, colors, "Model of ${jobs.firstOrNull { it.jobId == state.modelJob }?.name ?: "the job"}, drag to turn", reset, Modifier.fillMaxSize())
     } else {
-      Text(state.modelNote ?: if (jobs.isEmpty()) "Nothing prints with these choices." else "Loading the model…", Modifier.align(Alignment.Center).padding(Space.xl), style = Type.muted)
+      Text(state.modelNote ?: if (jobs.isEmpty() && (state.resolution != null || state.error != null)) "Nothing prints with these choices." else "Loading the model…", Modifier.align(Alignment.Center).padding(Space.xl), style = Type.muted)
     }
     Row(Modifier.align(Alignment.TopEnd).padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
       if (jobs.size > 1) for (job in jobs) Chip(job.name, on = job.jobId == state.modelJob) { state.eventSink(ProjectScreen.Event.ModelJob(job.jobId)) }

@@ -21,7 +21,7 @@ class RunStore(private val file: File) {
   )
 
   @Serializable
-  private data class KeptChoices(val colorway: String? = null, val picks: Map<String, String> = emptyMap(), val printers: Map<String, String> = emptyMap())
+  private data class KeptChoices(val colorway: String? = null, val picks: Map<String, String> = emptyMap(), val printers: Map<String, String> = emptyMap(), val picture: Boolean = false)
 
   private val json = Json { ignoreUnknownKeys = true }
 
@@ -37,7 +37,7 @@ class RunStore(private val file: File) {
       val sliced = File(job.file).takeIf { it.isFile } ?: return@mapNotNull null
       QueuedJob(job.projectId, job.project, job.colorway, SlicedJob(job.job, sliced, job.printSeconds, job.grams, job.rearranged, reused = true, fingerprint = job.fingerprint), job.sent)
     }
-    return queue to kept.choices.mapValues { (_, it) -> RunChoices(it.colorway, it.picks, it.printers) }
+    return queue to kept.choices.mapValues { (_, it) -> RunChoices(it.colorway, it.picks, it.printers, it.picture) }
   }
 
   /** Failing to keep it loses only the convenience, so it is never an error. */
@@ -45,7 +45,7 @@ class RunStore(private val file: File) {
     val kept = Kept(
       server,
       queue.map { KeptJob(it.projectId, it.project, it.colorway, it.sent, it.sliced.job, it.sliced.file.absolutePath, it.sliced.printSeconds, it.sliced.grams, it.sliced.rearranged, it.sliced.fingerprint) },
-      choices.mapValues { (_, it) -> KeptChoices(it.colorway, it.picks, it.printers) },
+      choices.mapValues { (_, it) -> KeptChoices(it.colorway, it.picks, it.printers, it.picture) },
     )
     try {
       file.parentFile?.mkdirs()
