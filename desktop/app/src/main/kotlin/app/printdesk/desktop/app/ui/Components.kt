@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.editableText
@@ -90,6 +91,24 @@ fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, ki
       .hoverable(interaction),
   ) {
     Text(label, style = Type.body.copy(color = if (kind == ButtonKind.Primary) Ink.onAccent else Ink.text, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 1)
+  }
+}
+
+/** A small square button with a picture in place of words, which [description] gives. */
+@Composable
+fun IconButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+  val interaction = remember { MutableInteractionSource() }
+  val hovered by interaction.collectIsHoveredAsState()
+  val shape = RoundedCornerShape(6.dp)
+  UnstyledButton(
+    onClick = onClick,
+    enabled = enabled,
+    interactionSource = interaction,
+    contentPadding = PaddingValues(0.dp),
+    modifier = modifier.size(24.dp).alpha(if (enabled) 1f else 0.45f).clip(shape).background(if (hovered) Ink.hover else Ink.raised).border(1.dp, Ink.border, shape)
+      .hoverable(interaction).semantics { contentDescription = description },
+  ) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Image(icon, null) }
   }
 }
 
