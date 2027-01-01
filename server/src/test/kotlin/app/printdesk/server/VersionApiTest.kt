@@ -144,11 +144,11 @@ class VersionApiTest {
     assertEquals(
       listOf(
         "option 'Logo color' fills slot 'Logo', which this version does not have",
-        "'Inserts: With' includes job 'Inserts', which this version does not have",
+        "'Inserts: With' includes plate 'Inserts', which this version does not have",
         "slot 'Emblem' has no material",
-        "a recipe is assigned to job 'Inserts', which this version does not have",
-        "job 'TPU inserts' has no recipe",
-        "job 'Spare inserts' has no recipe",
+        "a recipe is assigned to plate 'Inserts', which this version does not have",
+        "plate 'TPU inserts' has no recipe",
+        "plate 'Spare inserts' has no recipe",
       ),
       added.toFix,
     )

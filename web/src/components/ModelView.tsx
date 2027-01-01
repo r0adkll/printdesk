@@ -39,7 +39,7 @@ export function ModelView({ projectId, jobs, colors, stamp, className }: { proje
     setView(START);
     if (!job) return;
     api.mesh(projectId, job.jobId)
-      .then((pack) => { if (!stale) pack ? setSolid(new Solid(decodeMesh(pack))) : setNote("There is no model for this job."); })
+      .then((pack) => { if (!stale) pack ? setSolid(new Solid(decodeMesh(pack))) : setNote("There is no model for this plate."); })
       .catch((e: Error) => { if (!stale) setNote(e.message); });
     return () => { stale = true; };
   }, [projectId, job?.jobId, stamp]);
@@ -48,7 +48,7 @@ export function ModelView({ projectId, jobs, colors, stamp, className }: { proje
   const stage = (
     <>
       {solid ? (
-        <Canvas solid={solid} colors={colors} view={view} onView={setView} label={`Model of ${job?.name ?? "the job"}, drag to turn`} />
+        <Canvas solid={solid} colors={colors} view={view} onView={setView} label={`Model of ${job?.name ?? "the plate"}, drag to turn`} />
       ) : (
         <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted">{note ?? (job ? "Loading the model…" : "Nothing prints with these choices.")}</p>
       )}

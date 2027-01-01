@@ -179,7 +179,7 @@ class Options(
       option.choices.duplicate { it.name.lowercase() }?.let { throw InvalidException("option '${option.name}' has two choices named '$it'") }
       for (choice in option.choices) {
         (choice.jobs.toSet() - jobNames).firstOrNull()?.let {
-          throw InvalidException("choice '${choice.name}' of '${option.name}' includes job '$it', which this project does not have")
+          throw InvalidException("choice '${choice.name}' of '${option.name}' includes plate '$it', which this project does not have")
         }
       }
       val default = option.defaultChoice ?: throw InvalidException("option '${option.name}' needs a default choice")
@@ -188,7 +188,7 @@ class Options(
     // A job governed by two shape options would have no clear answer to "is it included?".
     shapeOptions.flatMap { option -> option.choices.flatMap { it.jobs }.distinct().map { it to option.name } }
       .groupBy({ it.first }, { it.second }).entries.firstOrNull { it.value.size > 1 }
-      ?.let { throw InvalidException("job '${it.key}' is governed by two options: ${it.value.joinToString(" and ") { n -> "'$n'" }}") }
+      ?.let { throw InvalidException("plate '${it.key}' is governed by two options: ${it.value.joinToString(" and ") { n -> "'$n'" }}") }
   }
 
   // Colorways
@@ -262,7 +262,7 @@ class Options(
     for (option in shapeOptions) {
       val choice = option.choices.first { it.name == (chosen[option.name] ?: option.defaultChoice) }
       for (job in choice.jobs) {
-        if (job in jobNames) included += job else problems += "'${option.name}: ${choice.name}' includes job '$job', which this version does not have"
+        if (job in jobNames) included += job else problems += "'${option.name}: ${choice.name}' includes plate '$job', which this version does not have"
       }
     }
     val jobs = version.jobs.filter { it.name in included }
@@ -279,14 +279,14 @@ class Options(
       if (color == null) problems += "slot '${slot.name}' has no color: choose the material it is printed in"
       ResolvedSlot(slot.id, slot.name, color)
     }
-    if (jobs.isEmpty()) problems += "these choices include no jobs"
+    if (jobs.isEmpty()) problems += "these choices include no plates"
 
     val settingsProblems = mutableListOf<String>()
     val colorBySlotId = slots.associate { it.slotId to it.color }
     val resolvedJobs = jobs.map { job ->
       settings.resolveJob(project.id, job, version.slots, colorBySlotId, request.printers[job.name], settingsProblems)
     }
-    (request.printers.keys - jobNames).firstOrNull()?.let { throw InvalidException("this project has no job named '$it'") }
+    (request.printers.keys - jobNames).firstOrNull()?.let { throw InvalidException("this project has no plate named '$it'") }
 
     return Resolution(version.id, resolvedJobs, slots, problems, settingsProblems.distinct())
   }
@@ -322,17 +322,17 @@ class Options(
           add("option '${option.name}' fills slot '${option.slot}', which this version does not have")
         }
         for (choice in option.choices) {
-          for (job in choice.jobs - jobNames) add("'${option.name}: ${choice.name}' includes job '$job', which this version does not have")
+          for (job in choice.jobs - jobNames) add("'${option.name}: ${choice.name}' includes plate '$job', which this version does not have")
         }
       }
       val filled = options.filter { it.kind == OptionKind.COLOR }.map { it.slot }.toSet()
       for (slot in version.slots) if (slot.name !in filled) add("slot '${slot.name}' has no material")
-      for (job in recipes.keys - jobNames) add("a recipe is assigned to job '$job', which this version does not have")
-      for (job in jobNames - recipes.keys) add("job '$job' has no recipe")
+      for (job in recipes.keys - jobNames) add("a recipe is assigned to plate '$job', which this version does not have")
+      for (job in jobNames - recipes.keys) add("plate '$job' has no recipe")
       for (seam in project.seams) {
         val job = version.jobs.firstOrNull { it.name == seam.job }
         if (job == null || job.objects.none { it.name == seam.objectName && it.occurrence == seam.occurrence }) {
-          add("a seam corner is chosen for object '${seam.objectName}' of job '${seam.job}', which this version does not have")
+          add("a seam corner is chosen for object '${seam.objectName}' of plate '${seam.job}', which this version does not have")
         }
       }
     }

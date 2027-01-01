@@ -154,7 +154,7 @@ class DeleteApiTest {
 
     val refused = delete("/recipes/${recipe.id}")
     assertEquals(HttpStatusCode.Conflict, refused.status)
-    assertEquals("job 'Case' of Pocket Case prints with 'Case'; give it another recipe first", refused.error())
+    assertEquals("plate 'Case' of Pocket Case prints with 'Case'; give it another recipe first", refused.error())
 
     put("/projects/${project.id}/recipes", SaveJobRecipes.serializer(), SaveJobRecipes(emptyMap()))
     assertEquals(HttpStatusCode.NoContent, delete("/recipes/${recipe.id}").status)

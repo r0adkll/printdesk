@@ -96,7 +96,7 @@ internal fun JobsTray(state: ProjectScreen.State, modifier: Modifier = Modifier)
           Divider()
           Row(Modifier.padding(horizontal = Space.l, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             Button("Slice again", { state.eventSink(ProjectScreen.Event.Slice(fresh = true)) }, enabled = state.sending == null)
-            Text("Makes each job anew, whatever was sliced before.", style = Type.muted, maxLines = 1)
+            Text("Makes each plate anew, whatever was sliced before.", style = Type.muted, maxLines = 1)
           }
         }
       }
@@ -112,7 +112,7 @@ private fun TrayHeader(state: ProjectScreen.State) {
   val using = state.using().filter { !state.machinesOf(it).isNullOrEmpty() }
   val readings = using.mapNotNull { state.readings[it.id] }
   Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = Space.l), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-    Text("JOBS" + state.resolution?.let { " · ${it.jobs.size}" }.orEmpty(), style = Type.label.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp))
+    Text("PLATES" + state.resolution?.let { " · ${it.jobs.size}" }.orEmpty(), style = Type.label.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp))
     Spacer(Modifier.weight(1f))
     if (using.isNotEmpty() && state.machines?.statusUnavailable == null) {
       val reading = readings.any { it.reading }

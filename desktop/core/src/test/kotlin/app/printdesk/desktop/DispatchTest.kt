@@ -52,7 +52,7 @@ class DispatchTest {
     override fun resolve(projectId: String, request: ResolveRequest): Resolution {
       asked += "resolve colorway=${request.colorway}"
       val jobs = listOf(ResolvedJob("job-case", "Case / lid", p2s), ResolvedJob("job-inserts", "Inserts", p2s))
-      return Resolution("v1", jobs, emptyList(), emptyList(), if (ready) emptyList() else listOf("job 'Inserts' has no recipe"), ready)
+      return Resolution("v1", jobs, emptyList(), emptyList(), if (ready) emptyList() else listOf("plate 'Inserts' has no recipe"), ready)
     }
     override fun jobPackage(projectId: String, jobId: String, request: ResolveRequest): JobPackage {
       asked += "package $jobId colorway=${request.colorway}"
@@ -190,7 +190,7 @@ class DispatchTest {
 
     val failure = assertFailsWith<NotReady> { Dispatcher(FakeApi(ready = false), slicer(studio), root).prepare(RunRequest("Pocket Case")) }
 
-    assertEquals(listOf("job 'Inserts' has no recipe"), failure.reasons)
+    assertEquals(listOf("plate 'Inserts' has no recipe"), failure.reasons)
     assertTrue(studio.commands.isEmpty())
   }
 
@@ -284,7 +284,7 @@ class DispatchTest {
 
     assertEquals("there is no project named 'Nope'; there are: Pocket Case", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Nope")) }.message)
     assertEquals("Pocket Case has no colorway named 'Neon'; it has: Royal", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Pocket Case", "Neon")) }.message)
-    assertEquals("these choices print no job named 'Lid'; they print: Case / lid, Inserts", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Pocket Case", jobs = listOf("Lid"))) }.message)
+    assertEquals("these choices print no plate named 'Lid'; they print: Case / lid, Inserts", assertFailsWith<NoSuch> { dispatcher.prepare(RunRequest("Pocket Case", jobs = listOf("Lid"))) }.message)
   }
 
   @Test

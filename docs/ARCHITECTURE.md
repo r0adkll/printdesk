@@ -65,7 +65,7 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
 1. A slicer file or mesh is uploaded (web) or picked locally (desktop).
 2. The shared 3mf reader extracts plates, objects, parts, filament slots,
    colors, per-object overrides and embedded presets.
-3. The server proposes jobs, slots, options and colorways, and matches embedded
+3. The server proposes plates, slots, options and colorways, and matches embedded
    presets to existing materials and recipes [D3].
 4. The user confirms in the web app. On confirm: plate templates are written
    with all settings stripped [D2], preview layers are rendered [D35], and the
@@ -78,7 +78,7 @@ desktop moves over to them, and its local queue goes, in a later change.
 
 1. In the desktop app the user picks a project, option choices (or a
    colorway) and a quantity.
-2. The server resolves the run into run-jobs: for each selected job, the
+2. The server resolves the run into run-jobs: for each selected plate, the
    recipe's process preset and each slot's material preset for the suggested
    printer [D34].
 3. Preflight shows what will be used and asks for the spool confirmation

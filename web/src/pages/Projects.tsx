@@ -224,7 +224,7 @@ function ProjectGrid({ projects }: { projects: Project[] }) {
                   <div className={clsx("p-3.5", movable && "pr-11")}>
                     <div className="truncate font-medium">{project.name}</div>
                     <div className="mt-0.5 text-sm text-muted">
-                      {count(version.jobs.length, "job", "jobs")} · {count(version.slots.length, "slot", "slots")} · v{version.number}
+                      {count(version.jobs.length, "plate", "plates")} · {count(version.slots.length, "slot", "slots")} · v{version.number}
                     </div>
                   </div>
                 </Link>

@@ -164,11 +164,11 @@ fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
   state.jobs.firstOrNull { it.sliced === checking }?.let { item ->
     PreflightDialog(item.sliced, state.driverName, state.look, onSend = { checking = null; sink(QueueScreen.Event.Send(item)) }, onClose = { checking = null })
   }
-  Toolbar("Queue", note = if (state.jobs.isEmpty()) null else "${state.jobs.size - sent} to send", action = if (sent > 0) "Clear ${count(sent, "sent job")}" else null, onAction = { sink(QueueScreen.Event.ClearSent) })
+  Toolbar("Queue", note = if (state.jobs.isEmpty()) null else "${state.jobs.size - sent} to send", action = if (sent > 0) "Clear ${count(sent, "sent plate")}" else null, onAction = { sink(QueueScreen.Event.ClearSent) })
   Column(modifier.fillMaxSize()) {
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.l)) {
       state.error?.let { Notice(listOf(it), Tone.Bad) }
-      if (state.jobs.isEmpty()) Notice(listOf("Nothing sliced yet. Open a project and slice it; its jobs wait here until you send them."), Tone.Plain)
+      if (state.jobs.isEmpty()) Notice(listOf("Nothing sliced yet. Open a project and slice it; its plates wait here until you send them."), Tone.Plain)
       // A run: the jobs of one project sliced with the same choices.
       for ((run, items) in state.jobs.groupBy { it.projectId to it.colorway }) {
         val first = items.first()
@@ -178,7 +178,7 @@ fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
               Text(first.project, style = Type.heading, maxLines = 1)
               Text(first.colorway ?: "The defaults", style = Type.muted, maxLines = 1)
             }
-            Text("${count(items.size, "job")} · ${duration(items.sumOf { it.sliced.printSeconds })} · ${grams(items.sumOf { it.sliced.grams.sum() })}", style = Type.mono.copy(color = Ink.muted), maxLines = 1)
+            Text("${count(items.size, "plate")} · ${duration(items.sumOf { it.sliced.printSeconds })} · ${grams(items.sumOf { it.sliced.grams.sum() })}", style = Type.mono.copy(color = Ink.muted), maxLines = 1)
             Button("Open project", { sink(QueueScreen.Event.OpenProject(run.first)) }, Modifier.semantics { contentDescription = "Open project ${first.project}" })
             Button("Remove run", { sink(QueueScreen.Event.Remove(items)) }, Modifier.semantics { contentDescription = "Remove the run ${first.project}, ${first.colorway ?: "the defaults"}" })
           }
@@ -193,7 +193,7 @@ fun QueueUi(state: QueueScreen.State, modifier: Modifier = Modifier) {
     // The foot: what the queue comes to, and the slices on disk that nothing here uses.
     Row(Modifier.fillMaxWidth().background(Ink.sunken).padding(horizontal = Space.l, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
       Text(
-        if (state.jobs.isEmpty()) "No jobs queued" else "${count(state.jobs.size, "job")} · ${duration(state.jobs.sumOf { it.sliced.printSeconds })} of printing · ${grams(state.jobs.sumOf { it.sliced.grams.sum() })}",
+        if (state.jobs.isEmpty()) "No plates queued" else "${count(state.jobs.size, "plate")} · ${duration(state.jobs.sumOf { it.sliced.printSeconds })} of printing · ${grams(state.jobs.sumOf { it.sliced.grams.sum() })}",
         Modifier.weight(1f), style = Type.muted, maxLines = 1,
       )
       Text(state.note ?: if (state.old.folders == 0) "No old slices on disk" else "${count(state.old.folders, "old slice")} on disk, ${megabytes(state.old.bytes)}", style = Type.muted, maxLines = 1)

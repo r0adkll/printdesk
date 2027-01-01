@@ -76,7 +76,7 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
   const problem =
     keptPlates.length === 0 ? "Keep at least one plate."
     : !existing && blank(projectName) ? "Give the project a name."
-    : keptPlates.some((plate) => blank(jobNames[plate.index])) ? "Give every kept plate a job name."
+    : keptPlates.some((plate) => blank(jobNames[plate.index])) ? "Give every kept plate a name."
     : needed.some((slot) => blank(slotNames[slot])) ? "Name every slot the kept plates print with."
     : null;
   const atFoot = nameTaken ? null : (refusal ?? (tried ? problem : null));
@@ -167,7 +167,7 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
 
       <section aria-labelledby="plates" className="mb-7">
         <h2 id="plates" className="font-display text-base font-semibold">Plates</h2>
-        <p className="mb-2 text-sm text-muted">Each plate you keep becomes a job: something that prints as one unit.</p>
+        <p className="mb-2 text-sm text-muted">Each plate you keep prints as one unit.</p>
         <ul className="grid gap-4 md:grid-cols-2">
           {draft.plates.map((plate) => {
             const empty = plate.objects.length === 0;
@@ -184,7 +184,7 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
                     </label>
                     {on && (
                       <label className="mt-2 flex flex-col gap-1 text-xs font-medium text-muted">
-                        Job name
+                        Plate name
                         <Input
                           value={jobNames[plate.index] ?? ""}
                           onChange={(e) => setJobNames({ ...jobNames, [plate.index]: e.target.value })}

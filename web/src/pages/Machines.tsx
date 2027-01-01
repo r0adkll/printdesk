@@ -330,7 +330,7 @@ export function Machines() {
     <>
       <PageHeader
         title="Machines"
-        detail={<span className="block max-w-2xl">A machine is one physical printer on your network. It is an instance of a <Link to="/printers" className="text-fg underline">printer</Link>, which is what jobs are sliced for. Adding machines lets Printdesk read what is loaded.</span>}
+        detail={<span className="block max-w-2xl">A machine is one physical printer on your network. It is an instance of a <Link to="/printers" className="text-fg underline">printer</Link>, which is what plates are sliced for. Adding machines lets Printdesk read what is loaded.</span>}
         actions={ready && printers.data.length > 0 && machines.length > 0 ? addButton : undefined}
       />
       {error && <Notice tone="danger">{error.message}</Notice>}
