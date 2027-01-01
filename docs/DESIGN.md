@@ -1387,6 +1387,52 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     separate mechanical pass. Until then the entries above use "job" in the
     old sense.
 
+- **D107. In the desktop app a job is made, then sliced, then sent** (2027-01-01,
+  owner's decision). Builds on D105. New job on a project's page, or on the
+  Jobs screen, opens a dialog with everything a job is: its details, options,
+  plates, and a machine for each. It takes the place of slicing from the
+  project's page, which put the slices in a queue on that computer and changed
+  the page's buttons as it went. This replaces the queue of D82, the tray and
+  its chips (D89, D99), and the part of D88 that kept the queue between launches.
+  - Creating a job sends it to the server and closes the dialog. Nothing is
+    sent to a printer by it. The project's page is for looking at a colorway,
+    and lists the project's jobs; a new job starts from what it shows.
+  - The server makes the package for a print from the job and not from the
+    project: the version, the choices and the shades are the job's, and the
+    printer is the print's. Presets, recipes and seam corners are as they are
+    now, so that slicing again picks up a better one. What no longer exists is
+    said, and is then the print's failure.
+  - One worker slices, one file at a time, whatever screen is in front. Copies
+    of a plate for the same printer share a slice, and a plate that fails does
+    not stop the others. When the server is out of reach it waits and tries
+    again, and prints left unsliced when the app quit are taken up at launch.
+  - Each computer keeps a list of the prints it is to slice: those of jobs made
+    on it, and those it was asked to take. So two desktops do not slice the
+    same print. Another computer's are shown as such, with a button to slice
+    them here. That list, and which file is whose, is in the work folder, apart
+    for each server.
+  - Every print has a file of its own, a copy of the slice named
+    `<project> - <plate> <code>.gcode.3mf`, since a machine reports the name of
+    what it prints. Names are cut to fit, never the code. The copies are
+    read-only and checked by fingerprint before sending, like the slice (D87).
+  - Sending is as before: the check (D90, D97), then Bambu Connect. Only then
+    is the server told. The check shows the print's own machine first. Bambu
+    Connect is started when the check opens, no longer when slicing starts.
+  - A print can be given another machine until it is sent. Slicing a job again
+    always runs the slicer; moving a print to another printer reuses an
+    earlier slice if it still fits (D70).
+  - Machines are read when a screen that shows them opens, at most once a
+    minute unless asked, and never by a clock. This widens D98: the dialog
+    offers every machine, so all are read, not only those of printers in use.
+  - Jobs are asked for again every 15 seconds while a screen that shows them is
+    in front, until the server can say what changed (D109 does the same).
+  - Clearing old slices also clears the files of jobs that are over. Deleting a
+    job deletes its files on this computer.
+  - A slice says which computer made it. Macs are often named after their
+    owner, so only the kind of Mac is kept from such a name.
+  - The old `queue.json` is dropped with what was queued; how each project was
+    last looked at is taken over from it.
+
 - **D109. The web app shows jobs, and changes little about them** (2027-01-01).
   Builds on D105. Jobs are made, sliced and sent in the desktop app, which has
   the slicer and the files; the web app says so.

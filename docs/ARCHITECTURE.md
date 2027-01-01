@@ -71,26 +71,26 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
    with all settings stripped [D2], preview layers are rendered [D35], and the
    original file is kept by hash for reference.
 
-## Flow: a run
+## Flow: a job
 
-What the desktop app does today. The server already keeps jobs [D105]; the
-desktop moves over to them, and its local queue goes, in a later change.
-
-1. In the desktop app the user picks a project, option choices (or a
-   colorway) and a quantity.
-2. The server resolves the run into run-jobs: for each selected plate, the
-   recipe's process preset and each slot's material preset for the suggested
-   printer [D34].
-3. Preflight shows what will be used and asks for the spool confirmation
-   (manual until status exists) [D23].
-4. For each run-job the desktop asks the server for a cached sliced file. On a
-   miss it builds the job file (template + colors + slot mapping + purge
-   matrix [D31] + seam corners [D103]), flattens presets, runs the slicer engine, and uploads the
-   result and its numbers [D13].
-5. The dispatch driver for that printer sends it: today, Bambu Connect opens
-   with the file and the app shows the printer and slot values to choose [D12].
-6. Quantity N means N queue entries reusing the same sliced file [D33].
-7. The run-job records exactly which preset versions and colors it used [D30].
+1. In the desktop app the user starts a new job of a project: option choices
+   (or a colorway), a quantity, which plates, and a machine for each [D107].
+   The dialog asks the server what these resolve to for each printer in use:
+   the plates, and for each the recipe's process preset and the materials'
+   presets [D34]. What is missing is said there.
+2. The server stores the job and its prints, one for each copy of each plate,
+   with their codes [D105]. Every print starts as slicing.
+3. The desktop's worker asks for each print's package: the job file built for
+   the job's version and colors (template + colors + slot mapping + seam
+   corners [D103]) and the presets to load. It reuses an earlier slice of
+   exactly the same [D70] or runs the slicer engine, gives the print its own
+   named file, and reports the numbers. The file stays on that computer [D13].
+4. Send opens the check of what has to be loaded, beside what the machine says
+   it has [D90, D97].
+5. The dispatch driver for that printer sends the file: today, Bambu Connect
+   opens with it, and the printer and slots are chosen there [D12]. The desktop
+   then tells the server that the print was sent.
+6. Afterwards a person sets the status, until the server follows the machines.
 
 ## Deployment
 
@@ -121,7 +121,7 @@ server/             Ktor app: api, db, files, import, runs, auth
 web/                React app
 desktop/app         entry point, DI graph, windows, menu bar
 desktop/ui          design system (non-Material)
-desktop/features    run, preflight, queue, import, presets
+desktop/features    new job, jobs, preflight, import, presets
 desktop/platform    macOS services: Bambu Studio engine, Connect driver, preset folder
 gradle/build-logic  convention plugins, copied from Campfire and renamed
 ```

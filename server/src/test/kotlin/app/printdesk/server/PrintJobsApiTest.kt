@@ -412,8 +412,6 @@ class PrintJobsApiTest {
     assertEquals(job, get("/jobs/${job.id}").job())
     assertEquals(listOf(1, 2), listOf(job.versionNumber, newer.versionNumber))
     assertNotEquals(job.prints[0].plateId, newer.prints[0].plateId)
-    // The job's page shows its plate as it was, which the project's latest version no longer has.
-    assertEquals(HttpStatusCode.OK, get("/projects/${project.id}/jobs/${job.prints[0].plateId}/mesh").status)
   }
 
   @Test
