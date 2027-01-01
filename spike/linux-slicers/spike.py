@@ -55,8 +55,8 @@ def bumpy(n=420, r=45):
     return v, t
 
 
-def threemf(path, parts):
-    """parts: [(mesh, x, y, filament)]"""
+def threemf(path, parts, project=None, plain=False):
+    """parts: [(mesh, x, y, filament)]. `plain` leaves out everything that is the slicer's own; `project` is its settings document."""
     objects = items = settings = instances = ""
     for n, ((v, t), x, y, filament) in enumerate(parts, 1):
         objects += f'<object id="{n}" type="model"><mesh><vertices>' + "".join('<vertex x="%.4f" y="%.4f" z="%.4f"/>' % p for p in v)
@@ -67,8 +67,10 @@ def threemf(path, parts):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="png" ContentType="image/png"/></Types>')
         z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
-        z.writestr("3D/3dmodel.model", '<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-02.09.02.65</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><resources>\n' + objects + "</resources><build>" + items + "</build></model>")
-        z.writestr("Metadata/model_settings.config", '<?xml version="1.0" encoding="UTF-8"?><config>' + settings + f'<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value=""/><metadata key="locked" value="false"/>{instances}</plate></config>')
+        if project: z.writestr("Metadata/project_settings.config", json.dumps(project, indent=1))
+        mine = "" if plain else '<metadata name="Application">BambuStudio-02.09.02.65</metadata><metadata name="BambuStudio:3mfVersion">1</metadata>'
+        z.writestr("3D/3dmodel.model", '<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">' + mine + '<resources>\n' + objects + "</resources><build>" + items + "</build></model>")
+        if not plain: z.writestr("Metadata/model_settings.config", '<?xml version="1.0" encoding="UTF-8"?><config>' + settings + f'<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value=""/><metadata key="locked" value="false"/>{instances}</plate></config>')
 
 
 def step_inputs():
@@ -80,9 +82,20 @@ def step_inputs():
         say(f"- `{file}.json`: {name}, {len(flat)} settings")
     hollow = join(box(-20, -20, 0, 20, 20, 40), box(-15, -15, 5, 15, 15, 35, inward=True))
     small = box(-7.5, -7.5, 0, 7.5, 7.5, 15)
-    threemf(IN / "one.3mf", [(hollow, 128, 110, 1), (small, 128, 160, 1)])
-    threemf(IN / "two.3mf", [(hollow, 128, 110, 1), (small, 128, 160, 2)])
-    threemf(IN / "heavy.3mf", [(bumpy(), 128, 128, 1)])
+    one = [(hollow, 128, 110, 1), (small, 128, 160, 1)]
+    threemf(IN / "plain.3mf", one, plain=True)
+    threemf(IN / "raw.3mf", one)   # says it is Bambu Studio's, but has no settings document
+    # The slicer itself writes the settings document that a real project carries.
+    def project(filaments):
+        w = go(f"in-plain-{filaments}", "plain.3mf", filaments=filaments, full=filaments == 1)
+        with zipfile.ZipFile(w / "out.gcode.3mf") as z: p = json.loads(z.read("Metadata/project_settings.config"))
+        if filaments == 2: p.update(filament_colour=["#00AE42", "#FFFFFF"], flush_volumes_matrix=["0", "280", "280", "0"], flush_volumes_vector=["140"] * 4)
+        return p
+    single, double = project(1), project(2)
+    threemf(IN / "one.3mf", one, single)
+    threemf(IN / "two.3mf", [(hollow, 128, 110, 1), (small, 128, 160, 2)], double)
+    threemf(IN / "heavy.3mf", [(bumpy(), 128, 128, 1)], single)
+    threemf(IN / "outside.3mf", [(hollow, 250, 110, 1), (small, 128, 160, 1)], single)
 
 
 # ---- images -----------------------------------------------------------------
@@ -111,6 +124,7 @@ def step_images():
     h = sh(["docker", "run", "--rm", "--read-only", "--tmpfs", "/tmp", "-e", "HOME=/tmp", f"{SLICER}:slice", "/opt/slicer/AppRun", "--help"])
     (OUT / "help.txt").write_text(h.stdout + h.stderr)
     say(f"`--help`: exit {h.returncode}, first line `{(h.stdout + h.stderr).strip().splitlines()[:1]}`")
+    say("\n```\n" + sh(["docker", "history", "--format", "{{.Size}}  {{.CreatedBy}}", f"{SLICER}:thumbs"]).stdout[:1800] + "```")
     say("\npackages added: `" + sh(["docker", "run", "--rm", f"{SLICER}:thumbs", "bash", "-c", "dpkg-query -W | wc -l"]).stdout.strip() + "` in thumbs, `" + sh(["docker", "run", "--rm", BASE, "bash", "-c", "dpkg-query -W | wc -l"]).stdout.strip() + "` in base")
 
 
@@ -218,6 +232,7 @@ def step_thumbs():
         w = go(f"t-{wrap}", image=image, wrap=wrap, extra=debug)
         if (w / "plate_1.png").exists() and not good: good = (w, image, wrap)
     go("t-none-arrange", arrange=True, extra=debug)
+    go("t-display-other-way", image="thumbs-x11", wrap="xvfb", extra=("--debug", "5")) if SLICER == "bambu" else None
     if not good: say("\nno setup drew pictures"); return
     (OUT / "good.json").write_text(json.dumps(good[1:])); say(f"\nworking setup: {good[1:]}")
     go("t-display-arrange", image=good[1], wrap=good[2], arrange=True)
@@ -260,6 +275,20 @@ def step_two():
     image, wrap = setup()
     go("two", "two.3mf", image=image, wrap=wrap, filaments=2, full=True)
     go("two-arrange", "two.3mf", image=image, wrap=wrap, filaments=2, arrange=True)
+
+
+def step_errors():
+    go("e-raw", "raw.3mf"); go("e-outside", "outside.3mf"); go("e-outside-arrange", "outside.3mf", arrange=True)
+    w = prepare("e-no-preset", IN / "one.3mf"); (w / "process.json").unlink()
+    sh(docker([(w, "/work")], script("/work"))); report(w)
+
+
+def step_both():
+    sh(["docker", "pull", "-q", BASE])
+    for n in ("bambu", "orca"): subprocess.run(["docker", "build", "-q", "--target", "slice", "-t", f"{n}:slice", "-f", str(HERE / f"Dockerfile.{n}"), str(HERE)], check=True)
+    subprocess.run(["docker", "build", "-q", "-t", "both", "-f", str(HERE / "Dockerfile.both"), str(HERE)], check=True)
+    say(f"both slicers with displays: {(size('both')-size(BASE))/1e6:.0f} MB over base, {(packed('both')-packed(BASE))/1e6:.0f} MB gzip over base")
+    say("```\n" + sh(["docker", "history", "--format", "{{.Size}}  {{.CreatedBy}}", "both"]).stdout[:1500] + "```")
 
 
 say(f"\n## {SLICER}: {STEP}\n")

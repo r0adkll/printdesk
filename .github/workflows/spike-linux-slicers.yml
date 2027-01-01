@@ -27,13 +27,15 @@ jobs:
           git -C profiles sparse-checkout set resources/profiles/BBL
           sudo apt-get install -y -qq python3-pil time >/dev/null
           id; nproc; free -m
-      - { name: inputs, run: "python3 spike.py ${{ matrix.slicer }} inputs" }
       - { name: 1 images, run: "python3 spike.py ${{ matrix.slicer }} images" }
+      - { name: inputs, run: "python3 spike.py ${{ matrix.slicer }} inputs" }
       - { name: 2 slice, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} slice" }
       - { name: 3 thumbs, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} thumbs" }
       - { name: 4 parallel, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} parallel" }
       - { name: 5 limits, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} limits" }
       - { name: 6 two filaments, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} two" }
+      - { name: 7 errors, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} errors" }
+      - { name: both in one image, if: "!cancelled() && matrix.slicer == 'orca'", run: "python3 spike.py orca both" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
