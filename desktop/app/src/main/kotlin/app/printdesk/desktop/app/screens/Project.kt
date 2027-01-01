@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +15,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import app.printdesk.desktop.app.Divider
 import app.printdesk.desktop.app.Toolbar
 import app.printdesk.desktop.app.ui.Ink
@@ -56,7 +54,6 @@ import app.printdesk.desktop.app.Command
 import app.printdesk.desktop.app.RunChoices
 import app.printdesk.desktop.app.Services
 import app.printdesk.desktop.app.ui.Button
-import app.printdesk.desktop.app.ui.ButtonKind
 import app.printdesk.desktop.app.ui.Notice
 import app.printdesk.desktop.app.ui.Picture
 import app.printdesk.desktop.app.ui.PictureBox
@@ -70,7 +67,6 @@ import app.printdesk.status.MachineStatus
 import app.printdesk.status.Machines
 import app.printdesk.model.OptionKind
 import app.printdesk.model.offered
-import app.printdesk.desktop.app.ui.Select
 import app.printdesk.model.Project
 import app.printdesk.model.ProjectOption
 import app.printdesk.model.Recipe
@@ -513,18 +509,22 @@ fun ProjectUi(state: ProjectScreen.State, modifier: Modifier = Modifier) {
 @Composable
 private fun PrintUi(state: ProjectScreen.State, project: Project, modifier: Modifier = Modifier) {
   Row(modifier.fillMaxSize()) {
-    Column(Modifier.weight(1f).fillMaxHeight()) {
-      // The stage: the project as it will look in the chosen colors.
-      Box(Modifier.weight(1f).fillMaxWidth().heightIn(min = 160.dp), contentAlignment = Alignment.Center) {
-        if (state.model) ModelStage(state) else PictureBox(state.picture, "${project.name} in the chosen colors", Modifier.fillMaxSize().padding(Space.xl))
-        Box(Modifier.align(Alignment.TopStart).padding(Space.m)) {
-          Segments(listOf(false to "Picture", true to "3D"), state.model) { state.eventSink(ProjectScreen.Event.Model(it)) }
+    BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+      // With many jobs the tray scrolls, and the picture above keeps its room.
+      val tray = maxOf(356.dp, maxHeight * 0.6f)
+      Column(Modifier.fillMaxSize()) {
+        // The stage: the project as it will look in the chosen colors.
+        Box(Modifier.weight(1f).fillMaxWidth().heightIn(min = 160.dp), contentAlignment = Alignment.Center) {
+          if (state.model) ModelStage(state) else PictureBox(state.picture, "${project.name} in the chosen colors", Modifier.fillMaxSize().padding(Space.xl))
+          Box(Modifier.align(Alignment.TopStart).padding(Space.m)) {
+            Segments(listOf(false to "Picture", true to "3D"), state.model) { state.eventSink(ProjectScreen.Event.Model(it)) }
+          }
         }
+        state.error?.let { Notice(listOf(it), Tone.Bad, Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
+        (state.run as? ProjectScreen.Run.Failed)?.let { Notice(it.lines, Tone.Bad, Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
+        Divider()
+        JobsTray(state, Modifier.heightIn(max = tray))
       }
-      state.error?.let { Notice(listOf(it), Tone.Bad, Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
-      (state.run as? ProjectScreen.Run.Failed)?.let { Notice(it.lines, Tone.Bad, Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
-      Divider()
-      JobsTable(state)
     }
     Divider(vertical = true)
     Inspector(state, project)
@@ -553,134 +553,6 @@ private fun ModelStage(state: ProjectScreen.State) {
     if (solid != null) Text("Drag to turn · scroll to zoom · ${"%,d".format(java.util.Locale.ROOT, solid.triangles)} triangles", Modifier.align(Alignment.BottomStart).padding(Space.m), style = Type.label)
   }
 }
-
-/** What prints, one row a job. After slicing, each row gains its time, its filament and the hand-off. */
-@Composable
-private fun JobsTable(state: ProjectScreen.State) {
-  val sliced = (state.run as? ProjectScreen.Run.Sliced)?.jobs.orEmpty().associateBy { it.job.jobId }
-  // Before slicing there is a job and its printer to see and choose, so those two share the width.
-  // Once sliced, the printer is settled and the room goes to time, filament and the hand-off.
-  val done = sliced.isNotEmpty()
-  // The slice whose check is open. It closes by itself if that slice is put aside.
-  var checking by remember { mutableStateOf<SlicedJob?>(null) }
-  sliced.values.firstOrNull { it === checking }?.let { made ->
-    PreflightDialog(made, state.driverName, state.look, onSend = { checking = null; state.eventSink(ProjectScreen.Event.Send(made.job.jobId)) }, onClose = { checking = null })
-  }
-  BoxWithConstraints(Modifier.fillMaxWidth()) {
-    // The job's name always keeps a readable width. When the rest would squeeze it, the hand-off's
-    // label is shortened and the time and filament share a column.
-    val tight = done && maxWidth - Space.l * 2 < NAME_MIN + PRINTER_WIDTH + TIME_WIDTH + FILAMENT_WIDTH + ACTION_WIDTH + Space.m * 4
-    // The machines have their own place under the jobs, which scroll above them.
-    Column(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
-      JobRows(state, sliced, done, tight, Modifier.weight(1f, fill = false), onCheck = { checking = it })
-      RunMachines(state)
-    }
-  }
-}
-
-@Composable
-private fun JobRows(state: ProjectScreen.State, sliced: Map<String, SlicedJob>, done: Boolean, tight: Boolean, modifier: Modifier, onCheck: (SlicedJob) -> Unit) {
-  val actionWidth = if (tight) SHORT_ACTION_WIDTH else ACTION_WIDTH
-  // With many jobs the tray scrolls and the picture above keeps its room.
-  Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m)) {
-    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-      Text("JOB", Modifier.weight(1f), style = Type.label, maxLines = 1)
-      Text("PRINTER", if (done) Modifier.width(PRINTER_WIDTH) else Modifier.weight(1f), style = Type.label)
-      if (done) {
-        TimeAndFilament(tight, "TIME", "FILAMENT", Type.label)
-        Box(Modifier.width(actionWidth))
-      }
-    }
-    val jobs = state.resolution?.jobs
-    if (jobs == null) Text("Working out what would print…", Modifier.padding(vertical = Space.s), style = Type.muted)
-    for (job in jobs.orEmpty()) {
-      val made = sliced[job.jobId]
-      Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hover))
-      Row(Modifier.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-        Text(job.name, Modifier.weight(1f), style = Type.heading, maxLines = 1)
-        val known = state.setup?.printers.orEmpty()
-        val on = state.printerOf(job)
-        if (!done) {
-          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-              if (known.size > 1) {
-                // More than one printer: this job can be given one, in place of the server's pick.
-                val chosen = state.printers[job.name]
-                Select(
-                  "Printer for ${job.name}", listOf<Pair<String?, String>>(null to (job.printer?.takeIf { chosen == null }?.name ?: "Let the server pick")) + known.map { it.id to it.name },
-                  chosen, { state.eventSink(ProjectScreen.Event.Printer(job.name, it)) }, labelled = false,
-                  detail = { id -> known.firstOrNull { it.id == id }?.let { state.machinesInMenu(it) } },
-                )
-                Text(if (chosen == null) "picked for you" else "your pick", style = Type.muted, maxLines = 1)
-              } else {
-                Text(job.printer?.name ?: "none yet", style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
-              }
-            }
-            MachineNames(state, on)
-          }
-        } else {
-          Column(Modifier.width(PRINTER_WIDTH), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (known.size > 1) {
-              // Still to be changed after slicing: another printer puts the slice aside and asks for a new one.
-              Select(
-                "Printer for ${job.name}", listOf<Pair<String?, String>>(null to "Let the server pick") + known.map { it.id to it.name },
-                state.printers[job.name] ?: job.printer?.id, { state.eventSink(ProjectScreen.Event.Printer(job.name, it)) }, labelled = false,
-                detail = { id -> known.firstOrNull { it.id == id }?.let { state.machinesInMenu(it) } },
-              )
-            } else {
-              Text(job.printer?.name ?: "none yet", style = if (job.printer == null) Type.body.copy(color = Ink.warn) else Type.body, maxLines = 1)
-            }
-            MachineNames(state, on)
-          }
-          TimeAndFilament(tight, made?.let { duration(it.printSeconds) } ?: "—", made?.let { grams(it.grams.sum()) } ?: "—", Type.mono)
-          Box(Modifier.width(actionWidth), contentAlignment = Alignment.CenterEnd) {
-            if (made != null) {
-              val sent = job.jobId in state.sent
-              if (state.sending == job.jobId) {
-                val label = "Opening ${state.driverName}…"
-                Button(if (tight) "Opening…" else label, {}, Modifier.semantics { contentDescription = label }, enabled = false)
-              } else {
-                val label = if (sent) "Open again" else "Open in ${state.driverName}"
-                Button(if (tight && !sent) "Open" else label, { if (sent) state.eventSink(ProjectScreen.Event.Send(job.jobId)) else onCheck(made) }, Modifier.semantics { contentDescription = label }, kind = if (sent) ButtonKind.Quiet else ButtonKind.Primary, enabled = state.sending == null)
-              }
-            }
-          }
-        }
-      }
-      // A note about the row gets the row's whole width, under it.
-      if (made?.reused == true) Text("Sliced earlier, and nothing it depends on has changed since.", Modifier.padding(bottom = 7.dp), style = Type.muted)
-      if (made?.rearranged == true) Text("Parts were placed again to fit this printer.", Modifier.padding(bottom = 7.dp), style = Type.body.copy(color = Ink.warn))
-    }
-    if (done) {
-      Row(Modifier.padding(top = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-        Button("Slice again", { state.eventSink(ProjectScreen.Event.Slice(fresh = true)) }, enabled = state.sending == null)
-        Text("Makes each job anew, whatever was sliced before.", style = Type.muted, maxLines = 1)
-      }
-    }
-  }
-}
-
-/** A sliced job's time and filament: a column each, or one above the other in one column when room is [tight]. */
-@Composable
-private fun TimeAndFilament(tight: Boolean, time: String, filament: String, style: TextStyle) {
-  if (tight) {
-    Column(Modifier.width(FILAMENT_WIDTH)) {
-      Text(time, style = style, maxLines = 1)
-      Text(filament, style = style, maxLines = 1)
-    }
-  } else {
-    Text(time, Modifier.width(TIME_WIDTH), style = style, maxLines = 1)
-    Text(filament, Modifier.width(FILAMENT_WIDTH), style = style, maxLines = 1)
-  }
-}
-
-private val NAME_MIN = 140.dp
-private val PRINTER_WIDTH = 132.dp
-private val TIME_WIDTH = 64.dp
-private val FILAMENT_WIDTH = 72.dp
-/** Room for the hand-off with the printer app's name in it, and for "Open again" without. */
-private val ACTION_WIDTH = 208.dp
-private val SHORT_ACTION_WIDTH = 104.dp
 
 /** The right-hand pane: the choices, and what follows from them. */
 @Composable
