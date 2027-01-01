@@ -1143,6 +1143,27 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     against stand-ins in the tests.
   - 2026-12-31: a printer first chosen after the page was read has its machines read then, once; Reload and Refresh are the only rereads.
   - 2026-12-31: a machine's serial can be changed in the desktop app, as in the web app, but only together with its access code.
+- **D99. The jobs tray shows every printer as a chip** (2026-12-31, owner's
+  choice of three drawn options). Adds to D83, D88 and D98, and replaces the
+  picker and the strip of machines under the jobs that D98 described.
+  - Each job's row has all the printers side by side, the chosen one filled.
+    One press changes it, before slicing and after; after, that puts the slice
+    aside (D88).
+  - "AUTO" in the chosen chip says that the server picked it. Pressing any
+    chip, that one included, makes it the person's pick. "AUTO" then stands
+    beside the chips, and pressing it gives the job back to the server.
+  - A chip's mark is the best that is known of its machines: one is idle;
+    every one that could be read is printing; none could be read; there is no
+    machine. With nothing known yet there is no mark, so a printer no job has
+    used in this visit has none: the chips start no reading of their own, and
+    when machines are read is as in D98.
+  - Under the chips are the chosen printer's machines, each with a few words.
+    The time they were read and the button to read them again are in the
+    tray's header.
+  - In a narrow window the sliced row puts the chips under the job's name and
+    shortens the hand-off to "Open". When the printers do not fit in one line
+    of the tray, each job has the drop-down instead. This goes by width and
+    not by how many there are.
 - **D100. The sidebar has the app's mark and an icon for each place**
   (2026-12-31, owner asked for icons and a more prominent logo). Adds to D85
   and changes where it put the app's name.
