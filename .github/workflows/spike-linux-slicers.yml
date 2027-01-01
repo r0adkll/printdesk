@@ -1,0 +1,43 @@
+name: Spike linux slicers
+
+on:
+  push:
+    branches: ["spike/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { slicer: bambu, repo: bambulab/BambuStudio, tag: v02.09.02.65 }
+          - { slicer: orca, repo: OrcaSlicer/OrcaSlicer, tag: v2.5.5 }
+    defaults: { run: { working-directory: spike/linux-slicers } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The slicer's own presets
+        run: |
+          git clone -q --depth 1 --branch ${{ matrix.tag }} --filter=blob:none --sparse https://github.com/${{ matrix.repo }} profiles
+          git -C profiles sparse-checkout set resources/profiles/BBL
+          sudo apt-get install -y -qq python3-pil time >/dev/null
+          id; nproc; free -m
+      - { name: inputs, run: "python3 spike.py ${{ matrix.slicer }} inputs" }
+      - { name: 1 images, run: "python3 spike.py ${{ matrix.slicer }} images" }
+      - { name: 2 slice, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} slice" }
+      - { name: 3 thumbs, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} thumbs" }
+      - { name: 4 parallel, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} parallel" }
+      - { name: 5 limits, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} limits" }
+      - { name: 6 two filaments, if: "!cancelled()", run: "python3 spike.py ${{ matrix.slicer }} two" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-${{ matrix.slicer }}
+          path: |
+            spike/linux-slicers/out
+            !spike/linux-slicers/out/**/*.3mf
