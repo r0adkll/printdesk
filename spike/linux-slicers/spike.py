@@ -6,6 +6,7 @@ SLICER, STEP = sys.argv[1], sys.argv[2]
 OUT = pathlib.Path(os.environ.get("OUT", "out")).resolve() / SLICER
 IN = OUT / "in"
 PROFILES = pathlib.Path(os.environ.get("PROFILES", "profiles")).resolve() / "resources/profiles/BBL"
+SETUPS = {"bambu": [("thumbs", "cage"), ("thumbs-weston", "weston")], "orca": [("thumbs", "xvfb")]}[SLICER]   # image, display
 BASE = "eclipse-temurin:21-jre-noble"
 
 
@@ -111,7 +112,7 @@ def packed(image): return int(sh(f"docker save {image} | gzip -6 | wc -c").stdou
 def step_images():
     sh(["docker", "pull", "-q", BASE]); b, bz = size(BASE), packed(BASE)
     say(f"| image | build s | size MB | over base MB | gzip over base MB |\n|---|---|---|---|---|\n| base | | {b/1e6:.0f} | | ({bz/1e6:.0f} in all) |")
-    for target in ("slice", "thumbs", "thumbs-x11"):
+    for target in ["slice"] + [image for image, _ in SETUPS]:
         t = time.time()
         r = subprocess.run(["docker", "build", "--progress=plain", "--target", target, "-t", f"{SLICER}:{target}", "-f", str(HERE / f"Dockerfile.{SLICER}"), str(HERE)], capture_output=True, text=True)
         (OUT / f"build-{target}.log").write_text(r.stdout + r.stderr)
@@ -145,7 +146,7 @@ def script(at, filaments=1, arrange=False, wrap=None, extra=(), kill=None):
     cmd += ["--export-3mf", "out.gcode.3mf", "--outputdir", at, *extra, f"{at}/job.3mf"]
     line = " ".join(f"'{c}'" for c in cmd)
     line = f"/usr/bin/time -v -o {at}/time.txt " + (f"timeout -k 5 {kill} " if kill else "") + line
-    if wrap == "weston": line = "/spike/with-weston.sh " + line
+    if wrap in ("weston", "cage"): line = f"/spike/with-{wrap}.sh env LD_PRELOAD=/opt/osmesa-glew.so:libOSMesa.so.8 " + line
     if wrap == "xvfb": line = "xvfb-run -a -s '-screen 0 1280x1024x24' " + line
     return f"cd {at}; HOME={at}/home TMPDIR={at}/tmp {line} >{at}/stdout.log 2>{at}/stderr.log; echo $? >{at}/exit.txt"
 
@@ -228,11 +229,10 @@ def step_thumbs():
     debug = ("--debug", "3")
     go("t-none", extra=debug)
     good = None
-    for image, wrap in (("thumbs", "weston"), ("thumbs-x11", "xvfb")):
+    for image, wrap in SETUPS:
         w = go(f"t-{wrap}", image=image, wrap=wrap, extra=debug)
         if (w / "plate_1.png").exists() and not good: good = (w, image, wrap)
     go("t-none-arrange", arrange=True, extra=debug)
-    go("t-display-other-way", image="thumbs-x11", wrap="xvfb", extra=("--debug", "5")) if SLICER == "bambu" else None
     if not good: say("\nno setup drew pictures"); return
     (OUT / "good.json").write_text(json.dumps(good[1:])); say(f"\nworking setup: {good[1:]}")
     go("t-display-arrange", image=good[1], wrap=good[2], arrange=True)
@@ -263,7 +263,7 @@ def step_parallel():
 
 def step_limits():
     image, wrap = setup()
-    for mem in ("1g", "512m", "256m"):
+    for mem in ("1g", "768m", "512m"):
         go(f"l-{mem}", "heavy.3mf", image=image, wrap=wrap, flags=("--memory", mem, "--memory-swap", mem, "--cpus", "1"))
     el = re.search(r"Elapsed.*: (\d+):([\d.]+)", (OUT / "slice-heavy/time.txt").read_text())
     secs = int(el.group(1)) * 60 + float(el.group(2))
@@ -285,7 +285,7 @@ def step_errors():
 
 def step_both():
     sh(["docker", "pull", "-q", BASE])
-    for n in ("bambu", "orca"): subprocess.run(["docker", "build", "-q", "--target", "slice", "-t", f"{n}:slice", "-f", str(HERE / f"Dockerfile.{n}"), str(HERE)], check=True)
+    for n, t in (("bambu", "slice"), ("bambu", "thumbs"), ("orca", "slice")): subprocess.run(["docker", "build", "-q", "--target", t, "-t", f"{n}:{t}", "-f", str(HERE / f"Dockerfile.{n}"), str(HERE)], check=True)
     subprocess.run(["docker", "build", "-q", "-t", "both", "-f", str(HERE / "Dockerfile.both"), str(HERE)], check=True)
     say(f"both slicers with displays: {(size('both')-size(BASE))/1e6:.0f} MB over base, {(packed('both')-packed(BASE))/1e6:.0f} MB gzip over base")
     say("```\n" + sh(["docker", "history", "--format", "{{.Size}}  {{.CreatedBy}}", "both"]).stdout[:1500] + "```")

@@ -1,9 +1,11 @@
 # Targets: `slice` slices only; `thumbs` can also draw plate pictures. amd64 only.
 FROM ubuntu:24.04 AS slicer
-RUN apt-get update && apt-get install -y --no-install-recommends squashfs-tools
+RUN apt-get update && apt-get install -y --no-install-recommends squashfs-tools gcc libc6-dev libosmesa6
 ADD --checksum=sha256:7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555ed5bc04c \
     https://github.com/bambulab/BambuStudio/releases/download/v02.09.02.65/BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage /a.AppImage
 RUN unsquashfs -q -n -o 944632 -d /opt/bambu-studio /a.AppImage && chmod -R a+rX /opt/bambu-studio
+COPY osmesa-glew.c /
+RUN gcc -shared -fPIC -O2 -o /osmesa-glew.so /osmesa-glew.c -l:libOSMesa.so.8
 
 FROM eclipse-temurin:21-jre-noble AS slice
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -12,15 +14,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=slicer /opt/bambu-studio /opt/slicer
 USER 1001:1001
 
-# Its GLFW speaks only Wayland and draws with OSMesa.
+# Its GLFW speaks only Wayland and draws with OSMesa; see osmesa-glew.c for the preload.
 FROM slice AS thumbs
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends cage libosmesa6 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=slicer /osmesa-glew.so /opt/osmesa-glew.so
+USER 1001:1001
+
+FROM slice AS thumbs-weston
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends weston libosmesa6 \
  && rm -rf /var/lib/apt/lists/*
-USER 1001:1001
-
-FROM slice AS thumbs-x11
-USER root
-RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libosmesa6 \
- && rm -rf /var/lib/apt/lists/*
+COPY --from=slicer /osmesa-glew.so /opt/osmesa-glew.so
 USER 1001:1001

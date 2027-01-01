@@ -1,4 +1,4 @@
-# Targets: `slice` slices only; `thumbs*` can also draw plate pictures.
+# Targets: `slice` slices only; `thumbs` can also draw plate pictures.
 FROM ubuntu:24.04 AS slicer
 RUN apt-get update && apt-get install -y --no-install-recommends squashfs-tools
 ADD --checksum=sha256:9b54233d2d9bea7f670a5a80db4b4c27c8368e9f07950832caf476ea811586d6 \
@@ -13,12 +13,6 @@ COPY --from=slicer /opt/orca-slicer /opt/slicer
 USER 1001:1001
 
 FROM slice AS thumbs
-USER root
-RUN apt-get update && apt-get install -y --no-install-recommends weston libgl1-mesa-dri \
- && rm -rf /var/lib/apt/lists/*
-USER 1001:1001
-
-FROM slice AS thumbs-x11
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri \
  && rm -rf /var/lib/apt/lists/*
