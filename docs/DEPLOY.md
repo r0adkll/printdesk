@@ -129,6 +129,17 @@ each printer's, such as `192.0.2.10`; nothing needs to be opened the other
 way. Give the printers fixed addresses, since a machine is kept by its
 address.
 
+While it runs, the server keeps one connection open to every machine, all the
+time (D108). It makes it again when it breaks, so a printer that is switched
+off shows up in the firewall's log as an attempt about once a minute. A rule
+that ends idle connections should allow at least a minute; the server sends
+something every 30 seconds. Printers allow only a few connections at once, and
+this takes one of them. Without `PRINTDESK_SECRET_KEY` nothing is connected to.
+
+The log says when a machine starts or stops being readable, and the name and
+file of each print a machine begins, with the print code found in it. Serial
+numbers and access codes are not logged.
+
 A machine's certificate is remembered when it is added. If the server later
 says "This is not the printer that was added", something else is at that
 address, or the printer has a new certificate. The access code was not sent.
@@ -143,6 +154,41 @@ machine's form shows the certificate's issuer and SHA-256, and "Add anyway"
 goes on with that one certificate after a second press. The machine is then
 marked "Issuer not verified". A new model's authority can be added to
 Printdesk: see `server/src/main/resources/bambu-ca/README.md`.
+
+## Behind a reverse proxy
+
+Clients hold a WebSocket open at `/api/v1/live` to hear of changes (see
+`LIVE.md`). A proxy in front of the server has to let it through:
+
+- Caddy's `reverse_proxy` does so without being told.
+- nginx needs HTTP/1.1 and two headers, and the host as the browser sent it:
+
+  ```
+  location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+  }
+  ```
+
+- The proxy must not end connections that are quiet for less than a minute.
+  The server pings every 20 seconds.
+- A browser may listen only from the server's own pages. They are known by
+  `PRINTDESK_PUBLIC_URL`, or by the `Host` header when the proxy passes it on.
+  If the web app works but never updates by itself, check those two.
+
+Everything else works without this; clients then only see changes when they
+read again. This has not been tried behind a real proxy yet. To try it:
+
+```
+curl -i --http1.1 -H "Authorization: Bearer <token>" -H "Connection: Upgrade" \
+  -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" \
+  -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" https://printdesk.example.com/api/v1/live
+```
+
+It should answer `101 Switching Protocols`.
 
 ## Probing a printer
 

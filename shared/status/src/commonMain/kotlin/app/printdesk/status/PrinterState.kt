@@ -24,12 +24,15 @@ data class PrinterState(
   val remainingMinutes: Int?,
   val layer: Int?,
   val totalLayers: Int?,
+  /** What the printer calls the print it has: as far as is known, the name of the file sent to it. */
   val jobName: String?,
   val nozzles: List<Nozzle>,
   val amsUnits: List<AmsUnit>,
   val externalSpools: List<Tray>,
   /** When the newest report behind this state arrived, by the clock of whoever received it. */
   val updatedAtEpochMillis: Long,
+  /** The file the printer says it prints from, which can be a path inside the file sent to it. */
+  val fileName: String? = null,
 )
 
 @Serializable

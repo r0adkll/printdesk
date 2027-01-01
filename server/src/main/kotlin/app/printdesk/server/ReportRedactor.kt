@@ -45,7 +45,8 @@ class ReportRedactor(private val target: PrinterTarget) {
 
   private fun withoutSerial(text: String) = text.replace(target.serial, PLACEHOLDER_SERIAL, ignoreCase = true)
 
-  private fun clean(text: String): String = withoutSerial(text)
+  /** Text on its own, such as a file name. */
+  fun clean(text: String): String = withoutSerial(text)
     .replace(target.accessCode, PLACEHOLDER_CODE)
     .replace(host, PLACEHOLDER_ADDRESS)
     .replace(IPV4, PLACEHOLDER_ADDRESS)

@@ -24,6 +24,7 @@ include(
   ":shared:threemf",
   ":shared:presets",
   ":shared:status",
+  ":shared:live",
   ":server",
   ":desktop:core",
   ":desktop:app",

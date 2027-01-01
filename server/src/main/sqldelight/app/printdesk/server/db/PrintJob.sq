@@ -103,6 +103,12 @@ LEFT JOIN machine ON machine.id = print_job_print.machine_id
 WHERE print_job_print.print_job_id = ?
 ORDER BY print_job_print.number;
 
+printByCode:
+SELECT id, print_job_id FROM print_job_print WHERE code = ?;
+
+printsSeenPrintingOn:
+SELECT id, print_job_id FROM print_job_print WHERE status = 'PRINTING' AND status_source = 'MACHINE' AND machine_id = ?;
+
 updatePrintJob:
 UPDATE print_job SET name = ?, note = ?, order_ref = ?, updated_at = ? WHERE id = ?;
 

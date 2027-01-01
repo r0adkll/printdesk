@@ -52,6 +52,16 @@ class PrinterStateMergerTest {
   }
 
   @Test
+  fun theFileIsKeptBesideTheNameOfThePrint() {
+    read(P1_FULL)
+    assertNull(merger.state?.fileName)
+
+    val state = read("""{"print":{"gcode_file":"/data/Metadata/plate_1.gcode","subtask_name":"Case PD-7K3F2A-3"}}""")
+
+    assertEquals("Case PD-7K3F2A-3" to "/data/Metadata/plate_1.gcode", state.jobName to state.fileName)
+  }
+
+  @Test
   fun laterMessagesChangeOnlyWhatTheyMention() {
     val before = read(P1_FULL, 1000)
 
