@@ -154,6 +154,9 @@ Only for a machine where sending prints over the local network is switched on
 (D116), the server also needs TCP port 990 and the high ports the printer opens
 for each file. See `docs/LAN-SENDING.md`, also for what that asks of the printer.
 
+Only for a machine whose camera is switched on (D121), the server also needs TCP
+port 6000 (P1 and A1 series) or 322 (the others). See `docs/CAMERAS.md`.
+
 While it runs, the server keeps one connection open to every machine, all the
 time (D108). It makes it again when it breaks, so a printer that is switched
 off shows up in the firewall's log as an attempt about once a minute. A rule
@@ -183,7 +186,7 @@ Printdesk: see `server/src/main/resources/bambu-ca/README.md`.
 ## Behind a reverse proxy
 
 Clients hold a WebSocket open at `/api/v1/live` to hear of changes (see
-`LIVE.md`). A proxy in front of the server has to let it through:
+`LIVE.md`), and for a camera being watched (D121). A proxy in front of the server has to let it through:
 
 - Caddy's `reverse_proxy` does so without being told.
 - nginx needs HTTP/1.1 and two headers, and the host as the browser sent it:

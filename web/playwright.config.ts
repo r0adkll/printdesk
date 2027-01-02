@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
 // End-to-end tests: a real server with the built web app, driven through a real browser.
-// Before running: `npm run build` here, then `./gradlew :server:installDist` at the repo root.
+// Before running: `npm run build` here, then `./gradlew :server:installDist :server:simulation` at the repo root.
 const port = Number(process.env.PRINTDESK_E2E_PORT ?? 18081);
 
 export default defineConfig({
@@ -18,7 +18,8 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   // The second server signs people in through a stand-in provider, for the live connection's tests.
-  webServer: [`${port}`, `${port + 1} --sign-in`].map((args) => ({
+  // The third does too, and has simulated machines with cameras.
+  webServer: [`${port}`, `${port + 1} --sign-in`, `${port + 2} --simulate`].map((args) => ({
     command: `node e2e/serve.mjs ${args}`,
     url: `http://localhost:${args.split(" ")[0]}/healthz`,
     reuseExistingServer: false,

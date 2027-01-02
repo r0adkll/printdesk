@@ -168,7 +168,7 @@ private suspend fun DefaultWebSocketServerSession.listen(hub: LiveHub) {
  * requests does not keep the answer from that page. So a page must be this server's own. Tokens are
  * not sent by browsers on their own, so those callers can come from anywhere.
  */
-private fun OwnPagesOnly(publicUrl: String) = createRouteScopedPlugin("OwnPagesOnly") {
+internal fun OwnPagesOnly(publicUrl: String) = createRouteScopedPlugin("OwnPagesOnly") {
   val own = originOf(publicUrl)
   on(AuthenticationChecked) { call ->
     val origin = call.request.headers[HttpHeaders.Origin]
@@ -208,7 +208,7 @@ object Notices {
     Rule("(?:PUT|DELETE) /projects/*/colorways/*") { (id) -> listOf(LiveMessage.ProjectChanged(id)) },
     Rule("POST /machines") { listOf(LiveMessage.MachinesChanged) },
     Rule("(?:PUT|DELETE) /machines/*") { listOf(LiveMessage.MachinesChanged) },
-    Rule("PUT /machines/*/lan-send") { listOf(LiveMessage.MachinesChanged) },
+    Rule("PUT /machines/*/(?:lan-send|camera)") { listOf(LiveMessage.MachinesChanged) },
     settings("POST /(?:printers|materials|colors|recipes|presets)"),
     settings("(?:PUT|DELETE) /(?:printers|materials|colors|recipes)/*"),
     settings("POST /catalog/lines/*/colors"),

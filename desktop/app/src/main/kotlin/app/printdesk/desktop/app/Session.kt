@@ -20,6 +20,7 @@ import app.printdesk.engine.SlicerEngines
 import app.printdesk.model.Material
 import app.printdesk.model.Project
 import app.printdesk.model.SlicerId
+import app.printdesk.live.CameraEvent
 import app.printdesk.live.LiveEvent
 import java.io.File
 import kotlin.coroutines.CoroutineContext
@@ -70,6 +71,8 @@ class Services(
   val liveFor: (Connection) -> Flow<LiveEvent> = { emptyFlow() },
   /** What shows notifications, or null where nothing can. Asked for once, off the window's thread. */
   notifier: () -> Notifier? = { null },
+  /** What a machine's camera shows, through the server, for as long as it is collected. */
+  val cameraFor: (Connection, machineId: String) -> Flow<CameraEvent> = { _, _ -> emptyFlow() },
   settingsFile: File = File(workRoot, "settings.json"),
 ) {
   val computer: String by lazy(computerName)
@@ -106,6 +109,7 @@ class Services(
     live.forget()
     jobs.forget()
     watch.forget()
+    cameras.forget()
   }
 
   /** One line for the status bar about the slicers, found once in the background. */
@@ -119,6 +123,9 @@ class Services(
 
   /** The machines, and what each last said. */
   val watch = MachineWatch(this)
+
+  /** What the machines' cameras show. */
+  val cameras = Cameras(this)
 
   /** What the server says as it happens. */
   val live = Live(this)

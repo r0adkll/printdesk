@@ -65,3 +65,17 @@ tasks.processResources {
 tasks.test {
   useJUnitPlatform()
 }
+
+// How `web/e2e/serve.mjs` starts the server with simulated machines and cameras, which is among the tests.
+abstract class ClasspathFile : DefaultTask() {
+  @get:Classpath abstract val classpath: ConfigurableFileCollection
+  @get:OutputFile abstract val file: RegularFileProperty
+
+  @TaskAction
+  fun write() = file.get().asFile.writeText(classpath.asPath)
+}
+
+tasks.register<ClasspathFile>("simulation") {
+  classpath.from(sourceSets.test.get().runtimeClasspath)
+  file.set(layout.buildDirectory.file("simulation/classpath.txt"))
+}

@@ -63,6 +63,7 @@ import app.printdesk.model.MachinePrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.Printer
+import app.printdesk.status.Camera
 import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineStatus
@@ -111,6 +112,11 @@ data object MachinesScreen : Screen {
     val sending: Map<String, LanSending> = emptyMap(),
     /** The machine for which that is being switched. */
     val switching: String? = null,
+    /** How each machine's camera stands, by its id, and the one that is being tried. Without one the server is too old to show it, or has not said yet. */
+    val cameras: Map<String, Camera> = emptyMap(),
+    val trying: String? = null,
+    /** For the cameras, which are looked through apart from everything else here. */
+    val services: Services? = null,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -156,6 +162,9 @@ data object MachinesScreen : Screen {
     data class OpenJob(val id: String) : Event
     /** Has the server send prints to a machine, or stop that. */
     data class SwitchSending(val machine: Machine, val on: Boolean) : Event
+    /** Has the server show a machine's camera, or stop that. */
+    data class SwitchCamera(val machine: Machine, val on: Boolean) : Event
+    data class TryCamera(val machine: Machine) : Event
 
     // Neither is a data class, so that the access code cannot end up in a log through toString.
     class Test(val machine: TestMachine) : Event
@@ -184,6 +193,8 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
     var testing by remember { mutableStateOf<Job?>(null) }
     var sending by remember { mutableStateOf(emptyMap<String, LanSending>()) }
     var switching by remember { mutableStateOf<String?>(null) }
+    var cameras by remember { mutableStateOf(emptyMap<String, Camera>()) }
+    var trying by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     suspend fun list() {
@@ -261,8 +272,10 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
       while (view == MachinesScreen.View.Setup) {
         for (machine in found?.machines?.takeIf { it.statusUnavailable == null }?.machines.orEmpty()) {
           try {
-            val now = withContext(services.io) { session.machines.lanSending(machine.id) } ?: continue
-            if (switching != machine.id) sending = sending + (machine.id to now)
+            val now = withContext(services.io) { session.machines.lanSending(machine.id) }
+            if (now != null && switching != machine.id) sending = sending + (machine.id to now)
+            val camera = withContext(services.io) { session.machines.camera(machine.id) }
+            if (camera != null && switching != machine.id) cameras = cameras + (machine.id to camera)
           } catch (e: CancellationException) {
             throw e
           } catch (_: Exception) {
@@ -328,6 +341,9 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
       workKnown = services.jobs.loaded,
       sending = sending,
       switching = switching,
+      cameras = cameras,
+      trying = trying,
+      services = services,
     ) { event ->
       when (event) {
         is MachinesScreen.Event.Refresh -> read(event.id)
@@ -358,6 +374,30 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
               error = "Sending from the server was not switched for ${event.machine.name}: ${e.message ?: "the server did not answer"}"
             } finally {
               switching = null
+            }
+          }
+        }
+        is MachinesScreen.Event.SwitchCamera, is MachinesScreen.Event.TryCamera -> if (switching == null) {
+          val (machine, on) = if (event is MachinesScreen.Event.SwitchCamera) event.machine to event.on else (event as MachinesScreen.Event.TryCamera).machine to null
+          switching = machine.id
+          if (on == null) trying = machine.id
+          error = null
+          result = null
+          scope.launch {
+            try {
+              cameras = cameras + (machine.id to withContext(services.io) { if (on == null) session.machines.testCamera(machine.id) else session.machines.switchCamera(machine.id, on) })
+              services.cameras.forget()
+              if (on != null) {
+                list()
+                services.watch.list()
+              }
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Exception) {
+              error = "The camera of ${machine.name} was not ${if (on == null) "tried" else "switched"}: ${e.message ?: "the server did not answer"}"
+            } finally {
+              switching = null
+              trying = null
             }
           }
         }
@@ -425,6 +465,9 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
     }
   }
 }
+
+/** The print a machine is at, when it is one of Printdesk's that is still under way. */
+internal fun Services.runningOn(machine: Machine, status: MachineStatus?): MachinesScreen.Print? = workOf(machine, status, jobs.active, emptyList()).running
 
 private fun workOf(machine: Machine, status: MachineStatus?, active: List<PrintJob>, ended: List<MachinePrint>): MachinesScreen.Work {
   fun PrintJob.named(print: JobPrint) = MachinesScreen.Print(id, name, projectName, nameOf(print), print)
@@ -519,6 +562,12 @@ private fun MachineRow(machine: Machine, state: MachinesScreen.State) {
     if (confirming) Text("Its access code is forgotten with it.", style = Type.muted)
     if (!readable) return@Column
     state.sending[machine.id]?.let { SendSwitch(machine, it, state.switching != null) { on -> state.eventSink(MachinesScreen.Event.SwitchSending(machine, on)) } }
+    state.cameras[machine.id]?.let { camera ->
+      CameraSwitch(
+        machine, camera, state.switching != null, state.trying == machine.id, System.currentTimeMillis(),
+        onSwitch = { on -> state.eventSink(MachinesScreen.Event.SwitchCamera(machine, on)) }, onTry = { state.eventSink(MachinesScreen.Event.TryCamera(machine)) },
+      )
+    }
     val problem = reading?.failure ?: status?.problem?.message
     when {
       problem != null -> Notice(listOf(problem), Tone.Warning)

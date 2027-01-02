@@ -1,5 +1,11 @@
 package app.printdesk.desktop.app
 
+import kotlinx.coroutines.flow.onCompletion
+import app.printdesk.desktop.CameraPicture
+import app.printdesk.live.CameraEvent
+import app.printdesk.status.CameraState
+import app.printdesk.status.CameraKind
+import app.printdesk.status.Camera
 import androidx.compose.ui.test.hasClickAction
 import app.printdesk.model.LanSendProgress
 import app.printdesk.model.LanSendStage
@@ -499,6 +505,27 @@ class AppTest {
       kept = kept.orEmpty().map { if (it.id == id) it.copy(lanSend = on) else it }.toMutableList()
       return lanSending(id)!!
     }
+    // Cameras (D121)
+    /** How each machine's camera stands. A machine without one is as with a server too old to show any. */
+    val cameras = java.util.concurrent.ConcurrentHashMap<String, Camera>()
+    val cameraSwitched = CopyOnWriteArrayList<Pair<String, Boolean>>()
+    val cameraTried = CopyOnWriteArrayList<String>()
+    val stillsAsked = CopyOnWriteArrayList<String>()
+    var still: (String) -> CameraPicture = { CameraPicture(null, null, "The camera's connection broke.") }
+    /** What trying a camera finds. */
+    var cameraFinds: (Camera) -> Camera = { it.copy(state = CameraState.READY, lastTriedAtEpochMillis = System.currentTimeMillis(), pictureAtEpochMillis = System.currentTimeMillis()) }
+    override fun camera(id: String) = cameras[id]
+    override fun switchCamera(id: String, on: Boolean): Camera {
+      cameraSwitched += id to on
+      kept = kept.orEmpty().map { if (it.id == id) it.copy(camera = on) else it }.toMutableList()
+      return cameras.getValue(id).copy(enabled = on, state = if (on) CameraState.READY else CameraState.OFF, offSinceMachineChanged = false).also { cameras[id] = it }
+    }
+    override fun testCamera(id: String): Camera {
+      cameraTried += id
+      return cameraFinds(cameras.getValue(id)).also { cameras[id] = it }
+    }
+    override fun cameraStill(id: String) = still(id).also { stillsAsked += id }
+
     /** What the sliced file of a print says it needs, and what the machine it is for has loaded. */
     var needed = listOf(PrintFilament(1, NeededFilament("PLA", "#161616")), PrintFilament(2, NeededFilament("PLA", "#C9A24A")))
     var loaded: () -> PrinterState = { resting }
@@ -686,7 +713,7 @@ class AppTest {
     materials: FakeMaterials = FakeMaterials(presets), warnings: List<String> = emptyList(), vault: TokenVault = FakeVault(),
     // Inline, so a screen has settled by the time the test looks at it.
     io: CoroutineContext = Dispatchers.Unconfined, computer: String = "Bench Mac",
-    live: FakeLive? = null, notifier: Notifier? = null,
+    live: FakeLive? = null, notifier: Notifier? = null, feed: FakeFeed? = null,
   ) = Services(
     apiFor = { server.also { s -> s.token = it.token } },
     presetsFor = { presets },
@@ -707,7 +734,15 @@ class AppTest {
     computerName = { computer },
     liveFor = { live?.also { l -> l.listeners++ }?.events?.receiveAsFlow() ?: emptyFlow() },
     notifier = { notifier },
+    cameraFor = { _, machine -> feed?.also { it.watched += machine }?.events?.receiveAsFlow()?.onCompletion { feed.left++ } ?: emptyFlow() },
   )
+
+  /** Stands in for the connection to a camera. */
+  private class FakeFeed {
+    val events = Channel<CameraEvent>(Channel.UNLIMITED)
+    val watched = CopyOnWriteArrayList<String>()
+    var left = 0
+  }
 
   /** Stands in for the server's live connection: what a test says is what the app hears. */
   private class FakeLive {
@@ -3622,8 +3657,8 @@ class AppTest {
   private fun told(id: String, state: PrinterState?, problem: StatusProblem? = null, code: String? = null, heard: Long? = null) =
     LiveMessage.MachineStatusChanged(MachineStatus(id, id, System.currentTimeMillis(), state, problem, code, heard))
 
-  private fun ComposeUiTest.openShop(server: FakeServer, live: FakeLive) {
-    val services = services(server, presets = printers(), live = live)
+  private fun ComposeUiTest.openShop(server: FakeServer, live: FakeLive, feed: FakeFeed? = null) {
+    val services = services(server, presets = printers(), live = live, feed = feed)
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
     hear(live) { connect() }
@@ -3947,6 +3982,130 @@ class AppTest {
     mainClock.advanceTimeBy(2_100)
     waitForIdle()
     onNodeWithText("Uploading to Magpie · 61%").assertExists()
+  }
+
+  // Cameras (D121)
+
+  private fun standing(id: String, kind: CameraKind = CameraKind.FRAMES, state: CameraState = CameraState.OFF, message: String = "") = Camera(
+    id, state != CameraState.OFF, kind, state, message,
+    if (kind == CameraKind.FRAMES) "The server must be able to reach this printer on TCP port 6000." else "On the printer's screen, switch on LAN Mode Liveview under Settings. The server must be able to reach this printer on TCP port 322.",
+  )
+
+  /** The shop, where Heron's and Magpie's cameras may be looked through. */
+  private fun watchedShop() = shop().apply {
+    kept = kept.orEmpty().map { if (it.id == "m3") it else it.copy(camera = true) }.toMutableList()
+    still = { if (it == "m1") CameraPicture(DrawnScene.jpeg(12), System.currentTimeMillis(), null) else CameraPicture(null, null, "The printer ended the camera's connection. Another program may be watching, such as Bambu Studio.") }
+  }
+
+  private fun ComposeUiTest.hear(feed: FakeFeed, vararg events: CameraEvent) {
+    events.forEach { feed.events.trySend(it) }
+    waitForIdle()
+  }
+
+  @Test
+  fun `a camera is switched on under Setup, which says what it takes and how the last try went`() = runDesktopComposeUiTest(1280, 1100) {
+    val server = shop().apply {
+      cameras["m1"] = standing("m1")
+      cameras["m2"] = standing("m2", state = CameraState.REFUSED, message = "The printer refused the access code.").copy(lastTriedAtEpochMillis = System.currentTimeMillis())
+      cameras["m3"] = standing("m3", CameraKind.VIDEO)
+    }
+    val live = FakeLive()
+    openShop(server, live)
+    hear(live) { for (id in listOf("m1", "m2", "m3")) say(told(id, resting)) }
+    onNodeWithContentDescription("Watch Heron").assertDoesNotExist()
+    openSetup()
+    onNodeWithContentDescription("Camera of Heron").assertIsOff()
+    onNodeWithText("records nothing. The server must be able to reach this printer on TCP port 6000.", substring = true).assertExists()
+    onNodeWithText("LAN Mode Liveview", substring = true).assertExists()
+    onNodeWithText("Access code refused").assertExists()
+    onNodeWithContentDescription("Try the camera of Heron").assertDoesNotExist()
+    press("Camera of Heron")
+    assertEquals(listOf("m1" to true), server.cameraSwitched)
+    onNodeWithContentDescription("Camera of Heron").assertIsOn()
+    onNodeWithText("Not tried yet").assertExists()
+    press("Try the camera of Heron")
+    assertEquals(listOf("m1"), server.cameraTried)
+    onNodeWithText("Works").assertExists()
+    shot("60-camera-setup")
+    press("Camera of Heron")
+    onNodeWithContentDescription("Camera of Heron").assertIsOff()
+  }
+
+  @Test
+  fun `a machine's card has a still, which opens a live view with the print below it`() = runDesktopComposeUiTest(1280, 900) {
+    val server = watchedShop()
+    val live = FakeLive()
+    val feed = FakeFeed()
+    openShop(server, live, feed)
+    hear(live) { say(told("m1", atPrint, code = "PD-TEST1-1")); say(told("m2", resting)); say(told("m3", resting)) }
+    onNodeWithContentDescription("What the camera of Heron saw").assertExists()
+    onNodeWithText("Picture taken", substring = true).assertExists()
+    onNodeWithText("Another program may be watching", substring = true).assertExists()
+    onNodeWithContentDescription("Watch Wren").assertDoesNotExist()
+    shot("61-camera-cards")
+    assertEquals(setOf("m1", "m2"), server.stillsAsked.toSet())
+    assertEquals(0, feed.watched.size, "a card alone watches nothing")
+
+    press("Watch Heron")
+    onNodeWithText("Connecting to the camera…").assertExists()
+    hear(feed, CameraEvent.Said(standing("m1", state = CameraState.LIVE)), CameraEvent.Part(DrawnScene.jpeg(21)))
+    onNodeWithContentDescription("What the camera of Heron sees").assertExists()
+    onNodeWithText("Slow feed, about 1 frame a second").assertExists()
+    onNodeWithText("Connecting to the camera…").assertDoesNotExist()
+    onAllNodes(androidx.compose.ui.test.hasContentDescription("Open job Gift set")).assertCountEquals(2)
+    onAllNodes(androidx.compose.ui.test.hasText("1h 12m left", substring = true)).assertCountEquals(2)
+    shot("62-camera-live-frames")
+    // What is no picture is passed over.
+    hear(feed, CameraEvent.Part(byteArrayOf(1, 2, 3)))
+    onNodeWithContentDescription("What the camera of Heron sees").assertExists()
+    hear(feed, CameraEvent.Cut)
+    onNodeWithText("Lost the connection to the server").assertExists()
+    onNodeWithText("Close").performClick()
+    waitForIdle()
+    assertEquals(1, feed.left, "closing it ends the watching")
+  }
+
+  @Test
+  fun `what keeps a camera from showing is said, and tried again only when asked`() = runDesktopComposeUiTest(1280, 900) {
+    val server = watchedShop().apply { cameras["m2"] = standing("m2", state = CameraState.REFUSED) }
+    val live = FakeLive()
+    val feed = FakeFeed()
+    openShop(server, live, feed)
+    press("Watch Magpie")
+    hear(feed, CameraEvent.Said(standing("m2", state = CameraState.REFUSED, message = "The printer ended the camera's connection right after the sign-in, most likely because the access code is wrong.")))
+    onNodeWithText("Access code refused").assertExists()
+    shot("63-camera-refused")
+    assertEquals(0, server.cameraTried.size)
+    onNodeWithText("Try again").performClick()
+    waitForIdle()
+    assertEquals(listOf("m2"), server.cameraTried)
+    assertEquals(listOf("m2", "m2"), feed.watched)
+    hear(feed, CameraEvent.Said(standing("m2", CameraKind.VIDEO, CameraState.OFF_ON_PRINTER, "The printer says its camera is off for the local network.")))
+    onNodeWithText("Camera off on the printer").assertExists()
+    onNodeWithText("LAN Mode Liveview", substring = true).assertExists()
+    hear(feed, CameraEvent.Said(standing("m2", state = CameraState.PAUSED, message = "Paused after 1h.")))
+    onNodeWithText("Keep watching").performClick()
+    waitForIdle()
+    assertEquals(listOf("m2"), server.cameraTried, "a pause is no trouble to try again")
+    assertEquals(3, feed.watched.size)
+  }
+
+  @Test
+  fun `a job's printing row opens its machine's camera`() = runDesktopComposeUiTest(1440, 900) {
+    val server = watchedShop()
+    val live = FakeLive()
+    val feed = FakeFeed()
+    openShop(server, live, feed)
+    hear(live) { say(told("m1", atPrint, code = "PD-TEST1-1")); say(told("m2", resting)); say(told("m3", resting)) }
+    press("Jobs")
+    press("Open job Gift set")
+    shot("64-camera-job-row")
+    onAllNodesWithTextCompat("Watch").assertCountEquals(1)
+    onNodeWithText("Watch").performClick()
+    waitForIdle()
+    assertEquals(listOf("m1"), feed.watched)
+    hear(feed, CameraEvent.Said(standing("m1", state = CameraState.LIVE)), CameraEvent.Part(DrawnScene.jpeg(21)))
+    onNodeWithContentDescription("What the camera of Heron sees").assertExists()
   }
 
   // The live connection (D110)

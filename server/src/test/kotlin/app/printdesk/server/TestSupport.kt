@@ -2,6 +2,7 @@ package app.printdesk.server
 
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.model.SaveSlicing
+import app.printdesk.status.CameraKind
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.plugins.defaultRequest
@@ -35,6 +36,11 @@ object NoPrinterFiles : PrinterFiles {
   override suspend fun delete(target: PrinterTarget, name: String) = error("this test has no printers")
 }
 
+/** Fails whoever looks. */
+object NoCameras : CameraSource {
+  override suspend fun watch(target: PrinterTarget, kind: CameraKind, seen: (CameraPart) -> Unit) = error("this test has no cameras")
+}
+
 /** A watch in a hurry. */
 val QUICK = WatchTiming(
   fullWithin = 700.milliseconds, retryFirst = 50.milliseconds, retryAtMost = 200.milliseconds, retryRefused = 200.milliseconds,
@@ -60,10 +66,14 @@ fun withServer(
   /** Left out, sending a file to a printer fails the test. */
   printerFiles: PrinterFiles = NoPrinterFiles,
   lanTiming: LanTiming = LanTiming(),
+  /** Left out, looking through a camera fails. */
+  cameras: CameraSource = NoCameras,
+  cameraTiming: CameraTiming = CameraTiming(),
+  cameraLimits: CameraLimits = CameraLimits(),
   block: suspend TestServer.() -> Unit,
 ) {
   val dir = Files.createTempDirectory("printdesk-test").toFile()
-  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers, watch ?: WatchTiming(), live, slicers, printerFiles, lanTiming)
+  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers, watch ?: WatchTiming(), live, slicers, printerFiles, lanTiming, cameras, cameraTiming, cameraLimits)
   val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   try {
     if (watch != null) graph.machines.startWatching()

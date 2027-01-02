@@ -256,6 +256,9 @@ printer, shipped disabled.
   Mode and verify the LAN driver on hardware [D21], by the steps in
   `docs/LAN-SENDING.md`.
 - Done: the switch and "Send from server" in the web and desktop apps [D118].
+- Done: cameras that send pictures (P1 and A1 series) are shown in both apps
+  through the server, where switched on [D121]. Tried with simulated cameras
+  only; the trial is in `docs/CAMERAS.md`.
 
 ## Slicers
 

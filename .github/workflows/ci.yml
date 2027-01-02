@@ -101,7 +101,7 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
-      - run: ./gradlew --no-daemon --console=plain :server:installDist
+      - run: ./gradlew --no-daemon --console=plain :server:installDist :server:simulation
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - run: npm run e2e

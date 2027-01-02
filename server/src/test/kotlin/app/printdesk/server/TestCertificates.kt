@@ -48,6 +48,7 @@ object TestCertificates {
     Runtime.getRuntime().addShutdownHook(Thread { folder.deleteRecursively() })
   }
   private val contexts = ConcurrentHashMap<String, SSLContext>()
+  private val fingerprints = ConcurrentHashMap<String, String>()
   private val pemIdentities = ConcurrentHashMap<String, Identity>()
 
   /** A key, and its certificate followed by those of its issuers. */
@@ -77,6 +78,7 @@ object TestCertificates {
       Issued.BY_ANOTHER_PRINTER -> anotherPrinter
     }
     val printer = identity(name, subject, issuer = issuer, start = if (issued == Issued.BY_ROOT_LONG_AGO) "-60d" else "-1d")
+    fingerprints[name] = printer.chain.first().sha256()
     val sent = when (issued) {
       Issued.BY_ROOT, Issued.BY_ROOT_LONG_AGO, Issued.BY_DEVICE_CA_NOT_SENT, Issued.BY_ITSELF -> 1
       else -> 2
@@ -88,6 +90,12 @@ object TestCertificates {
     }
     val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, password) }
     SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+  }
+
+  /** The SHA-256 of what [tls] shows, as a machine has it saved. */
+  fun fingerprint(serial: String, certificate: String = "first", issued: Issued = Issued.BY_ROOT): String {
+    tls(serial, certificate, issued)
+    return fingerprints.getValue("$serial-$certificate-$issued")
   }
 
   /** The key and certificate of a printer named [serial], for a server that reads them from a file. */

@@ -47,6 +47,7 @@ export type SaveMachine = Schemas["SaveMachine"];
 export type TestMachine = Schemas["TestMachine"];
 export type MachineTest = Schemas["MachineTest"];
 export type MachineStatus = Schemas["MachineStatus"];
+export type Camera = Schemas["Camera"];
 export type LanSending = Schemas["LanSending"];
 export type LanSendPlan = Schemas["LanSendPlan"];
 export type PlannedFilament = Schemas["PlannedFilament"];
@@ -194,6 +195,14 @@ export const api = {
   endedPrints: () => json<MachinePrint[]>("GET", `${v1}/machines/ended-prints`),
   machineStatus: (id: string) => json<MachineStatus>("GET", `${v1}/machines/${id}/status`),
   /** Whether the server sends prints straight to a machine, and whether the machine would take them. */
+  camera: (id: string) => json<Camera>("GET", `${v1}/machines/${id}/camera`),
+  switchCamera: (id: string, enabled: boolean) => json<Camera>("PUT", `${v1}/machines/${id}/camera`, { enabled }),
+  /** Has the server connect to the camera once, also where the printer had refused it. */
+  testCamera: (id: string) => json<Camera>("POST", `${v1}/machines/${id}/camera/test`),
+  cameraStill: async (id: string) => {
+    const response = await send("GET", `${v1}/machines/${id}/camera/still`);
+    return { picture: await response.blob(), takenAt: Number(response.headers.get("Printdesk-Taken-At")) };
+  },
   lanSending: (id: string) => json<LanSending>("GET", `${v1}/machines/${id}/lan-send`),
   switchLanSending: (id: string, enabled: boolean) => json<LanSending>("PUT", `${v1}/machines/${id}/lan-send`, { enabled }),
   presets: () => json<Preset[]>("GET", `${v1}/presets`),

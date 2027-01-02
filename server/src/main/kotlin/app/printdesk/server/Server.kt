@@ -180,6 +180,10 @@ class ServerGraph(
   /** Puts files on printers (D116); tests pass one that leads to a fake printer. */
   printerFiles: PrinterFiles = FtpsPrinterFiles(),
   lanTiming: LanTiming = LanTiming(),
+  /** Looks through printers' cameras (D121); tests pass one that leads to fake cameras. */
+  cameraSource: CameraSource = PrinterCameras(),
+  cameraTiming: CameraTiming = CameraTiming(),
+  cameraLimits: CameraLimits = CameraLimits(),
 ) {
   private val driver = openDatabase(File(config.dataDir, "db/printdesk.db"))
   private val ownedHttp = if (http == null && config.oidc != null) HttpClient(CIO) else null
@@ -212,7 +216,8 @@ class ServerGraph(
     changed = { live.publish(LiveMessage.MachineStatusChanged(it)) },
     reported = PrintFollower(printJobs, db, clock)::reported,
   ).also { live.machineStatuses = it::statuses }
-  val machines = Machines(db, clock, printerStatus, config.secrets, watch)
+  val cameras = Cameras(background, db, watch, config.secrets, cameraSource, clock, cameraTiming, cameraLimits)
+  val machines = Machines(db, clock, printerStatus, config.secrets, watch).also { it.changed = cameras::machinesChanged }
   val lanSends = LanSends(background, db, printJobs, slicedFiles, watch, config.secrets, printerFiles, clock, lanTiming) { job, project -> live.publish(LiveMessage.JobChanged(job, project)) }
     .also { printJobs.sending = it::progressOf }
 
@@ -261,6 +266,7 @@ class ServerGraph(
   fun close() {
     // Before the database goes, since what the machines say is written to it.
     runBlocking {
+      withTimeoutOrNull(5.seconds) { cameras.stop() }
       withTimeoutOrNull(5.seconds) { watch.stop() }
       withTimeoutOrNull(5.seconds) { slicing.stop() }
     }
@@ -452,6 +458,7 @@ fun Application.printdesk(graph: ServerGraph) {
           if (!call.requireSession()) return@delete
           if (graph.tokens.revoke(call.parameters["id"].orEmpty())) {
             graph.live.tokenRevoked(call.parameters["id"].orEmpty())
+            graph.cameras.tokenRevoked(call.parameters["id"].orEmpty())
             call.respond(HttpStatusCode.NoContent)
           } else {
             call.respond(HttpStatusCode.NotFound, ApiError("no such live token"))
@@ -597,6 +604,8 @@ fun Application.printdesk(graph: ServerGraph) {
 
         get("/machines/{id}/lan-send") { call.respondLanSending(graph.lanSends.sending(call.parameters["id"].orEmpty())) }
         put("/machines/{id}/lan-send") { call.respondLanSending(graph.lanSends.switch(call.parameters["id"].orEmpty(), call.receive<SaveLanSending>().enabled)) }
+
+        cameras(graph.cameras, graph.config.publicUrl)
 
         get("/materials") { call.respond(graph.settings.materials()) }
         post("/materials") { call.respond(HttpStatusCode.Created, graph.settings.saveMaterial(null, call.receive<SaveMaterial>())!!) }

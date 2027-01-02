@@ -127,6 +127,9 @@ class MachineWatch(private val services: Services) {
   /** Whether the server may send prints straight to a machine (D116). */
   fun takesFromServer(machineId: String?): Boolean = machines?.machines?.firstOrNull { it.id == machineId }?.lanSend == true
 
+  /** The machine, when its camera may be looked through (D121). */
+  fun withCamera(machineId: String?): Machine? = machines?.machines?.firstOrNull { it.id == machineId && it.camera }
+
   /** Null when it is not known which machines there are. */
   fun of(printerId: String): List<Machine>? = machines?.machines?.filter { it.printerId == printerId }
 

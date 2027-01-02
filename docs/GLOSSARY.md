@@ -45,6 +45,10 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
 - **Machine**: one physical printer on the network, whose status can be read.
   It is one of a printer; several machines can share one. Not to be confused
   with a *machine preset*, the slicer's name for a printer's settings.
+- **Camera**: what a machine's own camera shows, passed on by the server while
+  someone watches, where that is switched on. **Slow feed**: one picture after
+  another, about one a second. **Still**: the newest picture, as shown on a
+  machine's card (D121).
 - **Up next**: the prints of a machine that are ready to send, or sent and not
   started yet. Printdesk keeps no queue; it only shows them (D117).
 - **Offline, needs setup, needs attention**: a machine that cannot be reached; one

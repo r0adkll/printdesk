@@ -39,6 +39,12 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   saved [D96]; the watch steps aside for it. On first contact
   the printer's certificate must come from a bundled Bambu Lab authority
   (`PrinterAuthorities`), or be accepted by its fingerprint [D101].
+- **Cameras** [D121]: `CameraSource.watch(target, kind) -> pieces, and why it
+  ended` is one connection to one camera; `PrinterCameras` is the real one, and
+  the tests lead it to fake cameras. `Cameras` decides when there is a
+  connection, and has one for each machine that is watched, for all its
+  viewers. It takes only the access code's standing from `MachineWatch`, and
+  nothing waits for it.
 - **Live connection** [D108]: `LiveHub` tells every listener what changed and
   never waits for one. `PrintJobs` tells of jobs; `Notices` lists what every
   other changing route tells. `PrintFollower` moves prints along by what the

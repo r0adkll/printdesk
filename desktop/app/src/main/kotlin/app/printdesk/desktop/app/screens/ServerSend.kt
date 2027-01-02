@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.printdesk.desktop.app.Divider
 import app.printdesk.desktop.app.Services
 import app.printdesk.desktop.app.ui.Button
@@ -114,10 +115,11 @@ private fun Readiness(sending: LanSending) {
 }
 
 @Composable
-private fun Panel(title: String, width: Int, onClose: () -> Unit, buttons: @Composable RowScope.() -> Unit, content: @Composable () -> Unit) {
-  Dialog(onDismissRequest = onClose) {
+internal fun Panel(title: String, width: Int, onClose: () -> Unit, tallest: Int = 600, buttons: @Composable RowScope.() -> Unit, content: @Composable () -> Unit) {
+  // By itself a dialog is never wider than 580.
+  Dialog(onDismissRequest = onClose, DialogProperties(usePlatformDefaultWidth = width <= 620)) {
     val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.width(width.dp).heightIn(max = 600.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
+    Column(Modifier.width(width.dp).heightIn(max = tallest.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
       Text(title, Modifier.padding(horizontal = Space.l, vertical = Space.m), style = Type.heading, maxLines = 1)
       Divider()
       Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) { content() }

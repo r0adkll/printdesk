@@ -87,12 +87,19 @@ class MigrationTest {
 
   /** What there was before the server could send a print to a machine. */
   private fun Statement.backToNoLanSending() {
+    backToNoCameras()
     executeUpdate("DROP TABLE machine_end")
     executeUpdate("ALTER TABLE print_job_print DROP COLUMN adjustments_json")
     executeUpdate("ALTER TABLE print_job_print DROP COLUMN sent_over_lan")
     executeUpdate("ALTER TABLE machine DROP COLUMN lan_send_ended")
     executeUpdate("ALTER TABLE machine DROP COLUMN lan_send")
     executeUpdate("DROP TABLE lan_start")
+  }
+
+  /** What there was before the server could show a machine's camera. */
+  private fun Statement.backToNoCameras() {
+    executeUpdate("ALTER TABLE machine DROP COLUMN camera_ended")
+    executeUpdate("ALTER TABLE machine DROP COLUMN camera")
   }
 
   /** The tables of jobs, which every database older than them lacks. */
@@ -440,6 +447,7 @@ class MigrationTest {
       DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
         connection.createStatement().use {
           it.executeUpdate("INSERT INTO sliced_file (fingerprint, size_bytes, md5, created_at, record_json) VALUES ('${made[0].fingerprint}', 1, 'm', 0, '{\"job\":{\"adjustments\":[{\"id\":\"route-layer-starts\",\"outcome\":\"APPLIED\"}]}}')")
+          it.backToNoCameras()
           it.executeUpdate("ALTER TABLE print_job_print DROP COLUMN adjustments_json")
           it.executeUpdate("PRAGMA user_version = 13")
         }
@@ -448,6 +456,31 @@ class MigrationTest {
       val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
       try {
         assertEquals(listOf(listOf(PackageAdjustment("route-layer-starts", AdjustmentOutcome.APPLIED)), null), upgraded.printJobs.get(job.id)!!.prints.map { it.slice!!.adjustments })
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `no machine from before cameras has its camera switched on`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+      before.db.machineQueries.insertMachine("left", "Left", p1s.id, "192.0.2.10", TEST_SERIAL, "", "", TEST_NOW, null)
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.backToNoCameras()
+          it.executeUpdate("PRAGMA user_version = 14")
+        }
+      }
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        assertEquals(listOf(false), upgraded.machines.list().machines.map { it.camera })
       } finally {
         upgraded.close()
       }

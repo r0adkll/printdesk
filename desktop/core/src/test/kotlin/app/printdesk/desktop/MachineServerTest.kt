@@ -1,5 +1,6 @@
 package app.printdesk.desktop
 
+import app.printdesk.status.CameraKind
 import app.printdesk.status.SaveMachine
 import app.printdesk.status.StatusProblem
 import com.sun.net.httpserver.HttpServer
@@ -77,5 +78,24 @@ class MachineServerTest {
     answer = ""
     api.deleteMachine("m1")
     assertEquals("DELETE /api/v1/machines/m1", asked.last().first)
+  }
+
+  @Test
+  fun `a camera is asked for, switched and tried, and a picture or why there is none comes back`() {
+    answer = """{"machineId":"m1","enabled":true,"kind":"FRAMES","state":"READY","message":"Ready.","needs":"Port 6000."}"""
+    assertEquals(CameraKind.FRAMES, api.camera("m1")?.kind)
+    api.switchCamera("m1", true)
+    api.testCamera("m1")
+    assertEquals(listOf("GET /api/v1/machines/m1/camera", "PUT /api/v1/machines/m1/camera", "POST /api/v1/machines/m1/camera/test"), asked.map { it.first })
+    assertEquals("""{"enabled":true}""", asked[1].second)
+    answer = "a picture"
+    assertEquals("a picture", api.cameraStill("m1").bytes?.decodeToString())
+    status = 409
+    answer = """{"error":"The camera is switched off in Printdesk."}"""
+    assertEquals("The camera is switched off in Printdesk.", api.cameraStill("m1").why)
+    // A server from before cameras.
+    status = 404
+    assertNull(api.camera("m1"))
+    assertFailsWith<ServerRefusal> { api.cameraStill("m1") }
   }
 }

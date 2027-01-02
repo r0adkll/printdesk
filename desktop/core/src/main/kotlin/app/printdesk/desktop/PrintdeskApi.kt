@@ -52,12 +52,14 @@ import app.printdesk.model.Project
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import app.printdesk.status.LanSendPlan
+import app.printdesk.status.Camera
 import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineNotRead
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.MachineTest
 import app.printdesk.status.Machines
+import app.printdesk.status.SaveCamera
 import app.printdesk.status.SaveLanSending
 import app.printdesk.status.SaveMachine
 import app.printdesk.status.SendOverLan
@@ -151,6 +153,21 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
     if (e.status == 404) null else throw e
   }
   override fun switchLanSending(id: String, on: Boolean) = send("/machines/$id/lan-send", SaveLanSending.serializer(), SaveLanSending(on), LanSending.serializer(), put = true)
+
+  override fun camera(id: String): Camera? = try {
+    get("/machines/$id/camera", Camera.serializer())
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) null else throw e
+  }
+  override fun switchCamera(id: String, on: Boolean) = send("/machines/$id/camera", SaveCamera.serializer(), SaveCamera(on), Camera.serializer(), put = true)
+  override fun testCamera(id: String): Camera =
+    json.decodeFromString(Camera.serializer(), send(request("/machines/$id/camera/test").POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()))
+  override fun cameraStill(id: String): CameraPicture {
+    val response = http.send(request("/machines/$id/camera/still").GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+    if (response.statusCode() == 200) return CameraPicture(response.body(), response.headers().firstValue("Printdesk-Taken-At").orElse(null)?.toLongOrNull(), null)
+    val why = refusal(response.statusCode(), response.body().decodeToString())
+    if (response.statusCode() == 409) return CameraPicture(null, null, why.message) else throw why
+  }
 
   /** Null when the 502 is not the server's own, such as one from a proxy in front of it. */
   private fun notRead(refusal: ServerRefusal): MachineUnread? = try {
@@ -304,12 +321,15 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   private fun <T> send(request: HttpRequest, handler: HttpResponse.BodyHandler<T>): T {
     val response = http.send(request, handler)
     if (response.statusCode() in 200..299) return response.body()
-    val body = response.body().let { if (it is ByteArray) it.decodeToString() else it.toString() }
+    throw refusal(response.statusCode(), response.body().let { if (it is ByteArray) it.decodeToString() else it.toString() })
+  }
+
+  private fun refusal(status: Int, body: String): ServerRefusal {
     val said = try {
       json.decodeFromString(ApiError.serializer(), body).error
     } catch (e: Exception) {
-      "the server answered ${response.statusCode()}"
+      "the server answered $status"
     }
-    throw ServerRefusal(response.statusCode(), if (response.statusCode() == 401) "the server did not accept the token" else said, body)
+    return ServerRefusal(status, if (status == 401) "the server did not accept the token" else said, body)
   }
 }

@@ -104,6 +104,9 @@ class MachineWatch(
   /** The connection there is to a machine right now, for sending it a print (D116); null without one, or before its full state is in. */
   fun link(machineId: String): MachineLink? = watched[machineId]?.link()
 
+  /** Why a machine cannot be read right now, or null when it can or has not been tried. */
+  fun problem(machineId: String): StatusProblem? = watched[machineId]?.problem
+
   /** Does [read], which connects to the printer with that serial itself, while the watch lets go of it. */
   suspend fun <T> steppingAside(serial: String, read: suspend () -> T): T =
     withoutWatching(serial) { connection(serial).withLock { read() } }
@@ -150,6 +153,8 @@ class MachineWatch(
     }
 
     fun stop() = job.cancel()
+
+    val problem get() = latest.value?.problem
 
     fun link(): MachineLink? = MachineLink(lastReport ?: return null, starter ?: return null, heardNow)
 

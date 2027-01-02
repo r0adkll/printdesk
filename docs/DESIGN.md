@@ -1958,3 +1958,55 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     does. The page adds it to the model itself, so the server sends nothing new.
   - The owner has since printed with a chosen corner, and it came out as
     intended. This settles D103's "not printed yet".
+- **D121. A machine's camera can be watched through the server** (2027-01-02).
+  The owner asked for real video where a printer has it, and for the pictures
+  the others send. This is the first half: the relay, the pictures, and where
+  the apps show them.
+  - **Apps never talk to a printer.** The server connects to the camera and
+    passes on what it gets. There is one connection for each machine however
+    many watch, it exists only while someone does and five seconds longer, and
+    it is closed before another is made, as a P1S is known to show its camera to
+    one at a time and to go on feeding a connection that was left open.
+  - **What the server reads.** The P1 and A1 series send JPEG pictures over TLS
+    on port 6000, about one a second, after a sign-in of 80 bytes. The format is
+    from OpenBambuAPI's `video.md`; how printers behave is from it, ha-bambulab
+    and Bambuddy. No code was taken from them, and nothing of Bambu Lab's own
+    network plugin was used. The other models send video over RTSP on port 322,
+    which comes next.
+  - **The same certificate as for the status.** The camera's port must show what
+    the machine was added with (D101), before the access code is sent. Whether
+    real printers use one certificate for both is to be seen; if not, the camera
+    does not work until that is decided on, rather than being trusted silently.
+  - **A wrong code is not repeated.** A printer does not say that a code is
+    wrong; it hangs up, which is also what it does when another program has the
+    camera. The server tells them apart by the status, which is read with the
+    same code: while that works the camera is taken to be busy and is tried
+    again every half minute, and otherwise the code is taken to be refused and
+    waits for a person. Where the status itself was refused, the camera is not
+    tried at all.
+  - **Delivery is a WebSocket**, `/machines/{id}/camera/live`, with the pictures
+    as binary frames and the state between them as JSON. It has the sign-in and
+    the origin check of the live connection (D108), an address that is of no use
+    without them, and nothing a cache or a browser's history could keep. It is
+    apart from the live connection, so that pictures never hold up news. A
+    multipart JPEG response was the other way: no better in a browser, and with
+    no place for the state.
+  - **Stills.** A machine's card shows the newest picture and when it was taken.
+    The server takes another only when someone has the card on screen and the
+    last is over two minutes old, and after a failure not for five minutes. A
+    still is answered with `no-store`.
+  - **Nothing is kept.** One picture for each camera is in memory, and goes when
+    the camera is switched off. No recording, no timelapse, nothing on disk, and
+    no picture, address, serial or code in the log.
+  - **A switch for each machine, off at first**, under Setup, with what it asks
+    of the printer and the network, how the last try went, and a button to try.
+    It goes off by itself when the machine becomes another printer, as sending
+    does (D116). `14.sqm` (schema 15).
+  - **Limits.** 8 people for a machine, 6 cameras at once, 4 MB for a picture,
+    20 seconds without one before a connection is given up, an hour before a
+    live view asks whether someone is still there. A slow viewer is given the
+    newest picture and nothing waits for it, so memory does not grow. Cameras
+    have threads of their own, so a stuck one cannot hold up a status, a slice
+    or a file being sent.
+  - Only simulated cameras have been watched. `docs/CAMERAS.md` has what to
+    switch on and what to find out with the real printers.
