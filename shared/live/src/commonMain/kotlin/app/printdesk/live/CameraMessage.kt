@@ -19,6 +19,14 @@ sealed interface CameraMessage {
   @SerialName("state")
   data class State(val camera: Camera) : CameraMessage
 
+  /**
+   * Real video comes. The next binary frame is what a player needs before any picture, and each after it is
+   * one picture, as fragmented MP4. It can come again, with another picture size or after a gap.
+   */
+  @Serializable
+  @SerialName("video")
+  data class Video(val codec: String, val width: Int, val height: Int) : CameraMessage
+
   companion object {
     private val json = Json {
       ignoreUnknownKeys = true

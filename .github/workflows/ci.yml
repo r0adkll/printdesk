@@ -102,8 +102,8 @@ jobs:
       - run: npm run build
         working-directory: web
       - run: ./gradlew --no-daemon --console=plain :server:installDist :server:simulation
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
+      # The browser tests use the Chrome that GitHub's machines come with.
+      - run: google-chrome --version
       - run: npm run e2e
         working-directory: web
       - uses: actions/upload-artifact@v4

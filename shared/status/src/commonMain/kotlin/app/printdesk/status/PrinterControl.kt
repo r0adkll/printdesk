@@ -16,6 +16,8 @@ data class PrinterControl(
   val hasStorage: Boolean? = null,
   /** The id of the print it has, as whoever sent that gave it. */
   val taskId: String? = null,
+  /** Whether it gives its camera's video to the local network, for a model that has video (D121). */
+  val offersVideo: Boolean? = null,
 )
 
 /** The printer's answer to one command. */
@@ -31,6 +33,7 @@ internal fun readControl(print: JsonObject) = PrinterControl(
   acceptsCommands = acceptsCommands(print),
   hasStorage = print.text("sdcard")?.let { text -> text.toBooleanStrictOrNull() ?: ("HAS_" in text.uppercase()) },
   taskId = print.text("subtask_id")?.takeIf { it != "0" },
+  offersVideo = (print["ipcam"] as? JsonObject)?.text("rtsp_url")?.let { it.startsWith("rtsp", ignoreCase = true) },
 )
 
 /** Three signs, each on its own firmware. That it has refused a command outweighs the others. */

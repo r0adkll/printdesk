@@ -54,7 +54,7 @@ export function useStill(id: string, shown: boolean) {
       }
     },
   });
-  return { url: useObjectUrl(query.data?.picture ?? null), takenAt: query.data?.takenAt ?? null, why: query.data?.why ?? (query.isError ? "The server could not be asked for a picture." : null), asking: query.isFetching };
+  return { url: useObjectUrl(query.data?.picture ?? null), takenAt: query.data?.takenAt ?? null, why: query.data?.why ?? (query.isError ? "The server could not be asked for a picture." : null), isVideo: query.data?.picture?.type.startsWith("video/") ?? false, asking: query.isFetching };
 }
 
 /** An address for [blob] that is given back once it is not shown any more. */
@@ -98,16 +98,17 @@ const FIRST_WAIT_MS = 1_000;
 const LONGEST_WAIT_MS = 30_000;
 
 /**
- * Watches a camera for as long as it is on a page that is looked at. [onPart] gets each binary frame.
+ * Watches a camera for as long as it is on a page that is looked at. [onPart] gets each binary frame, and
+ * [onVideo] is told beforehand when those are video.
  * `again` connects anew, also where the server had given up.
  */
-export function useCameraFeed(id: string, usable: boolean, onPart: (part: ArrayBuffer) => void) {
+export function useCameraFeed(id: string, usable: boolean, onPart: (part: ArrayBuffer) => void, onVideo: (codec: string) => void) {
   const shown = usePageShown();
   const [camera, setCamera] = useState<Camera | null>(null);
   const [cut, setCut] = useState(false);
   const [round, setRound] = useState(0);
-  const take = useRef(onPart);
-  useEffect(() => { take.current = onPart; });
+  const take = useRef({ onPart, onVideo });
+  useEffect(() => { take.current = { onPart, onVideo }; });
 
   useEffect(() => {
     if (!usable || !shown) return;
@@ -125,13 +126,14 @@ export function useCameraFeed(id: string, usable: boolean, onPart: (part: ArrayB
         if (stopped) return;
         failures = 0;
         setCut(false);
-        if (typeof event.data !== "string") return take.current(event.data);
+        if (typeof event.data !== "string") return take.current.onPart(event.data);
         let message: CameraMessage;
         try {
           message = JSON.parse(event.data) as CameraMessage;
         } catch {
           return;
         }
+        if (message.type === "video") return take.current.onVideo(message.codec);
         if (message.type !== "state") return;
         last = message.camera.state;
         setCamera(message.camera);

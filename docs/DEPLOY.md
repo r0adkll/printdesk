@@ -164,9 +164,11 @@ that ends idle connections should allow at least a minute; the server sends
 something every 30 seconds. Printers allow only a few connections at once, and
 this takes one of them. Without `PRINTDESK_SECRET_KEY` nothing is connected to.
 
-The log says when a machine starts or stops being readable, and the name and
-file of each print a machine begins, with the print code found in it. Serial
-numbers and access codes are not logged.
+The log has a line, with the machine's name, each time its connection is made,
+breaks or is refused, also for its camera while someone watches, and for each
+step of sending a print to it. It also has the name and file of each print a
+machine begins, with the print code found in it. Serial numbers, addresses and
+access codes are not logged.
 
 A machine's certificate is remembered when it is added. If the server later
 says "This is not the printer that was added", something else is at that
