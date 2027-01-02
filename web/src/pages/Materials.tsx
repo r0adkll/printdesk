@@ -7,6 +7,7 @@ import { useSearchParams } from "react-router";
 import { ArrowLeft, Check, Plus, Search } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import type { CatalogLinePlan, Color, Material, Preset, Printer } from "@/lib/api";
+import { reread } from "@/lib/fresh";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Select, Swatch } from "@/components/ui";
 import { EditCard, filled, NoPresets, othersIn, PerPrinter, same, sameOfAll, useSetup } from "@/pages/Setup";
 
@@ -21,7 +22,7 @@ export function Materials() {
   const materials = useQuery({ queryKey: ["materials"], queryFn: api.materials });
   const colors = useQuery({ queryKey: ["colors"], queryFn: api.colors });
   const queryClient = useQueryClient();
-  const refresh = () => Promise.all(["materials", "colors", "catalog-line"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  const refresh = () => reread(queryClient, ["materials"], ["colors"], ["catalog-line"]);
   const [params] = useSearchParams();
   const [picked, setPicked] = useState<Showing | null>(params.get("view") === "loose" ? { kind: "loose" } : null);
 
@@ -278,7 +279,7 @@ function Catalog({ onBack, onAdded, onOpen }: { onBack: () => void; onAdded: () 
     setSaid(null);
     try {
       const fetched = await api.refreshCatalog();
-      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      await reread(queryClient, ["catalog"]);
       setSaid({ tone: "ok", lines: [`Fetched the catalog: ${count(fetched.brands, "maker")} and ${count(fetched.colors, "color")}.`] });
     } catch (e) {
       setSaid({ tone: "danger", lines: [(e as Error).message] });

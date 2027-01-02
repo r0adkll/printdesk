@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, draftPlatePicture } from "@/lib/api";
 import type { DraftPlate, ImportDraft, Project } from "@/lib/api";
+import { reread } from "@/lib/fresh";
 import { Button, Card, Input, Notice, PageHeader, Picture, Swatch } from "@/components/ui";
 
 const NEW_PROJECT = "";
@@ -92,11 +93,11 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
     try {
       if (existing) {
         const added = await api.addVersion(existing.id, draft.id, slots, jobs);
-        await queryClient.invalidateQueries();
+        await reread(queryClient, []);
         navigate(`/projects/${existing.id}`, { state: { toFix: added.toFix } });
       } else {
         const project = await api.confirm(draft.id, projectName.trim(), slots, jobs);
-        await queryClient.invalidateQueries();
+        await reread(queryClient, []);
         navigate(`/projects/${project.id}`);
       }
     } catch (e) {
@@ -105,7 +106,7 @@ function Review({ draft, projects }: { draft: ImportDraft; projects: Project[] }
       // The button is at the foot of a long page; a refused name is put right at the top.
       document.getElementById("project-name")?.focus();
       // The project that has the name may be newer than the list offered under "Import as".
-      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void reread(queryClient, ["projects"]);
     }
   };
 

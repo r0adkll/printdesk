@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { Camera as CameraIcon, CameraOff, Check, CircleDashed, LoaderCircle, Play, RefreshCw, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Camera, Machine } from "@/lib/api";
+import { keep, reread } from "@/lib/fresh";
 import { Button, Notice } from "@/components/ui";
 import { Running, StandPill } from "@/components/machineCards";
 import { Panel } from "@/components/serverSend";
@@ -176,10 +177,9 @@ export function CameraSwitch({ machine }: { machine: Machine }) {
     setRefusal(null);
     try {
       const saved = await action();
-      await client.cancelQueries({ queryKey: cameraKeys.camera(machine.id) });
-      client.setQueryData(cameraKeys.camera(machine.id), saved);
+      await keep(client, cameraKeys.camera(machine.id), saved);
       client.removeQueries({ queryKey: cameraKeys.still(machine.id) });
-      await client.invalidateQueries({ queryKey: ["machines"] });
+      await reread(client, ["machines"]);
     } catch (e) {
       setRefusal((e as Error).message);
     } finally {

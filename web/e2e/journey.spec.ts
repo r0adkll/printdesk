@@ -507,6 +507,45 @@ test("a project is renamed in place, and an empty name is refused", async ({ pag
   await expect(page.getByRole("heading", { name: "Pocket Case" })).toBeVisible();
 });
 
+test("a reading from before a rename that ends after it does not bring the old name back", async ({ page }) => {
+  await signedIn(page, "/projects");
+  await page.getByRole("link", { name: /Pocket Case/ }).click();
+  const heading = (name: string) => page.getByRole("heading", { name, level: 1 });
+  await expect(heading("Pocket Case")).toBeVisible();
+  const address = new URL(page.url()).pathname;
+  await page.getByRole("navigation").getByRole("link", { name: "Projects", exact: true }).click();
+
+  // The server answers the page's next reading at once, but the answer is long on its way.
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+  let held = 0;
+  let delivered = 0;
+  await page.route(`**/api/v1${address}`, async (route) => {
+    if (held++ > 0) return route.continue();
+    const old = await route.fetch();
+    await arrived;
+    await route.fulfill({ response: old });
+    delivered++;
+  });
+  await page.getByRole("link", { name: /Pocket Case/ }).click();
+  await expect.poll(() => held).toBe(1);
+  await page.getByRole("button", { name: "Rename project" }).click();
+  await page.getByLabel("Project name").fill("Travel Case");
+  await page.getByLabel("Project name").press("Enter");
+  await expect(heading("Travel Case")).toBeVisible();
+  const landed = page.waitForResponse((response) => response.url().endsWith(address) && response.request().method() === "GET");
+  arrive();
+  await (await landed).finished();
+  await expect.poll(() => delivered).toBe(1);
+  await page.waitForTimeout(300); // for the page to have taken it, had it been going to
+  await expect(heading("Travel Case")).toBeVisible();
+
+  await page.getByRole("button", { name: "Rename project" }).click();
+  await page.getByLabel("Project name").fill("Pocket Case");
+  await page.getByLabel("Project name").press("Enter");
+  await expect(heading("Pocket Case")).toBeVisible();
+});
+
 // The order is put back and the projects made for it deleted, since the tests below share the server.
 test("projects are put in order by keyboard and by dragging, for everyone", async ({ page, request }) => {
   for (const name of ["Travel Case", "Desk Stand"]) {

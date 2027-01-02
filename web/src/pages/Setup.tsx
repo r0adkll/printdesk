@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, BAMBU, slicerName, slicers } from "@/lib/api";
 import type { Preset, PresetKind, Printer, Recipe } from "@/lib/api";
+import { keep, reread } from "@/lib/fresh";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select } from "@/components/ui";
 
 const NONE = "";
@@ -183,7 +184,7 @@ export function Printers() {
   // Only for the count on each printer; the page works without it.
   const machines = useQuery({ queryKey: ["machines"], queryFn: api.machines }).data?.machines ?? [];
   const queryClient = useQueryClient();
-  const refresh = () => Promise.all(["printers", "materials", "recipes"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  const refresh = () => reread(queryClient, ["printers"], ["materials"], ["recipes"]);
   return (
     <>
       <PageHeader title="Printers" detail="Each printer you dispatch to, and the machine preset it is sliced for." />
@@ -215,11 +216,11 @@ function ServerSlicing() {
   const save = async (enabled: boolean, concurrency: number) => {
     setRefusal(null);
     // Shown as set at once, and put back if the server will not have it.
-    queryClient.setQueryData(["slicing"], { ...slicing, enabled, concurrency });
+    await keep(queryClient, ["slicing"], { ...slicing, enabled, concurrency });
     try {
-      queryClient.setQueryData(["slicing"], await api.saveSlicing({ enabled, concurrency }));
+      await keep(queryClient, ["slicing"], await api.saveSlicing({ enabled, concurrency }));
     } catch (e) {
-      queryClient.setQueryData(["slicing"], slicing);
+      await keep(queryClient, ["slicing"], slicing);
       setRefusal((e as Error).message);
     }
   };
@@ -298,7 +299,7 @@ export function Recipes() {
   const { presets, printers, error } = useSetup();
   const recipes = useQuery({ queryKey: ["recipes"], queryFn: api.recipes });
   const queryClient = useQueryClient();
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["recipes"] });
+  const refresh = () => reread(queryClient, ["recipes"]);
   return (
     <>
       <PageHeader title="Recipes" detail="How a kind of plate is printed: the slicer, and one of its process presets per printer. A project's plates each use one." />

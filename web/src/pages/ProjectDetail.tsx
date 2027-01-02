@@ -8,6 +8,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Check, CircleCheck, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, BAMBU, offeredBy, slicerName } from "@/lib/api";
 import type { Color, Colorway, Job, Material, Project, ProjectOption, ProjectVersion, Recipe, Resolution, SeamCorner } from "@/lib/api";
+import { keep, reread } from "@/lib/fresh";
 import { ModelView } from "@/components/ModelView";
 import { ColorPick, MaterialPickerDialog, matchesColor } from "@/components/ColorPicker";
 import { ProjectJobs } from "@/components/ProjectJobs";
@@ -45,7 +46,7 @@ export function ProjectDetail() {
   const recipes = useQuery({ queryKey: ["recipes"], queryFn: api.recipes });
   const materials = useQuery({ queryKey: ["materials"], queryFn: api.materials });
   const check = useQuery({ queryKey: ["project", id, "resolve", checked], queryFn: () => api.resolve(id, checked === DEFAULTS ? {} : { colorway: checked }) });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["project", id] });
+  const refresh = () => reread(queryClient, ["project", id]);
   // Changes are sent one after another, each starting from what the last one left.
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
 
@@ -593,8 +594,8 @@ function ProjectName({ project }: { project: Project }) {
     setSaving(true);
     setRefusal(null);
     try {
-      queryClient.setQueryData(["project", project.id], await api.renameProject(project.id, typed));
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      await keep(queryClient, ["project", project.id], await api.renameProject(project.id, typed));
+      await reread(queryClient, ["projects"]);
       close();
     } catch (e) {
       setRefusal((e as Error).message);
@@ -631,7 +632,7 @@ function DeletePane({ project }: { project: Project }) {
     try {
       await api.deleteProject(project.id);
       queryClient.removeQueries({ queryKey: jobKeys.all });
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      await reread(queryClient, ["projects"]);
       navigate("/");
     } catch (e) {
       setRefusal(e instanceof Error ? e.message : "The project was not deleted.");

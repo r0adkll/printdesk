@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { Check, CircleDashed, TriangleAlert, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { FilamentTray, JobPrint, LanSending, Machine, PlannedFilament, PrintJob, SendOverLan, TrayOption } from "@/lib/api";
+import { keep, reread } from "@/lib/fresh";
 import { Button, Notice, Swatch } from "@/components/ui";
 import { StandPill } from "@/components/machineCards";
 import { grams } from "@/lib/jobs";
@@ -70,9 +71,8 @@ export function SendSwitch({ machine }: { machine: Machine }) {
     setRefusal(null);
     try {
       const saved = await api.switchLanSending(machine.id, on);
-      await client.cancelQueries({ queryKey });
-      client.setQueryData(queryKey, saved);
-      await client.invalidateQueries({ queryKey: ["machines"] });
+      await keep(client, queryKey, saved);
+      await reread(client, ["machines"]);
     } catch (e) {
       setRefusal((e as Error).message);
     } finally {
