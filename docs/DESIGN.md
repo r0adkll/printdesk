@@ -1916,3 +1916,9 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     remembered, so after a restart a print that had been sent again was at once
     done or stopped, by the end of its run before, and notified of. Another
     id for the run still tells of an end that nobody heard.
+  - **A file's ending is read once.** Printdesk shows the names a machine reports
+    and adds nothing to them, yet a machine was seen to name a file
+    `….gcode.3mf.3mf`. That comes from whatever sent the file or from the
+    printer. Repeated endings are now dropped where reports are read, so the log
+    and the Machines page both have the name the file really had. Finding a
+    print's code never depended on it.

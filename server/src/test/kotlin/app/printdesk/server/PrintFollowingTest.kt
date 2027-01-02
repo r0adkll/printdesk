@@ -434,6 +434,21 @@ class PrintFollowingTest {
   }
 
   @Test
+  fun `a file name with its ending twice is shown and followed with it once`() {
+    FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
+      withServer(secrets = Secrets.fromText(Secrets.newKey()), printers = FakeNetwork(HOST to printer), watch = QUICK) {
+        val p1s = graph.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+        val machine = assertNotNull(graph.machines.save(null, SaveMachine("Left", p1s.id, HOST, TEST_SERIAL, TEST_CODE)))
+        graph.machines.status(machine.id)
+        printer.say("""{"print":{"gcode_state":"RUNNING","mc_percent":3,"subtask_name":"Some_Part_1h_PD-7K3F2A-3.gcode.3mf","gcode_file":"Some_Part_1h_PD-7K3F2A-3.gcode.3mf.3mf"}}""")
+        val status = eventually { graph.machines.status(machine.id)?.takeIf { it.printCode != null } }
+        assertEquals("PD-7K3F2A-3", status.printCode)
+        assertEquals(List(2) { "Some_Part_1h_PD-7K3F2A-3.gcode.3mf" }, listOf(status.state?.jobName, status.state?.fileName))
+      }
+    }
+  }
+
+  @Test
   fun `a real connection moves a print along, end to end`() {
     FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
       withServer(secrets = Secrets.fromText(Secrets.newKey()), printers = FakeNetwork(HOST to printer), watch = QUICK) {

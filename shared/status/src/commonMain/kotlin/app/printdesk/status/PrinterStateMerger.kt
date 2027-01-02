@@ -128,12 +128,12 @@ private fun readState(print: JsonObject, at: Long): PrinterState {
     remainingMinutes = print.int("mc_remaining_time")?.takeIf { it >= 0 },
     layer = print.int("layer_num"),
     totalLayers = print.int("total_layer_num"),
-    jobName = print.text("subtask_name"),
+    jobName = print.text("subtask_name")?.withEndingOnce(),
     nozzles = readNozzles(print),
     amsUnits = readAms(print.obj("ams")),
     externalSpools = readExternal(print),
     updatedAtEpochMillis = at,
-    fileName = print.text("gcode_file"),
+    fileName = print.text("gcode_file")?.withEndingOnce(),
     nozzleTemperature = print.temperature("nozzle"),
     bedTemperature = print.temperature("bed"),
     error = print.number("print_error")?.toLong()?.let(::printerError)
@@ -141,6 +141,11 @@ private fun readState(print: JsonObject, at: Long): PrinterState {
       ?.takeUnless { it.isCancelled && activity != PrinterActivity.FAILED },
   )
 }
+
+/** Some of what sends files to a printer adds the ending to a name that has it, and the printer then says `Part.gcode.3mf.3mf`. */
+private fun String.withEndingOnce() = replace(REPEATED_ENDING, "$1")
+
+private val REPEATED_ENDING = Regex("(\\.gcode\\.3mf|\\.3mf)(?:\\1|\\.3mf)+$", RegexOption.IGNORE_CASE)
 
 private fun JsonObject.temperature(of: String): Temperature? =
   number("${of}_temper")?.let { Temperature(it.roundToInt(), number("${of}_target_temper")?.roundToInt()) }
