@@ -1,5 +1,6 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.MachinePrint
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.MachineTest
@@ -17,6 +18,8 @@ class MachineUnread(message: String, val test: MachineTest) : ServerRefusal(502,
 interface MachineServer {
   /** The machines there are, without contacting any. Null when the server is too old to have machines. */
   fun machines(): Machines?
+  /** The last few prints that were done or stopped on each machine, newest first. Null when the server is too old to say. */
+  fun endedPrints(): List<MachinePrint>? = null
   /** Has the server read one machine now. One that cannot be read is an answer, not a [ServerRefusal]. */
   fun machineStatus(id: String): MachineStatus
   /** Tries a connection and stores nothing. */

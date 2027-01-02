@@ -62,6 +62,30 @@ class PrinterStateMergerTest {
   }
 
   @Test
+  fun temperaturesAreReadInWholeDegrees() {
+    val heating = read("""{"print":{"nozzle_temper":183.6,"nozzle_target_temper":"220","bed_temper":"59.9"}}""")
+    assertEquals(Temperature(184, 220) to Temperature(60, null), heating.nozzleTemperature to heating.bedTemperature)
+
+    assertNull(read("""{"print":{"nozzle_temper":"nan"}}""").nozzleTemperature)
+
+    val later = read("""{"print":{"nozzle_temper":220.2}}""")
+    assertEquals(Temperature(220, 220), later.nozzleTemperature)
+  }
+
+  @Test
+  fun anErrorIsReadAsThePrinterShowsItAndInWordsWhenKnown() {
+    assertNull(read(P1_FULL).error)
+    // 0x03008004, 0x07018011 and a code nobody knows.
+    assertEquals(PrinterError("0300-8004", "The filament ran out."), read("""{"print":{"print_error":50364420}}""").error)
+    assertEquals(PrinterError("0701-8011", "The filament in AMS 2 ran out."), read("""{"print":{"print_error":"117538833"}}""").error)
+    assertEquals(PrinterError("0300-FFFF", null), read("""{"print":{"print_error":50397183}}""").error)
+    assertNull(read("""{"print":{"print_error":0}}""").error)
+    // 0x0500400E is the printer's word for a print that was cancelled.
+    assertEquals("The print was cancelled.", read("""{"print":{"gcode_state":"FAILED","print_error":83902478}}""").error?.message)
+    assertNull(read("""{"print":{"gcode_state":"IDLE"}}""").error)
+  }
+
+  @Test
   fun laterMessagesChangeOnlyWhatTheyMention() {
     val before = read(P1_FULL, 1000)
 

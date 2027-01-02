@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
@@ -78,6 +79,7 @@ import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPart
 import app.printdesk.model.JobPrint
+import app.printdesk.model.MachinePrint
 import app.printdesk.model.PlateCopies
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintJobSlot
@@ -109,6 +111,8 @@ import app.printdesk.status.Nozzle
 import app.printdesk.status.SaveMachine
 import app.printdesk.status.TestMachine
 import app.printdesk.status.PrinterActivity
+import app.printdesk.status.PrinterError
+import app.printdesk.status.Temperature
 import app.printdesk.status.PrinterState
 import app.printdesk.status.StatusProblem
 import app.printdesk.status.Tray
@@ -428,6 +432,10 @@ class AppTest {
     val saves = mutableListOf<Pair<String?, Boolean>>()
     var listFails = false
     override fun machines() = if (listFails) throw ServerRefusal(500, "something broke") else kept?.let { Machines(it.toList(), statusUnavailable) }
+    override fun endedPrints(): List<MachinePrint>? = made.flatMap { job ->
+    job.prints.filter { it.machineId != null && it.finishedAtEpochMillis != null && (it.status == PrintStatus.DONE || it.status == PrintStatus.ATTENTION) }.map { MachinePrint(job.id, job.name, job.projectName, job.quantity, it) }
+  }.sortedByDescending { it.print.finishedAtEpochMillis }
+
     override fun machineStatus(id: String): MachineStatus {
       statusReads += id
       return states[id]?.invoke() ?: MachineStatus(id, id, readAt, state(), null)
@@ -1845,7 +1853,7 @@ class AppTest {
       machines = { listOf(read("Left", state(tray(0, "PLA", "#161616"), tray(2, "PLA", "#E8DBB7"), activity = PrinterActivity.PRINTING, progress = 43, minutes = 75))) }
     }
     openCheck(server)
-    onNodeWithText("Printing 43%, 75 min left · read at ${timeOf(readAt)}").assertExists()
+    onNodeWithText("Printing 43%, 1h 15m left · read at ${timeOf(readAt)}").assertExists()
     onNodeWithText("This machine is printing now.").assertExists()
     assertFit("1, Black", "Loaded · AMS 1, slot 1")
     assertFit("2, Gold", "Same material, different color")
@@ -2872,6 +2880,13 @@ class AppTest {
     services.store.save(Connection("https://printdesk.test", "pd_good"))
     start(services)
     press("Machines")
+    // Without a machine there is only setting up, and nothing to choose between.
+    if (server.kept?.isNotEmpty() == true && server.statusUnavailable == null) openSetup()
+  }
+
+  private fun ComposeUiTest.openSetup() {
+    onNodeWithText("Setup").performClick()
+    waitForIdle()
   }
 
   @Test
@@ -2890,7 +2905,7 @@ class AppTest {
     onNodeWithText("P2S").assertExists()
     onNodeWithText("P1S").assertExists()
     assertEquals(3, onAllNodesWithTextCompat("192.0.2.10 · 01P00…0000").fetchSemanticsNodes().size)
-    onNodeWithText("Printing 43%, 75 min left").assertExists()
+    onNodeWithText("Printing 43%, 1h 15m left").assertExists()
     onNodeWithText("Pocket Case_Inserts · 0.4 mm nozzle").assertExists()
     onNodeWithContentDescription("AMS 2, slot 1: PLA Basic, #0078BF, 95% left").assertExists()
     onNodeWithContentDescription("AMS 1, slot 2: Empty").assertExists()
@@ -2968,6 +2983,8 @@ class AppTest {
     assertNeverShown("87654321")
 
     // Opened again, there is nothing of the last one.
+    // With a machine there, the page opens on how it is now.
+    openSetup()
     press("Edit Left P1S")
     assertNeverShown("87654321")
     onNodeWithText("Leave empty to keep the current one.").assertExists()
@@ -3019,6 +3036,7 @@ class AppTest {
     waitForIdle()
     assertEquals(listOf(null, fingerprint, null, fingerprint), server.accepted)
     onNodeWithText("Added New P1S.").assertExists()
+    openSetup()
     onNodeWithText("Issuer not verified").assertExists()
     shot("26-machine-not-verified")
     assertNeverShown("12345678")
@@ -3457,6 +3475,137 @@ class AppTest {
     }
   }
 
+  // What the machines are at, and the jobs on them (D117)
+
+  private val heron = "Heron"
+  private val magpie = "Magpie"
+  private val wren = "Wren"
+
+  /** Three machines with names of their own, and jobs at every step on them. */
+  private fun shop() = FakeServer().apply {
+    kept = mutableListOf(machine("m1", heron, p1s), machine("m2", magpie, p1s), machine("m3", wren, p2s))
+    fun job(name: String, quantity: Int, vararg plates: Pair<String, String>) =
+      createPrintJob(CreatePrintJob("p1", name, quantity, plates.map { (plate, on) -> PlateCopies(plate, listOf(CopiesOn(quantity, on))) }, orderRef = null))
+    fun PrintJob.sliced(at: Int, status: PrintStatus = PrintStatus.READY, seconds: Long = 7500, change: (JobPrint) -> JobPrint = { it }) =
+      change(id, prints[at].id) { change(it.copy(status = status, slice = PrintSlice(seconds, 62.4, listOf(50.0, 12.4), "a".repeat(64), "the server", SlicedFile(5, "0".repeat(32))))) }
+    val now = System.currentTimeMillis()
+    val gift = job("Gift set", 3, "Case and lid" to "m1")
+    gift.sliced(0, PrintStatus.PRINTING) { it.copy(progress = 42, statusSource = StatusSource.MACHINE, startedAtEpochMillis = now - 53 * 60_000) }
+    gift.sliced(1, PrintStatus.SENT) { it.copy(sentAtEpochMillis = now - 20 * 60_000) }
+    gift.sliced(2)
+    job("Market stock", 1, "Inserts" to "m2", "Case and lid" to "m3").apply { sliced(0, seconds = 2700); sliced(1) }
+    job("Shop sample", 1, "Inserts" to "m2", "Case and lid" to "m1").apply {
+      sliced(0, PrintStatus.DONE) { it.copy(finishedAtEpochMillis = now - 3 * 3_600_000) }
+      sliced(1, PrintStatus.DONE) { it.copy(finishedAtEpochMillis = now - 26 * 3_600_000) }
+    }
+  }
+
+  private val held = listOf(spool(0, "PLA Basic", "#161616", 82), spool(1, "PLA Matte", "#C9A24A", 54), tray(2, "PETG", "#1B6CA8"), Tray(0, 3, isEmpty = true))
+  private val atPrint = state(*held.toTypedArray(), activity = PrinterActivity.PRINTING, progress = 42, minutes = 72).copy(
+    layer = 84, totalLayers = 200, jobName = "Pocket Case - Case and lid PD-TEST1-1", nozzles = listOf(Nozzle(0, 0.4, null)),
+    nozzleTemperature = Temperature(220, 220), bedTemperature = Temperature(55, 55),
+  )
+  private val resting = state(*held.toTypedArray()).copy(nozzles = listOf(Nozzle(0, 0.4, null)), nozzleTemperature = Temperature(24, 0), bedTemperature = Temperature(23, 0))
+  private fun told(id: String, state: PrinterState?, problem: StatusProblem? = null, code: String? = null, heard: Long? = null) =
+    LiveMessage.MachineStatusChanged(MachineStatus(id, id, System.currentTimeMillis(), state, problem, code, heard))
+
+  private fun ComposeUiTest.openShop(server: FakeServer, live: FakeLive) {
+    val services = services(server, presets = printers(), live = live)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    hear(live) { connect() }
+    press("Machines")
+  }
+
+  @Test
+  fun `each machine says what it is at, what comes next and what it did last`() = runDesktopComposeUiTest(1280, 860) {
+    val server = shop()
+    val live = FakeLive()
+    openShop(server, live)
+    hear(live) { for (id in listOf("m1", "m2", "m3")) say(told(id, resting)) }
+    onNodeWithText("3 idle").assertExists()
+    onAllNodesWithTextCompat("Nothing printing.").assertCountEquals(3)
+    onNodeWithContentDescription("Open job Market stock, Inserts").assertExists()
+    // Where a machine is and how it is signed in to is not for everyone who walks past.
+    onAllNodesWithTextCompat("192.0.2.10").assertCountEquals(0)
+    onAllNodesWithTextCompat("01P00").assertCountEquals(0)
+    shot("43-machines-idle")
+    hear(live) { say(told("m1", atPrint, code = "PD-TEST1-1")) }
+    onNodeWithText("1 printing · 2 idle").assertExists()
+    onNodeWithText("Pocket Case · Case and lid 1 of 3").assertExists()
+    onNodeWithText("PD-TEST1-1").assertExists()
+    onNodeWithText("Layer 84 of 200").assertExists()
+    onNodeWithText("Nozzle 220 °C · Bed 55 °C", substring = true).assertExists()
+    shot("43-machines-printing")
+    hear(live) { say(told("m2", atPrint.copy(jobName = "Cable clip x12", progressPercent = 88, remainingMinutes = 9, layer = 40, totalLayers = 46))) }
+    onNodeWithText("Cable clip x12").assertExists()
+    onNodeWithText("Not from Printdesk: there is no print code in its name.").assertExists()
+    shot("43-machines-foreign")
+    hear(live) {
+      say(told("m2", resting.copy(activity = PrinterActivity.PAUSED, jobName = "Cable clip x12", progressPercent = 31, remainingMinutes = 95, error = PrinterError("0300-8004", "The filament ran out."))))
+      say(told("m3", null, StatusProblem(StatusProblem.Kind.UNREACHABLE, "Could not reach port 8883 of 192.0.2.10. The printer is off."), heard = System.currentTimeMillis() - 42 * 60_000))
+    }
+    onNodeWithText("1 printing · 1 offline · 1 needs you").assertExists()
+    onNodeWithText("The filament ran out. (0300-8004)").assertExists()
+    onNodeWithText("Paused · 1h 35m left once it resumes").assertExists()
+    onNodeWithText("It can't be reached on the network. It may be switched off.").assertExists()
+    onNodeWithText("Last heard from", substring = true).assertExists()
+    onAllNodesWithTextCompat("192.0.2.10").assertCountEquals(0)
+    shot("43-machines-trouble")
+
+    // The whole of what went wrong is where it can be mended.
+    press("Open setup for Wren")
+    onNodeWithText("Could not reach port 8883 of 192.0.2.10. The printer is off.").assertExists()
+    shot("43-machines-setup")
+    onNodeWithText("Now").performClick()
+    waitForIdle()
+
+    // A print whose job was deleted is still one of Printdesk's.
+    hear(live) { say(told("m2", atPrint, code = "PD-GONE22-1")) }
+    onNodeWithText("Its job is no longer in Printdesk.").assertExists()
+    press("Open job Gift set")
+    onNodeWithText("DETAILS").assertExists()
+  }
+
+  @Test
+  fun `without a live connection machines are asked about again, but not one that waits for a person`() = runDesktopComposeUiTest(1280, 860) {
+    val server = shop()
+    server.states["m1"] = { MachineStatus("m1", heron, System.currentTimeMillis(), resting, null) }
+    server.states["m2"] = { MachineStatus("m2", magpie, System.currentTimeMillis(), null, StatusProblem(StatusProblem.Kind.NOT_AUTHORIZED, "No.")) }
+    server.states["m3"] = { MachineStatus("m3", wren, System.currentTimeMillis(), null, StatusProblem(StatusProblem.Kind.UNREACHABLE, "Off.")) }
+    val services = services(server, presets = printers())
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    press("Machines")
+    onNodeWithText("Needs setup").assertExists()
+    onNodeWithText("It refused the access code.").assertExists()
+    onNodeWithText("Not live, read at", substring = true).assertExists()
+    server.statusReads.clear()
+    repeat(4) {
+      mainClock.advanceTimeBy(15_000)
+      waitForIdle()
+    }
+    assertEquals(4, server.statusReads.count { it == "m1" })
+    assertEquals(1, server.statusReads.count { it == "m3" })
+    assertEquals(0, server.statusReads.count { it == "m2" })
+  }
+
+  @Test
+  fun `a job's page says what ends when, and what has not begun`() = runDesktopComposeUiTest(1440, 900) {
+    val server = shop()
+    val live = FakeLive()
+    openShop(server, live)
+    hear(live) { say(told("m1", atPrint, code = "PD-TEST1-1")); say(told("m2", resting)); say(told("m3", resting)) }
+    press("Jobs")
+    press("Open job Gift set")
+    onNodeWithText("Printing now finishes", substring = true).assertTextContains("4h 10m of printing still to start", substring = true)
+    onNodeWithText("Finishes ", substring = true).assertTextContains("1h 12m left", substring = true)
+    onNodeWithText("not started · takes about 2h 05m", substring = true).assertExists()
+    onNodeWithText("Takes about 2h 05m").assertExists()
+    onAllNodesWithTextCompat("Ends about").assertCountEquals(0)
+    shot("44-job-timing")
+  }
+
   // The live connection (D110)
 
   private fun ComposeUiTest.hear(live: FakeLive, what: FakeLive.() -> Unit) {
@@ -3559,11 +3708,12 @@ class AppTest {
     server.lookedAt.clear()
     server.statusReads.clear()
     press("Machines")
+    openSetup()
     assertEquals(emptyList(), server.statusReads)
     onAllNodesWithTextCompat("Live").assertCountEquals(2)
     onAllNodesWithTextCompat("Idle").assertCountEquals(2)
     hear(live) { say(says("m2", state(activity = PrinterActivity.PRINTING, progress = 43, minutes = 75), 2)) }
-    onNodeWithText("Printing 43%, 75 min left").assertExists()
+    onNodeWithText("Printing 43%, 1h 15m left").assertExists()
     shot("42-machines-live")
 
     // The dialog's choices too.
@@ -3571,9 +3721,9 @@ class AppTest {
     onNodeWithText("New job").performClick()
     waitForIdle()
     press("Machine for Case and lid")
-    assertMachine("Right P1S", "Printing 43%, 75 min left")
+    assertMachine("Right P1S", "Printing 43%, 1h 15m left")
     hear(live) { say(says("m2", state(activity = PrinterActivity.PRINTING, progress = 44, minutes = 74), 3)) }
-    assertMachine("Right P1S", "Printing 44%, 74 min left")
+    assertMachine("Right P1S", "Printing 44%, 1h 14m left")
     assertEquals(emptyList(), server.lookedAt)
     assertEquals(emptyList(), server.statusReads)
   }
@@ -3587,6 +3737,7 @@ class AppTest {
     start(services)
     hear(live) { connect(); for (id in listOf("m1", "m2")) say(LiveMessage.MachineStatusChanged(MachineStatus(id, id, readAt, state(), null))) }
     press("Machines")
+    openSetup()
     server.statusReads.clear()
     server.kept!! += machine("m3", "Bench P1S", p1s)
     hear(live) { say(LiveMessage.MachinesChanged) }

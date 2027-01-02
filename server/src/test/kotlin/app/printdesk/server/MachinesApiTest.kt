@@ -328,6 +328,10 @@ class MachinesApiTest {
 
       printer.say("""{"print":{"mc_percent":43}}""")
       assertEquals(PrinterActivity.PRINTING, statusOnce(machine.id) { it.state?.progressPercent == 43 }.state?.activity)
+      assertNull(status(machine.id).printCode, "what it prints is not from here")
+      printer.say("""{"print":{"subtask_name":"Pocket Case PD-7K3F2A-3"}}""")
+      val named = statusOnce(machine.id) { it.printCode != null }
+      assertEquals("PD-7K3F2A-3" to null, named.printCode to named.lastHeardAtEpochMillis)
       repeat(5) { status(machine.id) }
       save(machine.id, name = "Right", code = null)
       assertEquals("Right", status(machine.id).machineName)
@@ -403,6 +407,7 @@ class MachinesApiTest {
       val status = statusOnce(machine.id) { it.problem != null }
       assertNull(status.state)
       assertEquals(Kind.NO_REPORT, status.problem?.kind)
+      assertEquals(TEST_NOW, status.lastHeardAtEpochMillis, "it was heard before it went quiet")
       assertEquals(HttpStatusCode.OK, get("/machines/${machine.id}/status").status)
     }
   }

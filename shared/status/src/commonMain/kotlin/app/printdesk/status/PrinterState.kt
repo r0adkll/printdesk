@@ -33,6 +33,26 @@ data class PrinterState(
   val updatedAtEpochMillis: Long,
   /** The file the printer says it prints from, which can be a path inside the file sent to it. */
   val fileName: String? = null,
+  val nozzleTemperature: Temperature? = null,
+  val bedTemperature: Temperature? = null,
+  /** What the printer says is wrong with its print, or null when nothing is. */
+  val error: PrinterError? = null,
+)
+
+/** In whole degrees: a fraction would change all the time and says nothing more. */
+@Serializable
+data class Temperature(
+  val celsius: Int,
+  /** What it is being heated to; 0 when the heater is off. */
+  val targetCelsius: Int?,
+)
+
+@Serializable
+data class PrinterError(
+  /** As the printer shows it, such as `0300-8004`. */
+  val code: String,
+  /** What [code] means, for those Printdesk knows. */
+  val message: String?,
 )
 
 @Serializable

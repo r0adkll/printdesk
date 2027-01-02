@@ -1,5 +1,5 @@
 /*
- * The paths of Projects, Materials, Presets and Machines and the pencil below are from Lucide (https://lucide.dev),
+ * The paths of Projects, Materials, Presets and Machines, the pencil and the marks of a machine below are from Lucide (https://lucide.dev),
  * the icons the web app uses:
  *
  * ISC License
@@ -73,6 +73,21 @@ object Icons {
     "Machines",
     square(16, 16), square(2, 16), square(9, 2),
     "M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3", "M12 12V8",
+  )
+
+  /** Lucide's "pause". */
+  val pause = line("Pause", "M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z")
+
+  /** Lucide's "check". */
+  val check = line("Check", "M20 6 9 17l-5-5")
+
+  /** Lucide's "triangle-alert". */
+  val alert = line("Alert", "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01")
+
+  /** Lucide's "unplug". */
+  val unplug = line(
+    "Unplug", "m19 5 3-3", "m2 22 3-3", "M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z", "M7.5 13.5 10 11", "M10.5 16.5 13 14",
+    "m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z",
   )
 
   /** Lucide's small box, 6 across with its corners rounded by 1. */
