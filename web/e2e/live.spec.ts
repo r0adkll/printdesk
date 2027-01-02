@@ -81,6 +81,16 @@ test("live: a job made and changed elsewhere shows on the open pages, which do n
   await expect(page.getByRole("listitem", { name: "Made elsewhere" })).toHaveCount(0, soon);
 });
 
+test("live: a seam corner chosen elsewhere shows on the open plate", async ({ page, request }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: "Live Case" }).click();
+  await page.getByRole("button", { name: "Plate Case", exact: true }).click();
+  const dot = page.getByRole("button", { name: "Seam at back right of Case" });
+  await expect(dot).toHaveAttribute("aria-pressed", "false");
+  await send(request, "put", `/projects/${projectId}/seams`, { job: "Case", objectName: "Case", corner: "HIGH_X_HIGH_Y" });
+  await expect(dot).toHaveAttribute("aria-pressed", "true", soon);
+});
+
 test("live: a project renamed or deleted elsewhere, and its jobs with it", async ({ page, context, request }) => {
   await makeJob(request, "Goes with it");
   await signIn(page);

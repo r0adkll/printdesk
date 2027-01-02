@@ -1946,3 +1946,15 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     says that it was the server and when. With nothing for even one plate it
     says nothing, as before. The job file, which is the slow part, is only made
     for the key when a kept slice agrees in all else, and is not stored.
+- **D120. The seam corner is chosen in the web app too** (2027-01-02).
+  Replaces the last line of D103's point about the apps: the web app no longer
+  only shows what is chosen.
+  - It is the desktop app's control, on a plate of the project page, in the
+    same words: a card for each object with its outline as it sits on the
+    plate, the plate's front at the bottom, a dot at each corner, and "No
+    corner" to leave the seam as the file has it. A press is saved at once, as
+    the recipe is, through the same request, and shows on other open pages.
+  - The 3D view stands a green post at the chosen corner, as the desktop's
+    does. The page adds it to the model itself, so the server sends nothing new.
+  - The owner has since printed with a chosen corner, and it came out as
+    intended. This settles D103's "not printed yet".

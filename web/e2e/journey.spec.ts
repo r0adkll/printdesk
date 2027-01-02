@@ -335,16 +335,68 @@ test("setup: printers, materials and recipes take the project to ready", async (
   // Each job lands on the one printer that has all of its settings.
   await expect(line(ready, "Case and lid", "on P2S")).toBeVisible();
   await expect(line(ready, "Inserts", "on P1S")).toBeVisible();
+});
 
-  // A seam corner is chosen in the desktop app; here it is only said.
-  const id = page.url().split("/").pop();
-  const chosen = await request.put(`/api/v1/projects/${id}/seams`, { data: { job: "Case and lid", objectName: "Case", corner: "HIGH_X_LOW_Y" }, headers: { Authorization: `Bearer ${token()}` } });
-  expect(chosen.ok()).toBeTruthy();
+test("setup: a seam corner is chosen on a plate's outline, kept, and taken back", async ({ page, request }) => {
+  await signedIn(page);
+  await page.getByRole("link", { name: /Pocket Case/ }).click();
+  const plate = () => page.getByRole("button", { name: "Plate Case and lid", exact: true }).click();
+  await plate();
+  const card = page.getByRole("group", { name: "Seam of Case" });
+  const dot = (where: string) => card.getByRole("button", { name: `Seam at ${where} of Case` });
+  const none = card.getByRole("button", { name: "No corner for Case" });
+  await expect(card).toContainText("As the file has it");
+  await expect(none).toHaveAttribute("aria-pressed", "true");
+  // Each dot stands where it says it is, as seen from above with the plate's front at the bottom.
+  const at = async (where: string) => (await dot(where).boundingBox())!;
+  expect((await at("back left")).x).toBeLessThan((await at("back right")).x);
+  expect((await at("back left")).y).toBeLessThan((await at("front left")).y);
+
+  await dot("back right").click();
+  await expect(dot("back right")).toHaveAttribute("aria-pressed", "true");
+  await expect(card).toContainText("Back right");
   await page.reload();
-  await page.getByRole("button", { name: "Plate Inserts", exact: true }).click();
-  await expect(page.getByText(/hidden at the/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Plate Case and lid", exact: true }).click();
-  await expect(page.getByText("Case: hidden at the front right corner")).toBeVisible();
+  await plate();
+  await expect(dot("back right")).toHaveAttribute("aria-pressed", "true");
+  await expect(card).toContainText("Back right");
+  const id = page.url().split("/").pop();
+  const kept = async () => (await (await api(request).get(`/projects/${id}`)).json()).seams;
+  expect(await kept()).toEqual([{ job: "Case and lid", objectName: "Case", occurrence: 1, corner: "HIGH_X_HIGH_Y" }]);
+
+  // The model has a post there.
+  const shot = (name: string) => process.env.PRINTDESK_SHOTS ? page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/${name}.png`, fullPage: true }) : undefined;
+  const ready = page.locator("section[aria-labelledby=ready]");
+  await shot("web-seam");
+  await ready.getByRole("button", { name: "3D" }).click();
+  await expect(ready.getByText("the green post is where the seam is hidden")).toBeVisible();
+  await shot("web-seam-model");
+
+  // At a phone's width the control is all there, and nothing runs off the side.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await card.scrollIntoViewIfNeeded();
+  await expect(dot("front left")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await shot("web-seam-phone");
+  await dot("front left").click();
+  await expect(card).toContainText("Front left");
+
+  await none.click();
+  await expect(card).toContainText("As the file has it");
+  await expect(ready.getByText("the green post is where the seam is hidden")).toHaveCount(0);
+  await page.reload();
+  await plate();
+  await expect(none).toHaveAttribute("aria-pressed", "true");
+  expect(await kept()).toEqual([]);
+
+  // One left from an earlier version is said, and can be taken back. The server refuses to make one, so it is made up.
+  await page.route(`**/api/v1/projects/${id}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), seams: [{ job: "Case and lid", objectName: "Clip", occurrence: 1, corner: "LOW_X_LOW_Y" }] } });
+  });
+  await page.reload();
+  await plate();
+  await expect(page.getByText("A corner is chosen for Clip, which this version does not have.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear it" })).toBeVisible();
 });
 
 test("setup: a recipe is moved to OrcaSlicer, which needs presets of its own", async ({ page, request }) => {

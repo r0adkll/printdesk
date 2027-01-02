@@ -19,6 +19,9 @@ export type ProjectVersion = Schemas["ProjectVersion"];
 export type Job = Schemas["Job"];
 export type JobObject = Schemas["JobObject"];
 export type SeamCorner = Schemas["SeamCorner"];
+export type JobSeam = Schemas["JobSeam"];
+export type ObjectShape = Schemas["ObjectShape"];
+export type SaveJobSeam = Schemas["SaveJobSeam"];
 export type Slot = Schemas["Slot"];
 export type SlotChoice = Schemas["SlotChoice"];
 export type JobChoice = Schemas["JobChoice"];
@@ -194,6 +197,8 @@ export const api = {
   lanSending: (id: string) => json<LanSending>("GET", `${v1}/machines/${id}/lan-send`),
   switchLanSending: (id: string, enabled: boolean) => json<LanSending>("PUT", `${v1}/machines/${id}/lan-send`, { enabled }),
   presets: () => json<Preset[]>("GET", `${v1}/presets`),
+  /** Chooses the corner one object's seam is hidden at, or with none leaves it as the file has it (D103). */
+  saveSeam: (projectId: string, seam: SaveJobSeam) => json<Project>("PUT", `${v1}/projects/${projectId}/seams`, seam),
   saveJobRecipes: (projectId: string, jobs: Record<string, string>) => json<Project>("PUT", `${v1}/projects/${projectId}/recipes`, { jobs }),
   addVersion: (projectId: string, draftId: string, slots: SlotChoice[], jobs: JobChoice[]) =>
     json<AddedVersion>("POST", `${v1}/projects/${projectId}/versions`, { draftId, slots, jobs }),
