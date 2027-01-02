@@ -141,6 +141,7 @@ private fun SwitchOnDialog(machine: Machine, sending: LanSending, onConfirm: () 
 ) {
   Text("The server then puts a print's file on this printer over your network and starts it, without Bambu Connect. Every print is still started by a person, after a check.")
   Points("THE PRINTER NEEDS DEVELOPER MODE", "In the printer's own settings, switch on LAN Only Mode and then Developer Mode. Without it the printer refuses prints from Printdesk.")
+  Points("IT ALSO NEEDS A PLACE FOR THE FILES", "A USB drive plugged into a P2S, or the SD card in a P1S. A P2S's built-in storage cannot be reached this way.")
   Points(
     "WHAT THAT TURNS OFF FOR THIS PRINTER",
     "The Handy app, and watching or controlling the printer from away.",
@@ -150,7 +151,7 @@ private fun SwitchOnDialog(machine: Machine, sending: LanSending, onConfirm: () 
   Text("Anyone on your network who has the printer's access code can then control it.", style = Type.body.copy(color = Ink.warn))
   Points("WHAT THE SERVER DOES", "Uploads the file, starts the print, and deletes the file again if the print did not start. Files of prints that began stay on the printer.")
   Points("WHAT IT NEVER DOES", "Pause or stop a print, change the printer's settings, update it, or use Bambu's cloud. To stop a print, use the printer's own screen.")
-  Text("This has only been tried with a simulated printer so far. Stand at the printer for the first print.", style = Type.muted)
+  Text("It has worked on one P2S so far, and no P1S has been tried yet. Stand at the printer for the first print.", style = Type.muted)
   Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text("${machine.name.uppercase()} NOW", style = Type.label)
     Readiness(sending)

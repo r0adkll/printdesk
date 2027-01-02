@@ -2010,3 +2010,34 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     or a file being sent.
   - Only simulated cameras have been watched. `docs/CAMERAS.md` has what to
     switch on and what to find out with the real printers.
+- **D122. Sending from the server needs a USB drive in a P2S, and says what went
+  wrong** (2027-01-02). Adds to D116 and D118, after the first sends to a real
+  printer, a P2S.
+  - **What happened.** Without a USB drive the printer took the access code, opened
+    the connection for the file, and then refused the file, all within about a
+    second. The log of that version did not keep the answer, but what was shown is
+    only said for FTP's 550 and 553. With a drive plugged in, the same print was
+    uploaded and begun two seconds after it was sent, under the name it was given.
+  - **Why.** The file service on port 990 serves what is plugged in and nothing
+    else. Others measured the same: an empty top folder on a P2S without a drive,
+    553 from an H2D without one, 550 from a P1S without its card. Bambu's own
+    software puts a print in the built-in storage over another protocol, on port
+    6000. D116 took built-in storage to be enough, which was wrong.
+  - **Said beforehand.** The setup text and the documentation name the drive. A P1S
+    that reports no card is still sent nothing. A P2S that reports no drive is
+    warned of in the check and can be sent to all the same: no source settles
+    whether it reports this rightly, others had trouble with it on an H2D, and a
+    false "none" would otherwise switch sending off for good. A try costs a second.
+  - **Each cause has its own words**, with the printer's code and answer: nowhere to
+    write, full, too many connections, no connection for the file (a firewall),
+    another TLS session, a broken upload. One sentence stood for several before,
+    and a closed port for the file was called a broken upload.
+  - **One line in the log for a failed upload**: print, machine, step, the
+    printer's answer, and what the machine says of its storage. Addresses, the
+    serial number and the access code are taken out of the answer.
+  - Not done: the built-in storage, over port 6000. It is publicly described and
+    reported to work on a P2S, and would make the drive unnecessary. It is another
+    protocol and another place the server would write to, so a decision of its own.
+  - Sources, beside D116's: Bambuddy's issues 2762 and 3993, and
+    github.com/ClusterM/open-bambu-networking (AGPL-3.0), `research/06.03-ftps.md`,
+    `06.04-port-6000.md` and `09.06-commands.md`. No code was taken.

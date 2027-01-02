@@ -152,7 +152,8 @@ address.
 
 Only for a machine where sending prints over the local network is switched on
 (D116), the server also needs TCP port 990 and the high ports the printer opens
-for each file. See `docs/LAN-SENDING.md`, also for what that asks of the printer.
+for each file, and the printer needs a USB drive (P2S) or its SD card (P1S) in it.
+See `docs/LAN-SENDING.md`, also for what else that asks of the printer.
 
 Only for a machine whose camera is switched on (D121), the server also needs TCP
 port 6000 (P1 and A1 series) or 322 (the others). See `docs/CAMERAS.md`.

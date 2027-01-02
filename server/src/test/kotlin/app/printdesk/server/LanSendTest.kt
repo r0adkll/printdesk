@@ -1,5 +1,8 @@
 package app.printdesk.server
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
 import app.printdesk.live.LiveMessage
 import app.printdesk.model.ApiError
 import app.printdesk.model.CopiesOn
@@ -35,6 +38,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.utils.io.ByteReadChannel
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
@@ -55,6 +59,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import org.slf4j.LoggerFactory
 
 private const val HOST = "192.0.2.10"
 
@@ -119,16 +124,16 @@ class LanSendTest {
   }
 
   private fun scene(
-    switchedOn: Boolean = true, model: String = "Bambu Lab P1S", confirmWithin: Duration = 5.seconds,
+    switchedOn: Boolean = true, model: String = "Bambu Lab P1S", confirmWithin: Duration = 5.seconds, serial: String = TEST_SERIAL,
     prepare: SimulatedPrinter.() -> Unit = {}, block: suspend Scene.() -> Unit,
-  ) = SimulatedPrinter().use { printer ->
+  ) = SimulatedPrinter(serial).use { printer ->
     printer.prepare()
     withServer(
       clock = now::get, secrets = Secrets.fromText(Secrets.newKey()), printers = FakeNetwork(HOST to printer.mqtt), watch = QUICK,
       printerFiles = printer.files, lanTiming = LanTiming(confirmWithin = confirmWithin, tellEvery = Duration.ZERO),
     ) {
       val p1s = graph.settings.savePrinter(null, SavePrinter(model, model))!!
-      val machine = graph.machines.save(null, SaveMachine("Left", p1s.id, HOST, TEST_SERIAL, TEST_CODE))!!
+      val machine = graph.machines.save(null, SaveMachine("Left", p1s.id, HOST, serial, TEST_CODE))!!
       assertFalse(machine.lanSend)
       if (switchedOn) graph.lanSends.switch(machine.id, true)
       eventually { graph.machines.status(machine.id)?.state }
@@ -254,6 +259,39 @@ class LanSendTest {
   }
 
   @Test
+  fun `a P2S without a USB drive is warned of beforehand, and its refusal says what it needs`() =
+    // As the first real one did (D122): 553 to the file, and with a drive in it the same print went well.
+    scene(model = "Bambu Lab P2S", serial = P2S_SERIAL, prepare = { hasCard = false; ftp.storage = FakeFtps.Storage.MISSING }) {
+      val job = job(content = slicedFile(model = "Bambu Lab P2S"))
+      assertEquals(true to listOf("Left says that no USB drive is plugged in. It needs one to receive files over the network."), job.check().let { it.canSend to it.warnings })
+      val message = job.failsToSend()
+      assertTrue(message.startsWith("Left could not write the file (553 \"Could not create file.\"). It needs a USB drive plugged in"), message)
+      assertEquals(emptyList(), printer.commands)
+      // One that goes on saying so with a drive in it can still be sent to.
+      printer.ftp.storage = FakeFtps.Storage.FINE
+      job.send()
+      assertNull(job.once { it.sentOverLan }.message)
+    }
+
+  @Test
+  fun `a failed upload is one line in the log, with the step and the answer`() {
+    val lines = CopyOnWriteArrayList<String>()
+    val logger = LoggerFactory.getLogger(PrinterFiles::class.java) as Logger
+    val appender = object : AppenderBase<ILoggingEvent>() { override fun append(event: ILoggingEvent) { lines += event.formattedMessage } }
+    appender.start()
+    logger.addAppender(appender)
+    try {
+      scene(prepare = { ftp.storage = FakeFtps.Storage.MISSING; ftp.cannotWrite = "550 Permission denied." }) {
+        val job = job()
+        assertTrue("Check that its SD card is in" in job.failsToSend())
+        assertEquals("uploading print ${job.now().code} to machine 'Left' failed at STOR: 550 \"Permission denied.\"; the machine says it has a card or drive: true", lines.single { job.now().code in it })
+      }
+    } finally {
+      logger.detachAppender(appender)
+    }
+  }
+
+  @Test
   fun `a machine that says it is not in Developer Mode is sent nothing`() = scene(prepare = { saysDeveloperMode = false }) {
     assertEquals(LanReadiness.REFUSES, sending().readiness)
     assertTrue("Developer Mode" in refusal(job().send()))
@@ -319,7 +357,7 @@ class LanSendTest {
   fun `a failed upload starts nothing and leaves nothing`() = scene {
     val job = job()
     printer.ftp.storage = FakeFtps.Storage.FULL
-    assertEquals("The printer's storage is full.", job.failsToSend())
+    assertEquals("The printer's storage is full (452 \"Insufficient storage space.\").", job.failsToSend())
     printer.ftp.storage = FakeFtps.Storage.FINE
     printer.ftp.breaksAfter = 1000
     graph.printJobs.saveStatus(job.id, job.prints[0].id, SavePrintStatus(PrintStatus.READY))
@@ -419,6 +457,8 @@ class LanSendTest {
   }
 
   companion object {
+    private const val P2S_SERIAL = "22E00A000000001"
+
     /** A sliced file with two filaments listed and the second used, as far as sending reads it. */
     fun slicedFile(model: String = "Bambu Lab P1S", nozzle: String = "0.4", plates: Int = 1): ByteArray {
       val settings = """{"printer_model":"$model","nozzle_diameter":["$nozzle"],"filament_colour":["#FFFFFF","#101010"]}"""
