@@ -244,7 +244,7 @@ class LanSendTest {
   fun `a file that prints with fewer filaments than the plate has colors is refused`() = scene {
     // As the first real one was: four colors, and all of it sliced in the first (D123).
     val job = job(grams = listOf(2.03, 0.0, 0.0, 0.0))
-    assertEquals("The sliced file of print ${job.now().code} prints with 1 of the plate's 4 filaments, so parts would come out in the wrong color. Slice it again.", refusal(job.send()))
+    assertEquals("This slice uses 1 filament, but the plate has parts in 4, so some would come out in the wrong color. Slice it again before sending it.", refusal(job.send()))
     assertEquals(emptyList(), printer.ftp.commands)
   }
 

@@ -2054,8 +2054,13 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     object has the filament of its first part.
   - **A slice is refused** when a part that prints is in a filament the sliced file
     does not use. Holes and modifiers do not count. The message names the slots.
-  - **A send is refused** when the file prints with fewer filaments than its slice
-    was made with, which also holds back files sliced before this.
+  - **A send is refused**, by the server and before the hand-off to Bambu Connect,
+    when the file prints with fewer filaments than its plate has. That holds back
+    prints that were sliced before this and are still ready. A plate where only a
+    hole or a modifier has a filament of its own is held back as well, until that is
+    given the filament of its part.
+  - **No slice from before this is used again**, by the server or a desktop, nor told
+    as an estimate: what slices are known by has changed for both slicers.
   - That each filament has a tray, and that two different ones never share one, was
     checked before (D116). The form of `ams_mapping` and `ams_mapping2` was looked at
     again in Bambu Studio's `SelectMachine.cpp` and is the same: one entry for each

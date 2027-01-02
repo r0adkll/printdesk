@@ -153,7 +153,7 @@ class LanSends(
       // The slice has a weight for each filament the plate is to be printed with, also for one that went unused (D123).
       val wanted = print.slice?.filamentGrams?.size ?: 0
       if (content.used.size < wanted) {
-        problems += "The sliced file of print ${print.code} prints with ${content.used.size} of the plate's $wanted filaments, so parts would come out in the wrong color. Slice it again."
+        problems += "This slice uses ${content.used.size} ${if (content.used.size == 1) "filament" else "filaments"}, but the plate has parts in $wanted, so some would come out in the wrong color. Slice it again before sending it."
       }
     }
 

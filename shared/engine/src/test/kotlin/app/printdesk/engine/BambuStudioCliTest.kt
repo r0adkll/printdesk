@@ -73,7 +73,7 @@ class BambuStudioCliTest {
   }
 
   @Test
-  fun `the engine's identity is as it was before it moved, so that slices made then are still good`() {
-    assertEquals("bambu-studio 0 0 handoff-2", engine(slicing("")).identity)
+  fun `slices made before parts kept their own filament are not used again`() {
+    assertEquals("bambu-studio 0 0 handoff-3", engine(slicing("")).identity)
   }
 }

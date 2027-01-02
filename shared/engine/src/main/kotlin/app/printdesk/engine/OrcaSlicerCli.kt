@@ -19,7 +19,7 @@ import kotlinx.serialization.json.contentOrNull
 class OrcaSlicerCli(install: SlicerInstall, runner: ProcessRunner = ProcessRunner.REAL) : CommandLineSlicer(install, runner) {
   override val id get() = SlicerId.ORCA
   override val program get() = "orca-slicer"
-  override val handoff get() = "handoff-1"
+  override val handoff get() = "handoff-2"
 
   // Asked to, it fails on real plates that Bambu Studio arranges, or places them where they collide.
   override val arranging get() = Arranging.UNSUPPORTED

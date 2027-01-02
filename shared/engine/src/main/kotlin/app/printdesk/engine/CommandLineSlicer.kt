@@ -24,7 +24,7 @@ class PresetFiles(val machine: File, val process: File, val filaments: List<File
  * arrange, and how it tells of an error.
  */
 abstract class CommandLineSlicer(protected val install: SlicerInstall, private val runner: ProcessRunner) : SlicerEngine {
-  /** What [identity] begins with, and what it ends with: that changes when what is handed to the slicer does, so that slices made the old way are not reused. */
+  /** What [identity] begins with, and what it ends with: that changes when what is handed to the slicer does, so that slices made the old way are not reused. Last for D123: before it, parts could be sliced in the wrong filament. */
   protected abstract val program: String
   protected abstract val handoff: String
   protected abstract val arranging: Arranging

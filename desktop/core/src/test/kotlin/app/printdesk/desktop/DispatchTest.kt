@@ -437,6 +437,19 @@ class DispatchTest {
   }
 
   @Test
+  fun `a slice that leaves one of the plate's filaments unused is not handed over`() {
+    fun slice(vararg used: Int) = File(root, "slice${used.size}.gcode.3mf").apply {
+      writeBytes(zip("Metadata/slice_info.config" to "<config><plate><metadata key=\"index\" value=\"1\"/><metadata key=\"prediction\" value=\"60\"/>" + used.joinToString("") { "<filament id=\"$it\" used_g=\"1\"/>" } + "</plate></config>"))
+    }
+    val mac = FakeMac(running = true)
+    val failure = assertFailsWith<SliceChanged> { BambuConnectHandoff(mac).send(handedOver.copy(file = slice(1))) }
+    assertEquals("This slice of ${casePackage.jobName} uses 1 filament, but the plate has parts in 2, so some would come out in the wrong color. Slice it again before sending it.", failure.message)
+    assertEquals(emptyList(), mac.did)
+    BambuConnectHandoff(mac).send(handedOver.copy(file = slice(1, 2)))
+    assertEquals(1, mac.did.size)
+  }
+
+  @Test
   fun `preparing does nothing when Bambu Connect is open`() {
     val mac = FakeMac(running = true)
 

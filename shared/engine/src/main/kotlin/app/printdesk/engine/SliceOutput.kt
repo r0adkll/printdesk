@@ -133,6 +133,18 @@ internal fun requireWhole(job: JobPackage, output: SliceOutput, expected: List<S
   }
 }
 
+/**
+ * Refuses to hand over a slice that prints with fewer filaments than its plate has, as those made before
+ * D123 can: parts of it would come out in the wrong color. A file that says nothing of it is let through.
+ */
+fun SlicedJob.requireEveryFilament() {
+  val used = SliceOutput.read(file, job.plateIndex)?.grams?.keys?.ifEmpty { null } ?: return
+  val wanted = job.filaments.map { it.position }.toSet()
+  if ((wanted - used).isNotEmpty()) {
+    throw SliceChanged("This slice of ${job.jobName} uses ${used.size} ${if (used.size == 1) "filament" else "filaments"}, but the plate has parts in ${wanted.size}, so some would come out in the wrong color. Slice it again before sending it.")
+  }
+}
+
 /** What to say where a slicer's two accounts of one slice differ by more than rounding. Null when they agree, or there is only one. */
 internal fun disagreement(output: SliceOutput, report: SliceReport?): String? {
   fun apart(a: Double, b: Double?) = b != null && abs(a - b) > maxOf(1.0, a * 0.02)
