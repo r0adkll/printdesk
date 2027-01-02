@@ -24,7 +24,7 @@ const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAA
 /**
  * A made-up slicer project shaped like a real one: a case plate printing in two filaments, an
  * insert plate printing in a third, and an empty plate. [logoPart] changes the geometry's ids, as
- * a redrawn part would.
+ * a redrawn part would, and [lidInsert] puts a second thing on the insert plate, in the first filament.
  */
 /** A box from the origin to (x, y, z) as a 3mf mesh object, so that the project has geometry to draw. */
 function box(id: number, x: number, y: number, z: number): string {
@@ -34,7 +34,8 @@ function box(id: number, x: number, y: number, z: number): string {
     `<triangles>${faces.map(([a, b, c]) => `<triangle v1="${a}" v2="${b}" v3="${c}"/>`).join("")}</triangles></mesh></object>`;
 }
 
-export function slicerFile(logoPart = "11"): Buffer {
+export function slicerFile(logoPart = "11", lidInsert = false): Buffer {
+  const lid = (text: string) => (lidInsert ? text : "");
   const model = `<?xml version="1.0" encoding="UTF-8"?>
 <config>
   <object id="1"><metadata key="name" value="Case"/><metadata key="extruder" value="1"/>
@@ -43,9 +44,9 @@ export function slicerFile(logoPart = "11"): Buffer {
   </object>
   <object id="3"><metadata key="name" value="Insert"/><metadata key="extruder" value="3"/>
     <part id="30" subtype="normal_part"><metadata key="name" value="Insert"/></part>
-  </object>
+  </object>${lid(`<object id="4"><metadata key="name" value="Lid insert"/><metadata key="extruder" value="1"/><part id="40" subtype="normal_part"><metadata key="name" value="Lid insert"/></part></object>`)}
   <plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Case plate"/><model_instance><metadata key="object_id" value="1"/></model_instance></plate>
-  <plate><metadata key="plater_id" value="2"/><metadata key="plater_name" value=""/><model_instance><metadata key="object_id" value="3"/></model_instance></plate>
+  <plate><metadata key="plater_id" value="2"/><metadata key="plater_name" value=""/><model_instance><metadata key="object_id" value="3"/></model_instance>${lid(`<model_instance><metadata key="object_id" value="4"/></model_instance>`)}</plate>
   <plate><metadata key="plater_id" value="3"/><metadata key="plater_name" value=""/></plate>
 </config>`;
   const settings = {
@@ -67,8 +68,9 @@ export function slicerFile(logoPart = "11"): Buffer {
           <component p:path="/3D/Objects/parts.model" objectid="${logoPart}" transform="1 0 0 0 1 0 0 0 1 20 12 8"/>
         </components></object>
         <object id="3" type="model"><components><component p:path="/3D/Objects/parts.model" objectid="30" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></components></object>
-      </resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 100 100 0"/><item objectid="3" transform="1 0 0 0 1 0 0 0 1 100 100 0"/></build></model>`),
-      "3D/Objects/parts.model": strToU8(`<model><resources>${box(10, 60, 40, 8)}${box(Number(logoPart), 20, 16, 2)}${box(30, 30, 30, 4)}</resources></model>`),
+        ${lid(`<object id="4" type="model"><components><component p:path="/3D/Objects/parts.model" objectid="40" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></components></object>`)}
+      </resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 100 100 0"/><item objectid="3" transform="1 0 0 0 1 0 0 0 1 100 100 0"/>${lid(`<item objectid="4" transform="1 0 0 0 1 0 0 0 1 150 100 0"/>`)}</build></model>`),
+      "3D/Objects/parts.model": strToU8(`<model><resources>${box(10, 60, 40, 8)}${box(Number(logoPart), 20, 16, 2)}${box(30, 30, 30, 4)}${lid(box(40, 30, 20, 4))}</resources></model>`),
       "Metadata/model_settings.config": strToU8(model),
       "Metadata/project_settings.config": strToU8(JSON.stringify(settings)),
       "Metadata/plate_1.png": png,

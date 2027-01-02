@@ -67,7 +67,24 @@ export const isUnfinished = (print: JobPrint) => print.status !== "DONE" && prin
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const unique = <T,>(items: T[]) => [...new Set(items)];
 
-export const plateNames = (job: PrintJob) => unique(job.prints.map((print) => print.plateName));
+type PlateParts = NonNullable<JobPrint["parts"]>;
+/** A part's name, with its number when another on the plate has the same. */
+const partTitle = (parts: PlateParts, part: PlateParts["printed"][number]) =>
+  [...parts.printed, ...parts.leftOut].filter((each) => each.name === part.name).length > 1 ? `${part.name} (${part.occurrence})` : part.name;
+const partsWords = (parts: PlateParts) =>
+  parts.printed.length === 1 ? `${partTitle(parts, parts.printed[0])} only` : `${parts.printed.length} of ${parts.printed.length + parts.leftOut.length} parts`;
+const withParts = (name: string, print: JobPrint) => (print.parts ? `${name} · ${partsWords(print.parts)}` : name);
+/** The plate, and what is printed of it when that is not all (D125), such as "Inserts · Lid insert only". In the words of the desktop app. */
+export const plateWords = (print: JobPrint) => withParts(print.plateName, print);
+/** What a print is called among the copies of its plate. */
+export const printName = (print: JobPrint, quantity: number) => withParts(quantity === 1 ? print.plateName : `${print.plateName} ${print.copy} of ${quantity}`, print);
+/** What is printed of a plate and what is not, in full. Null when it is all of it. */
+export const partsLine = ({ parts }: JobPrint) => {
+  const names = (list: PlateParts["printed"]) => list.map((part) => partTitle(parts!, part)).join(", ");
+  return parts ? `Prints ${names(parts.printed)}. Leaves out ${names(parts.leftOut)}.` : null;
+};
+
+export const plateNames = (job: PrintJob) => unique(job.prints.map(plateWords));
 /** "Case, Lid × 3" */
 export const platesTimes = (job: PrintJob) => `${plateNames(job).join(", ")}${job.quantity > 1 ? ` × ${job.quantity}` : ""}`;
 /** Where a print goes: its machine, or only the kind of printer when none was chosen. */
@@ -113,9 +130,9 @@ export function statusDetail(job: PrintJob): string {
   const first = job.prints.find((print) => print.status === job.status);
   switch (job.status) {
     case "ATTENTION":
-      return `${first?.plateName}: ${first?.message ?? "stopped at the machine"}`;
+      return `${first && plateWords(first)}: ${first?.message ?? "stopped at the machine"}`;
     case "FAILED":
-      return `${first?.plateName}: ${first?.message ?? "could not be sliced"}`;
+      return `${first && plateWords(first)}: ${first?.message ?? "could not be sliced"}`;
     case "READY":
       return of ? `${of} · ${ready} ready to send` : `${count(ready, "print")} to send`;
     case "SLICING":

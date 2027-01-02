@@ -1,5 +1,10 @@
 package app.printdesk.engine
 
+import app.printdesk.model.JobPackage
+import app.printdesk.model.PlatePart
+import app.printdesk.model.PlateParts
+import app.printdesk.threemf.JobFile
+import app.printdesk.threemf.ZipIo
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -75,5 +80,45 @@ class BambuStudioCliTest {
   @Test
   fun `slices made before parts kept their own filament are not used again`() {
     assertEquals("bambu-studio 0 0 handoff-3", engine(slicing("")).identity)
+  }
+
+  @Test
+  fun `of a plate printed in part, exactly the chosen parts have to be there`() {
+    val parts = PlateParts(listOf(PlatePart("Lid insert", 1, "6")), listOf(PlatePart("Tray & clip", 1, "4")))
+    // As the server leaves the tray out: off, and not on the plate's list.
+    val file = jobFile().let { bytes ->
+      JobFile.withoutObjects(ZipIo.read(bytes), 2, setOf("4")).let(ZipIo::write)
+    }
+    fun slice(objects: List<String>) = engine(slicing(sliceInfo(objects))).slice(insertPlate.copy(parts = parts), FakeSource(file = file), work)
+
+    assertEquals(listOf(104.88), slice(listOf("Lid insert")).grams)
+    val failure = assertFailsWith<SliceFailed> { slice(allObjects) }
+    assertEquals("Inserts was sliced for P2S with 3 parts, where only 1 was to be printed.", failure.message)
+  }
+
+  @Test
+  fun `another choice of parts is another slice and another weight, and the whole plate is what it always was`() {
+    fun of(vararg printed: String) = insertPlate.copy(parts = PlateParts(printed.map { PlatePart(it) }, listOf(PlatePart("Clip"))))
+    val slicer = engine(slicing(sliceInfo(allObjects)))
+    val all = listOf(insertPlate, of("Lid insert"), of("Lid insert", "Tray"))
+    assertEquals(3, all.map { it.weighing() }.toSet().size)
+    assertEquals(3, all.map { it.sliceKey(slicer) }.toSet().size)
+  }
+
+  @Test
+  fun `of a plate printed in part, only the filaments of the chosen parts have to be used`() {
+    fun thing(id: Int, name: String, filament: Int) = """<object id="$id"><metadata key="name" value="$name"/><part id="${id * 10}" subtype="normal_part"><metadata key="extruder" value="$filament"/></part></object>"""
+    val whole = zip(
+      "Metadata/model_settings.config" to "<config>${thing(1, "Body", 2)}${thing(2, "Lid", 1)}" + """<plate><metadata key="plater_id" value="2"/>""" +
+        listOf(1, 2).joinToString("") { """<model_instance><metadata key="object_id" value="$it"/><metadata key="instance_id" value="0"/></model_instance>""" } + "</plate></config>",
+      "3D/3dmodel.model" to """<model><build><item objectid="1" printable="1"/><item objectid="2" printable="1"/></build></model>""",
+    )
+    fun without(id: String) = ZipIo.write(JobFile.withoutObjects(ZipIo.read(whole), 2, setOf(id)))
+    fun only(name: String, other: String) = insertPlate.copy(parts = PlateParts(listOf(PlatePart(name)), listOf(PlatePart(other))))
+    fun slice(job: JobPackage, file: ByteArray) = engine(slicing(sliceInfo(listOf(job.parts!!.printed.single().name)))).slice(job, FakeSource(file = file), work)
+
+    // The slice uses filament 1, which is the lid's. That the body's goes unused is as it should be.
+    assertEquals(listOf(104.88), slice(only("Lid", "Body"), without("1")).grams)
+    assertEquals("Inserts was sliced for P2S without using filament 2, so parts of it would come out in the wrong color.", assertFailsWith<SliceFailed> { slice(only("Body", "Lid"), without("2")) }.message)
   }
 }

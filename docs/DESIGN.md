@@ -2127,3 +2127,46 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     in sight.
   - The check before Bambu Connect (D90, D97) has the same drawing, to look at
     only: Bambu Connect asks for the trays itself, and is told nothing.
+- **D125. A job can print only some parts of a plate** (2027-01-02). The owner
+  wanted to print the one insert of a plate that holds two, without a plate of
+  its own for each.
+  - **What can be left out is an object**: what the slicer moves as one, with all
+    its parts, modifiers and paint. The apps call it a part, as people do. An
+    option between plates still decides which plates there are; this decides what
+    of a plate is printed, and is not an option: it has no name, default or color.
+  - **Chosen per job, not saved on the project.** It is about what is needed this
+    time. In the New job dialog a plate opens to its objects, each with its
+    outline and a tick, all ticked. Unticking the last leaves the plate out. It
+    holds for every copy and cannot be changed later; Duplicate makes another job.
+  - **By name and number**, as seam corners are (D103), since an object's id is
+    only good for one version. A job keeps its version, so it is not affected by
+    a newer one. Duplicating it onto a newer one carries over what is found by
+    name. What is gone, and what is new and so left out, is said in the dialog,
+    and with nothing found the whole plate is ticked.
+  - **How a slicer is told.** The object's place on that plate is switched off
+    (`printable="0"`, as a person does in the slicer), and it is taken off the
+    plate's list. Everything else stays where it was. Tried with Bambu Studio
+    02.09.02.65 and OrcaSlicer 2.5.5: switched off alone, OrcaSlicer still lists
+    the object as printed, so nobody could tell whether it was; and taking the
+    object out of the file moves layer height ranges, which are kept by an
+    object's number, to another object or none.
+  - **Filaments that only what is left out prints with are gone**: from the job's
+    colors, the file, the purge volumes and what must be loaded to send it.
+  - **The set is part of what is sliced**: of what a slice is known by, of an
+    estimate, and of which slices' weights are compared (D113), or a part alone
+    would be refused as far too light. A slice must have exactly the objects
+    chosen. That every filament is used (D123) is asked of those objects alone.
+    A whole plate is known by what it always was.
+  - **Said wherever a print is named**: "Inserts · Lid insert only", or "2 of 5
+    parts". The check before sending and the job's page name what is printed and
+    what is left out. The sliced file says it before the print code, shortened
+    to how many when a name is long. Of the web app's pages only the job's has
+    both lists; jobs are still made in the desktop app.
+  - **Older apps.** A request that names no parts is for the whole plate. A server
+    from before this refuses one that does, which the desktop app puts in words,
+    rather than print everything. An older desktop app shows such a job by its
+    plate's name alone, and duplicates it as a whole plate.
+  - **Limits.** Two instances of one object on a plate are one tick. An object
+    switched off in the imported file is listed, and choosing only it fails when
+    sliced. Parts are not chosen for a job that is already made. `15.sqm`
+    (schema 16).

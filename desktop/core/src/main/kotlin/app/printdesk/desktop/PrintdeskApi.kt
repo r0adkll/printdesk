@@ -93,7 +93,7 @@ interface PrintdeskApi : SliceSource {
   /** A PNG of the project, or of one job, in the colours the request gives. Null when there is nothing to draw. */
   fun preview(projectId: String, jobId: String?, request: ResolveRequest): ByteArray? = null
   /** A job's geometry as a [app.printdesk.model.MeshPack], or null when the server has none or is too old to send it. */
-  fun mesh(projectId: String, jobId: String): ByteArray? = null
+  fun mesh(projectId: String, jobId: String, only: Set<String>? = null): ByteArray? = null
 
   /**
    * Has the server read every machine of a printer (D96), which can take it some seconds. Empty
@@ -114,8 +114,8 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun flattenedPreset(ref: PresetRef) = get("/presets/${ref.presetId}/versions/${ref.version}", PresetVersion.serializer()).flattened
   override fun ownSettings(ref: PresetRef): List<String> = get("/presets/${ref.presetId}/versions/${ref.version}", PresetVersion.serializer()).ownSettings()
 
-  override fun mesh(projectId: String, jobId: String): ByteArray? = try {
-    send(request("/projects/$projectId/jobs/$jobId/mesh").GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+  override fun mesh(projectId: String, jobId: String, only: Set<String>?): ByteArray? = try {
+    send(request("/projects/$projectId/jobs/$jobId/mesh" + only?.let { "?only=" + URLEncoder.encode(it.sorted().joinToString(","), Charsets.UTF_8) }.orEmpty()).GET().build(), HttpResponse.BodyHandlers.ofByteArray())
   } catch (e: ServerRefusal) {
     if (e.status == 404) null else throw e
   }

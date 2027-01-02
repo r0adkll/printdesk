@@ -19,9 +19,9 @@ fun JobPackage.sliceKey(slicer: SlicerEngine): String =
 /** This without what makes no difference to the sliced result. */
 fun JobPackage.whatCounts(): JobPackage = copy(warnings = emptyList(), adjustments = adjustments.filter { it.outcome == AdjustmentOutcome.APPLIED })
 
-/** What slices have to have in common for their weights to be worth comparing: all but the colors and the slicer's own version. See [requireWeight]. */
+/** What slices have to have in common for their weights to be worth comparing: the same parts of the same plate, and all else but the colors and the slicer's own version. See [requireWeight]. */
 fun JobPackage.weighing(): String =
-  sha256((listOf(jobId, printer.id, engine, process) + filaments.sortedBy { it.position }.map { it.preset }).joinToString("\n"))
+  sha256((listOf(jobId, printer.id, engine, process) + filaments.sortedBy { it.position }.map { it.preset } + listOfNotNull(parts?.printed)).joinToString("\n"))
 
 fun sha256(text: String): String =
   MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }

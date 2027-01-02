@@ -8,6 +8,7 @@ import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.SliceOn
 import app.printdesk.model.StatusSource
+import app.printdesk.model.plateWords
 import app.printdesk.status.MachineStatus
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -128,7 +129,7 @@ class LiveHub(
 
   private fun notification(kind: NotificationKind, job: PrintJob, print: JobPrint?, message: String, copies: Int = 1) = LiveMessage.Notification(
     id = UUID.randomUUID().toString(), kind = kind, jobId = job.id, jobName = job.name, projectId = job.projectId,
-    printId = print?.id.takeIf { copies == 1 }, plateName = print?.plateName, copy = print?.copy.takeIf { copies == 1 },
+    printId = print?.id.takeIf { copies == 1 }, plateName = print?.plateWords, copy = print?.copy.takeIf { copies == 1 },
     machineName = print?.machineName.takeIf { kind != NotificationKind.SLICE_FAILED },
     message = message, atEpochMillis = clock(),
   )

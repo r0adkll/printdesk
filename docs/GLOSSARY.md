@@ -28,6 +28,9 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
   it take prints from software other than Bambu Lab's. It costs the printer the
   cloud and the Handy app (`docs/LAN-SENDING.md`).
 - **Part**: a named piece of geometry within a plate that can take its own color.
+  In the apps, *choosing the parts of a plate* is about its **objects**: what is
+  moved and printed as one, whatever it is made of (D125). **Partial print**: a
+  print of a plate without all of its objects.
 - **Slot**: a color role in a project (Body, Logo, Insert). Parts are assigned to slots.
 - **Option**: a choice made per job. A *shape option* selects plates or objects; a
   *color option* fills a slot from an allowed list of colors.

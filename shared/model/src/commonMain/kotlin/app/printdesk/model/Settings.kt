@@ -162,6 +162,8 @@ data class JobPackage(
   val adjustments: List<PackageAdjustment> = emptyList(),
   /** The slicer the file and the presets are for. A package from before there was a choice is for Bambu Studio. */
   val engine: SlicerId = SlicerId.BAMBU,
+  /** What is printed of the plate, when that is not all of it (D125). The job file already has the rest switched off. */
+  val parts: PlateParts? = null,
 )
 
 @Serializable

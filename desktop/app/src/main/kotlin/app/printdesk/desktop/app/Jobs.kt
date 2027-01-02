@@ -606,7 +606,7 @@ class Jobs(private val services: Services) {
 
   private fun inputsOf(pkg: JobPackage, job: PrintJob): String {
     val seams = services.recent.firstOrNull { it.id == job.projectId }?.seams.orEmpty().filter { it.job == pkg.jobName }
-    return sliceInputs(pkg.jobId, pkg.printer.id, pkg.machine, pkg.process, pkg.filaments.map { InputFilament(it.slot, it.color.hex, it.preset) }, seams, services.slicers[pkg.engine], pkg.adjustments.machineSettings)
+    return sliceInputs(pkg.jobId, pkg.printer.id, pkg.machine, pkg.process, pkg.filaments.map { InputFilament(it.slot, it.color.hex, it.preset) }, seams, services.slicers[pkg.engine], pkg.adjustments.machineSettings, pkg.parts)
   }
 
   private companion object {

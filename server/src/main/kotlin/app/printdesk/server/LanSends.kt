@@ -8,6 +8,7 @@ import app.printdesk.model.LanSendStage
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.StatusSource
+import app.printdesk.model.plateForFile
 import app.printdesk.server.db.Machine as Row
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.status.LanReadiness
@@ -238,7 +239,7 @@ class LanSends(
   /** No spaces, as it also goes into an address. */
   private fun remoteName(job: PrintJob, print: JobPrint) = nameOf(job, print).replace(' ', '_') + SLICED_SUFFIX
 
-  private fun nameOf(job: PrintJob, print: JobPrint) = printFileName(job.projectName, print.plateName, print.code).removeSuffix(SLICED_SUFFIX)
+  private fun nameOf(job: PrintJob, print: JobPrint) = printFileName(job.projectName, print.plateForFile(), print.code).removeSuffix(SLICED_SUFFIX)
 
   // ---- Sending ----
 

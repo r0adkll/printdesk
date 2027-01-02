@@ -11,6 +11,7 @@ import app.printdesk.model.JobPackage
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.SliceRecord
+import app.printdesk.model.plateForFile
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -102,7 +103,7 @@ class PrintFiles(private val workRoot: File, server: String) {
   private fun add(job: PrintJob, print: JobPrint, sliced: SlicedJob, source: String): SlicedJob {
     folder.mkdirs()
     synchronized(this) { index.files[print.code] }?.let { File(folder, it.name).delete() }
-    val named = File(folder, printFileName(job.projectName, print.plateName, print.code))
+    val named = File(folder, printFileName(job.projectName, print.plateForFile(), print.code))
     named.delete()
     // Outside the lock: a screen that asks for another print's file must not wait for this one's.
     Files.copy(sliced.file.toPath(), named.toPath())

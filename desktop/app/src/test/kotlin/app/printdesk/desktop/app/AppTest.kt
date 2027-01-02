@@ -42,6 +42,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsOff
@@ -102,6 +103,10 @@ import app.printdesk.desktop.app.screens.JobScreen
 import app.printdesk.desktop.app.screens.JobsScreen
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
+import app.printdesk.model.PlatePart
+import app.printdesk.model.PlateParts
+import app.printdesk.model.asPart
+import app.printdesk.model.only
 import app.printdesk.model.JobPart
 import app.printdesk.model.JobPrint
 import app.printdesk.model.MachinePrint
@@ -337,21 +342,43 @@ class AppTest {
       return (if (before == null) all else all.dropWhile { it.id != before }.drop(1)).take(limit)
     }
     override fun printJob(id: String) = jobReads.add(id).let { jobsFail }?.let { throw it() } ?: made.firstOrNull { it.id == id }
+    /** A server from before parts could be chosen takes no request that names some (D125). */
+    var knowsParts = true
     override fun createPrintJob(job: CreatePrintJob): PrintJob {
+      if (!knowsParts && job.plates.any { it.parts != null }) throw ServerRefusal(400, "the request body could not be read")
       asked += job
       val n = made.size + 1
       val request = ResolveRequest(job.colorway, job.choices)
       val prints = job.plates.flatMap { plate -> plate.copies.flatMap { on -> List(on.count) { on } }.mapIndexed { at, on -> Triple(plate.plate, at + 1, on) } }.mapIndexed { at, (plate, copy, on) ->
         val machine = kept?.firstOrNull { it.id == on.machineId }
         val printer = printerOf(machine?.printerId ?: on.printerId)
-        JobPrint("job$n-${at + 1}", "PD-TEST$n-${at + 1}", if (plate == "Inserts") "j2" else "j1", plate, copy, printer.id, printer.name, machine?.id, machine?.name, PrintStatus.SLICING, StatusSource.DESKTOP, null, null, null, null, null, null, engineOf(plate, job.engines), job.sliceOn ?: SliceOn.DESKTOP)
+        JobPrint("job$n-${at + 1}", "PD-TEST$n-${at + 1}", if (plate == "Inserts") "j2" else "j1", plate, copy, printer.id, printer.name, machine?.id, machine?.name, PrintStatus.SLICING, StatusSource.DESKTOP, null, null, null, null, null, null, engineOf(plate, job.engines), job.sliceOn ?: SliceOn.DESKTOP, parts = job.plates.first { it.plate == plate }.parts?.let { asked -> partsOf(plate, asked) })
       }
-      val slots = listOf("Body", "Logo").map { slot -> colorOf(request, slot).let { PrintJobSlot(slot, it.id, it.name, "PLA Basic", it.hex) } }
+      val newest = project(job.projectId).versions.last()
+      val printed = prints.distinctBy { it.plateId }.flatMap { print -> newest.jobs.first { it.id == print.plateId }.only(print.parts).parts.map { it.slotId } }.toSet()
+      val slots = newest.slots.filter { it.id in printed }.map { it.name }.map { slot -> colorOf(request, slot).let { PrintJobSlot(slot, it.id, it.name, "PLA Basic", it.hex) } }
       val now = ++clock
       return PrintJob(
-        "job$n", "PD-TEST$n", job.projectId, project(job.projectId).name, "v1", 2, job.name, job.note, job.orderRef, job.quantity, job.colorway, project.colorways.firstOrNull { it.id == job.colorway }?.name,
+        "job$n", "PD-TEST$n", job.projectId, project(job.projectId).name, newest.id, newest.number, job.name, job.note, job.orderRef, job.quantity, job.colorway, project.colorways.firstOrNull { it.id == job.colorway }?.name,
         project.options.mapNotNull { option -> answer(request, option)?.let { option.name to it } }.toMap(), slots, prints, now, now, adjustments = job.adjustments,
       ).also { made += it }
+    }
+    private fun partsOf(plate: String, asked: List<PlatePart>): PlateParts {
+      val (printed, leftOut) = project.versions.last().jobs.first { it.name == plate }.objects.map { it.asPart }.partition { part -> asked.any { it.name == part.name && it.occurrence == part.occurrence } }
+      return PlateParts(printed, leftOut)
+    }
+    /** Has the newest version's Inserts hold these things, each in the Body slot but for the lid's, which is in the Logo's. */
+    fun withInserts(vararg names: String, versionId: String = "v1") = apply {
+      val seen = HashMap<String, Int>()
+      val objects = names.mapIndexed { at, name ->
+        val w = if ("insert" in name) 30.0 - at * 6 else 9.0
+        fun at(x: Double, y: Double) = FlatPoint(x * w, y * w * 0.7)
+        val outline = listOf(at(-1.0, -0.8), at(-0.8, -1.0), at(0.8, -1.0), at(1.0, -0.8), at(1.0, 0.8), at(0.8, 1.0), at(-0.8, 1.0), at(-1.0, 0.8))
+        JobObject("$versionId-o$at", name, seen.merge(name, 1, Int::plus)!!, ObjectShape(outline, emptyList(), listOf(-w, -w * 0.7, 0.0), listOf(w, w * 0.7, 5.0), listOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 50.0 * at, 60.0, 0.0), true))
+      }
+      val last = project.versions.last()
+      val version = last.copy(id = versionId, jobs = last.jobs.map { job -> if (job.name != "Inserts") job else job.copy(objects = objects, parts = objects.map { JobPart(it.objectId + "p", it.objectId, "p", it.name, it.name, if (it.name == "Lid insert") "s2" else "s1", emptyMap()) }) })
+      project = project.copy(versions = project.versions.filter { it.id != versionId } + version)
     }
     private fun put(job: PrintJob): PrintJob {
       val now = job.copy(updatedAtEpochMillis = ++clock, status = overallStatus(job.prints.map { it.status }), counts = PrintStatus.entries.associateWith { status -> job.prints.count { it.status == status } })
@@ -366,6 +393,7 @@ class AppTest {
       val print = find(jobId).prints.first { it.id == printId }
       refusePackage?.let { throw ServerRefusal(422, it) }
       return jobPackage(find(jobId).projectId, print.plateId, ResolveRequest(find(jobId).colorwayId, find(jobId).choices, mapOf(print.plateName to print.printerId)))
+        .let { pkg -> print.parts?.let { parts -> pkg.copy(parts = parts, filaments = pkg.filaments.filter { each -> find(jobId).slots.any { it.slot == each.slot } }.mapIndexed { at, it -> it.copy(position = at + 1) }) } ?: pkg }
         .let { it.copy(engine = print.engine, adjustments = Adjustments.settle(flattenedPreset(it.process), flattenedPreset(it.machine), print.engine, find(jobId).adjustments)) }.also { given += it }
     }
     /** Every package a print was sliced from. */
@@ -553,8 +581,8 @@ class AppTest {
     val meshed = CopyOnWriteArrayList<String>()
     var models = true
     var meshFails: String? = null
-    override fun mesh(projectId: String, jobId: String): ByteArray? {
-      meshed += jobId
+    override fun mesh(projectId: String, jobId: String, only: Set<String>?): ByteArray? {
+      meshed += jobId + only?.joinToString(",", " ").orEmpty()
       meshFails?.let { throw ServerRefusal(500, it) }
       if (!models) return null
       fun box(slot: String, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) = app.printdesk.model.MeshPart(
@@ -4009,6 +4037,20 @@ class AppTest {
   }
 
   @Test
+  fun `the check of a partial print says what it leaves out, and matches only the filaments it needs`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    server.needed = listOf(PrintFilament(1, NeededFilament("PLA", "#C9A24A"), 9.0))
+    server.change("job2", "job2-1") { it.copy(parts = PlateParts(lidOnly, listOf(PlatePart("Body insert"), PlatePart("Clip")))) }
+    openMarketStock(server, live)
+    press("Send Inserts · Lid insert only from the server")
+    onAllNodesWithTextCompat("Prints Lid insert. Leaves out Body insert, Clip.").onLast().assertExists()
+    onNodeWithContentDescription("Tray for Gold").assertTextContains("A2")
+    onNodeWithContentDescription("Tray for Black").assertDoesNotExist()
+    shot("76-server-check-parts")
+  }
+
+  @Test
   fun `a print with more filaments than trays says what to load`() = runDesktopComposeUiTest(1440, 900) {
     val server = sendingShop()
     val live = FakeLive()
@@ -4532,6 +4574,153 @@ class AppTest {
     press("Notifications")
     onNodeWithText("macOS does not let Printdesk show notifications. Allow them in System Settings, under Notifications.").assertExists()
     shot("44-notifications-refused")
+  }
+
+  // Parts of a plate (D125)
+
+  private val lidOnly = listOf(PlatePart("Lid insert"))
+
+  @Test
+  fun `one part of a plate is printed without the others, in every place that names the print`() = runDesktopComposeUiTest(1280, 900) {
+    val server = workshop().withInserts("Body insert", "Lid insert", "Clip", "Clip")
+    val sent = Sent()
+    val services = services(server, sent, presets = printers())
+    openProject(services)
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Print Case and lid")
+    onNodeWithText("All 4 parts").assertExists()
+    press("Choose the parts of Inserts")
+    for (each in listOf("Body insert", "Clip (1)", "Clip (2)")) press("Print $each of Inserts")
+    onNodeWithContentDescription("Print Lid insert of Inserts").assertIsOn()
+    onNodeWithContentDescription("Print Clip (2) of Inserts").assertIsOff()
+    onNodeWithText("Lid insert only").assertExists()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("70-new-job-parts")
+    // Only the lid insert is in the Logo's color, so the Body's is not asked for.
+    assertEquals(0, onAllNodes(androidx.compose.ui.test.hasText("PLA Basic Black")).fetchSemanticsNodes().size)
+    assertEquals("j2 v1-o1", server.meshed.last())
+    assertEquals(lidOnly, server.estimated.last().plates.single().parts)
+
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(lidOnly, server.asked.single().plates.single().parts)
+    assertEquals(listOf("Gold"), server.made.single().slots.map { it.colorName })
+    press("Open job Pocket Case · Gold")
+    onAllNodesWithTextCompat("Inserts · Lid insert only").onFirst().assertExists()
+    onNodeWithText("Prints Lid insert. Leaves out Body insert, Clip (1), Clip (2).").assertExists()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("71-job-page-parts")
+    press("Send Inserts · Lid insert only")
+    onNodeWithText("Before you send Inserts · Lid insert only").assertExists()
+    onAllNodesWithTextCompat("Prints Lid insert. Leaves out Body insert, Clip (1), Clip (2).").onLast().assertExists()
+    shot("72-check-parts")
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    onNodeWithText("Open in Bambu Connect").performClick()
+    waitForIdle()
+    assertEquals("Pocket Case - Inserts - Lid insert only PD-TEST1-1.gcode.3mf", sent.files.single().name)
+
+    press("Jobs")
+    onNodeWithText("Inserts · Lid insert only").assertExists()
+    press("Show the prints of Pocket Case · Gold")
+    onNodeWithText("Lid insert only").assertExists()
+    shot("73-job-rows-parts")
+    press("Open job Pocket Case · Gold")
+    onNodeWithText("Duplicate").performClick()
+    waitForIdle()
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(server.asked[0].plates, server.asked[1].plates)
+  }
+
+  @Test
+  fun `a plate with its last part unticked is left out, and has all of them when it is ticked again`() = runDesktopComposeUiTest(1280, 900) {
+    val server = FakeServer().withInserts("Body insert", "Lid insert")
+    openProject(services(server, presets = printers()))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    // There is nothing to choose where the server names no more than one.
+    onNodeWithContentDescription("Choose the parts of Case and lid").assertDoesNotExist()
+    press("Choose the parts of Inserts")
+    press("Print Body insert of Inserts")
+    press("Print Lid insert of Inserts")
+    onNodeWithText("Left out").assertExists()
+    onNodeWithContentDescription("Print Inserts").assertIsOff()
+    press("Print Inserts")
+    onNodeWithText("All 2 parts").assertExists()
+
+    press("Choose the parts of Inserts")
+    press("Print Body insert of Inserts")
+    // Leaving the plate out and taking it back is no reason to forget what was chosen on it.
+    press("Print Inserts")
+    press("Print Inserts")
+    onNodeWithText("Lid insert only").assertExists()
+    press("Print all parts of Inserts")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(listOf(null, null), server.asked.single().plates.map { it.parts })
+  }
+
+  @Test
+  fun `a server too old to leave parts out is said to be, and nothing is made`() = runDesktopComposeUiTest(1280, 900) {
+    val server = FakeServer().withInserts("Body insert", "Lid insert").apply { knowsParts = false }
+    openProject(services(server, presets = printers()))
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Choose the parts of Inserts")
+    press("Print Body insert of Inserts")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    onNodeWithText("The job was not created: this server cannot print only some parts of a plate yet. Update it, or tick them all.").assertExists()
+    press("Print all parts of Inserts")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(1, server.made.size)
+  }
+
+  @Test
+  fun `a duplicate for a newer version keeps the parts it knows by name, and says what it could not`() = runDesktopComposeUiTest(1280, 900) {
+    val server = FakeServer().withInserts("Body insert", "Lid insert", "Clip")
+    fun make(vararg parts: String) = server.createPrintJob(CreatePrintJob("p1", parts.joinToString(), 1, listOf(PlateCopies("Inserts", listOf(CopiesOn(1, null, "p1s")), parts.map { PlatePart(it) }))))
+    make("Lid insert", "Clip")
+    make("Clip")
+    server.withInserts("Body insert", "Lid insert", "Hook", versionId = "v2")
+    openProject(services(server, presets = printers()))
+    press("Open job Lid insert, Clip")
+    onNodeWithText("Duplicate").performClick()
+    waitForIdle()
+    onNodeWithText("Inserts no longer has Clip, which this job printed.", substring = true).assertExists()
+    onNodeWithText("Inserts has Hook now, which this job did not know. It is left out.", substring = true).assertExists()
+    onNodeWithText("Lid insert only").assertExists()
+    shot("74-duplicate-parts")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(lidOnly, server.asked.last().plates.single().parts)
+
+    press("Jobs")
+    press("Open job Clip")
+    onNodeWithText("Duplicate").performClick()
+    waitForIdle()
+    onNodeWithText("None of the parts this job printed of Inserts are in the project's newest version, so all of it is ticked.", substring = true).assertExists()
+    onNodeWithText("All 3 parts").assertExists()
+  }
+
+  @Test
+  fun `a machine's card says that a print is only part of its plate, while it prints and when it comes next`() = runDesktopComposeUiTest(1280, 860) {
+    val server = shop().withInserts("Body insert", "Lid insert", "Clip")
+    val parts = { printed: Int -> server.project.versions.last().jobs.first { it.name == "Inserts" }.objects.map { it.asPart }.let { all -> PlateParts(all.takeLast(printed), all.dropLast(printed)) } }
+    val job = server.createPrintJob(CreatePrintJob("p1", "Lid insert for a friend", 1, listOf(PlateCopies("Inserts", listOf(CopiesOn(1, "m2")), lidOnly))))
+    server.change(job.id, job.prints[0].id) { it.copy(status = PrintStatus.PRINTING, slice = PrintSlice(2400, 9.0, listOf(9.0), "b".repeat(64), "the server")) }
+    server.change("job2", "job2-1") { it.copy(parts = parts(2)) }
+    val live = FakeLive()
+    openShop(server, live)
+    hear(live) { say(told("m1", resting)); say(told("m2", atPrint, code = "PD-TEST4-1")); say(told("m3", resting)) }
+    onNodeWithText("Pocket Case · Inserts · Lid insert only").assertExists()
+    onNodeWithText("Inserts · 2 of 3 parts").assertExists()
+    shot("75-machines-parts")
   }
 }
 

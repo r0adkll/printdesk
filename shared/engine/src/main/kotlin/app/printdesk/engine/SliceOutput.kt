@@ -124,6 +124,10 @@ internal fun requireWhole(job: JobPackage, output: SliceOutput, expected: List<S
     val what = missing?.joinToString(", ") ?: "${expected.size - output.objects.size} of its ${expected.size} objects"
     throw SliceFailed("${job.jobName} was sliced for ${job.printer.name} without $what. The slicer leaves out what does not fit on the plate. Check the plate in ${job.engine.label}.")
   }
+  // Nothing that was left out on purpose may come back. Of a whole plate the slicer is taken at its word, as before.
+  if (job.parts != null && output.objects.size > expected.size) {
+    throw SliceFailed("${job.jobName} was sliced for ${job.printer.name} with ${output.objects.size} parts, where only ${expected.size} ${if (expected.size == 1) "was" else "were"} to be printed.")
+  }
   if (output.grams.values.sum() <= 0.0) throw SliceFailed("${job.jobName} was sliced for ${job.printer.name}, but it uses no filament, so something is wrong with the slice.")
   // Each part is there, but some in the filament of another (D123).
   val unused = filaments - output.grams.keys

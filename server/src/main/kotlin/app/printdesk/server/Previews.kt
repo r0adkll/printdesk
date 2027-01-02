@@ -55,13 +55,15 @@ class Previews(private val files: FileStore, private val options: Options) {
   /**
    * The geometry of [jobId], a part at a time with the slot it fills, packed for a client to draw (D84).
    * Null when there is none. It may be a plate of any version, as a job can be for an earlier one (D107).
+   * [only] keeps to the objects with these ids.
    */
-  fun mesh(project: Project, jobId: String): ByteArray? {
+  fun mesh(project: Project, jobId: String, only: Set<String>? = null): ByteArray? {
     val version = project.versions.firstOrNull { version -> version.jobs.any { it.id == jobId } } ?: return null
     val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
     val archive = ZipIo.read(files.get(version.templateFile) ?: return null)
-    val slotOfPart = job.parts.associate { (it.objectId to it.partId) to it.slotId }
-    val parts = ThreeMfMeshes.read(archive, job.parts.map { it.objectId }.toSet()).mapNotNull { mesh -> slotOfPart[mesh.objectId to mesh.partId]?.let { MeshPart(it, mesh.vertices, mesh.triangles) } }
+    val wanted = job.parts.filter { only == null || it.objectId in only }
+    val slotOfPart = wanted.associate { (it.objectId to it.partId) to it.slotId }
+    val parts = ThreeMfMeshes.read(archive, wanted.map { it.objectId }.toSet()).mapNotNull { mesh -> slotOfPart[mesh.objectId to mesh.partId]?.let { MeshPart(it, mesh.vertices, mesh.triangles) } }
     return if (parts.isEmpty()) null else MeshPack.encode(parts)
   }
 

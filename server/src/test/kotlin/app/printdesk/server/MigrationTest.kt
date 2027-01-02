@@ -98,8 +98,14 @@ class MigrationTest {
 
   /** What there was before the server could show a machine's camera. */
   private fun Statement.backToNoCameras() {
+    backToWholePlates()
     executeUpdate("ALTER TABLE machine DROP COLUMN camera_ended")
     executeUpdate("ALTER TABLE machine DROP COLUMN camera")
+  }
+
+  /** What there was before a job could have only some parts of a plate. */
+  private fun Statement.backToWholePlates() {
+    executeUpdate("ALTER TABLE print_job DROP COLUMN parts_json")
   }
 
   /** The tables of jobs, which every database older than them lacks. */
@@ -456,6 +462,35 @@ class MigrationTest {
       val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
       try {
         assertEquals(listOf(listOf(PackageAdjustment("route-layer-starts", AdjustmentOutcome.APPLIED)), null), upgraded.printJobs.get(job.id)!!.prints.map { it.slice!!.adjustments })
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `a job from before parts could be chosen prints all of its plates`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val project = before.projects.confirm(before.imports.create("a.3mf", BareMeshUpload.bytes).id, ConfirmImport("Thing", listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
+      val color = before.options.createColor(SaveColor("Black", "#000000"))
+      before.options.saveOptions(project, SaveOptions(listOf(ProjectOption("Main", OptionKind.COLOR, slot = "Main", allowedColors = listOf(color.id), defaultColor = color.id))))
+      val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+      val job = before.printJobs.create(CreatePrintJob(project.id, "First", 1, listOf(PlateCopies("Plate", listOf(CopiesOn(1, printerId = p1s.id))))))
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.backToWholePlates()
+          it.executeUpdate("PRAGMA user_version = 15")
+        }
+      }
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        assertEquals(job, upgraded.printJobs.get(job.id))
+        assertEquals(listOf(null), upgraded.printJobs.get(job.id)!!.prints.map { it.parts })
       } finally {
         upgraded.close()
       }

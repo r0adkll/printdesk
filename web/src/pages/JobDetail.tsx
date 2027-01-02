@@ -15,7 +15,7 @@ import { SendingNote, ServerSendDialog } from "@/components/serverSend";
 import { useLive } from "@/lib/live";
 import { useMachineStatuses } from "@/lib/machines";
 import { duration, jobTiming, momentAlone, printTiming, sentFromServer, useNow } from "@/lib/times";
-import { count, grams, isUnfinished, jobKeys, jobStatusLabel, statusWords, statuses, summary, totals, unique, useRefreshInterval, where } from "@/lib/jobs";
+import { count, grams, isUnfinished, jobKeys, jobStatusLabel, partsLine, plateWords, printName, statusWords, statuses, summary, totals, unique, useRefreshInterval, where } from "@/lib/jobs";
 
 export function JobDetail() {
   const { id = "" } = useParams();
@@ -161,7 +161,7 @@ export function JobDetail() {
       {watched && <CameraDialog machine={watched} onClose={() => setWatching(null)} />}
       {checked && (
         <ServerSendDialog
-          key={checked.id} job={job} print={checked} name={job.quantity === 1 ? checked.plateName : `${checked.plateName} ${checked.copy} of ${job.quantity}`}
+          key={checked.id} job={job} print={checked} name={printName(checked, job.quantity)}
           asking={asking === checked.id} refusal={notBegun[attempt(checked)] ?? null} onSend={(how) => void send(checked, how)} onClose={() => setChecking(null)}
         />
       )}
@@ -194,8 +194,9 @@ function PlateCard({ job, prints, busy, serverSlices, timingOf, isSending, whyNo
   return (
     <Card className="@container">
       <div className="flex flex-wrap items-baseline gap-x-3 border-b border-border px-4 py-3">
-        <h2 className="font-display text-base font-semibold">{name}</h2>
+        <h2 className="font-display text-base font-semibold">{plateWords(prints[0])}</h2>
         <span className="text-sm text-muted">{count(prints.length, "copy", "copies")} · sliced for {unique(prints.map((print) => print.printerName)).join(", ")} with {unique(prints.map((print) => slicerName(print.engine))).join(" and ")}</span>
+        {prints[0].parts && <p className="basis-full text-sm text-muted">{partsLine(prints[0])}</p>}
       </div>
       <ul aria-label={`Copies of ${name}`} className="divide-y divide-border">
         {prints.map((print) => {

@@ -63,6 +63,7 @@ import app.printdesk.model.MachinePrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.Printer
+import app.printdesk.model.nameOf
 import app.printdesk.status.Camera
 import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
@@ -471,7 +472,7 @@ internal fun Services.runningOn(machine: Machine, status: MachineStatus?): Machi
 
 private fun workOf(machine: Machine, status: MachineStatus?, active: List<PrintJob>, ended: List<MachinePrint>): MachinesScreen.Work {
   fun PrintJob.named(print: JobPrint) = MachinesScreen.Print(id, name, projectName, nameOf(print), print)
-  fun MachinePrint.named() = MachinesScreen.Print(jobId, jobName, projectName, if (quantity == 1) print.plateName else "${print.plateName} ${print.copy} of $quantity", print)
+  fun MachinePrint.named() = MachinesScreen.Print(jobId, jobName, projectName, print.nameOf(quantity), print)
   val code = status?.code?.takeIf { status.state?.isBusy == true }
   // Someone can have marked it done while it still prints, and then it is among those that ended.
   val running = code?.let {

@@ -203,10 +203,10 @@ class Slicing(
    */
   fun estimates(project: Project, request: EstimateRequest): List<PlateEstimate> {
     val jobs = project.versions.last().jobs.associateBy { it.name }
-    return request.plates.distinct().mapNotNull { (plate, printer) ->
+    return request.plates.distinct().mapNotNull { (plate, printer, parts) ->
       val job = jobs[plate] ?: return@mapNotNull null
       try {
-        val draft = packages.draft(project, job.id, ResolveRequest(request.colorway, request.choices, mapOf(plate to printer), request.engines), request.adjustments) ?: return@mapNotNull null
+        val draft = packages.draft(project, job.id, ResolveRequest(request.colorway, request.choices, mapOf(plate to printer), request.engines), request.adjustments, parts) ?: return@mapNotNull null
         if (draft.about.printer.id != printer || draft.about.engine !in engines.ids) return@mapNotNull null
         val wanted = draft.about.whatCounts()
         if (sliced.madeLike(draft.about.weighing()).none { it.whatCounts().copy(file = "") == wanted }) return@mapNotNull null
