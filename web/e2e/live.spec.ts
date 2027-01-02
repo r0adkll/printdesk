@@ -116,6 +116,35 @@ test("live: while cut off it says so, and reads again once back", async ({ page,
   await expect(page.getByText("Added while away").first()).toBeVisible(soon);
 });
 
+test("live: what a machine says shows on its card as it says it, and nothing is asked for it", async ({ page, request }) => {
+  const printer = (await send(request, "post", "/printers", { name: "Bench P1S", model: "Bambu Lab P1S", machinePreset: null })).id;
+  const state = {
+    activity: "IDLE", activityName: "IDLE", progressPercent: null, remainingMinutes: null, layer: null, totalLayers: null, jobName: null, fileName: null, nozzles: [], amsUnits: [], externalSpools: [],
+    nozzleTemperature: null, bedTemperature: null, error: null, updatedAtEpochMillis: Date.now(),
+  };
+  const status = (change: object) => ({ machineId: "heron", machineName: "Heron", readAtEpochMillis: Date.now(), state: { ...state, ...change }, problem: null, printCode: null, lastHeardAtEpochMillis: null });
+  let asked = 0;
+  // No printer can be reached from a test, so there is one made up, which speaks over the real connection.
+  await page.route(/\/api\/v1\/machines(\/|$)/, async (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/ended-prints")) return route.fulfill({ json: [] });
+    if (url.endsWith("/status")) { asked++; return route.fulfill({ json: status({}) }); }
+    return route.fulfill({ json: { machines: [{ id: "heron", name: "Heron", printerId: printer, host: "192.0.2.10", serial: "01P00A000000000", fingerprint: "00".repeat(32), hasCode: true, issuerVerified: true }], statusUnavailable: null } });
+  });
+  let open: WebSocketRoute | undefined;
+  await page.routeWebSocket(/\/api\/v1\/live$/, (socket) => { socket.connectToServer(); open = socket; });
+  await signIn(page, "/machines");
+  const card = page.getByRole("list", { name: "Machines" }).getByRole("listitem", { name: "Heron" });
+  await expect(card).toContainText("Nothing printing.");
+  await page.waitForLoadState("networkidle");
+  asked = 0;
+  open!.send(JSON.stringify({ type: "machineStatus", status: status({ activity: "PRINTING", progressPercent: 42, remainingMinutes: 72, jobName: "Cable clip" }) }));
+  await expect(card).toContainText("Printing 42%", soon);
+  await expect(card).toContainText("1h 12m left");
+  await expect(page.getByText(/^Not live/)).toHaveCount(0);
+  expect(asked).toBe(0);
+});
+
 test("live: signed in with a token there is no connection, and nothing is said of one", async ({ browser }) => {
   const context = await browser.newContext({ baseURL: `http://localhost:${port}` });
   const page = await context.newPage();

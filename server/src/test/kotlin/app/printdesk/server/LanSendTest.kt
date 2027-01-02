@@ -307,7 +307,7 @@ class LanSendTest {
       assertEquals(emptySet(), printer.ftp.files.keys.toSet())
     }
     scene(prepare = { losesFiles = true }) {
-      assertTrue("did not find the file" in job().failsToSend())
+      assertTrue("did not find the file under the address" in job().failsToSend())
       assertEquals(emptyList(), printer.begun)
     }
   }

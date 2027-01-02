@@ -16,8 +16,6 @@ data class PrinterControl(
   val hasStorage: Boolean? = null,
   /** The id of the print it has, as whoever sent that gave it. */
   val taskId: String? = null,
-  /** The fault it shows, as the eight digits people look up, such as `0500-4004`. Null for none. */
-  val fault: String? = null,
 )
 
 /** The printer's answer to one command. */
@@ -33,7 +31,6 @@ internal fun readControl(print: JsonObject) = PrinterControl(
   acceptsCommands = acceptsCommands(print),
   hasStorage = print.text("sdcard")?.let { text -> text.toBooleanStrictOrNull() ?: ("HAS_" in text.uppercase()) },
   taskId = print.text("subtask_id")?.takeIf { it != "0" },
-  fault = print.text("print_error")?.toLongOrNull()?.takeIf { it > 0 }?.let { it.toString(16).uppercase().padStart(8, '0').chunked(4).joinToString("-") },
 )
 
 /** Three signs, each on its own firmware. That it has refused a command outweighs the others. */

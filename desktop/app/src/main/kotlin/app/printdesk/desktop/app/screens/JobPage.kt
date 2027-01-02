@@ -156,7 +156,10 @@ private fun Actions(state: JobScreen.State, job: PrintJob) {
   var sure by remember(job.id) { mutableStateOf(false) }
   Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
     StatusPill(job.status, job.progress, job.name)
-    Text(job.summary(), Modifier.weight(1f).padding(start = Space.xs), style = Type.muted, maxLines = 1)
+    Column(Modifier.weight(1f).padding(start = Space.xs), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(job.summary(), style = Type.muted, maxLines = 1)
+      job.timing(ticking(services.now), services::machineAt)?.let { Text(it, maxLines = 1) }
+    }
     if (sure) {
       Text("Its files on this computer go too.", style = Type.muted, maxLines = 1)
       Button("Really delete?", { jobs.delete(job) { state.leave() } }, kind = ButtonKind.Danger)

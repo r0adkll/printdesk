@@ -21,6 +21,7 @@ import app.printdesk.model.CreateToken
 import app.printdesk.model.CreatedToken
 import app.printdesk.model.ImportDraft
 import app.printdesk.model.JobPackage
+import app.printdesk.model.MachinePrint
 import app.printdesk.model.Material
 import app.printdesk.model.Me
 import app.printdesk.model.Preset
@@ -180,6 +181,7 @@ object OpenApi {
     Operation("GET", "$P/machines", "List machines, the physical printers on the network, without their access codes", response = Machines.serializer()),
     Operation("POST", "$P/machines", "Read a machine's status and, only if that worked, add it. A certificate from no known authority is refused unless its fingerprint is accepted", SaveMachine.serializer(), Machine.serializer(), 201, mapOf(502 to NOT_READ, 503 to NO_KEY), mapOf(502 to MachineNotRead.serializer())),
     Operation("POST", "$P/machines/test", "Connect to a machine once and say how far it got; stores nothing. A certificate from no known authority stops it unless its fingerprint is accepted", TestMachine.serializer(), MachineTest.serializer()),
+    Operation("GET", "$P/machines/ended-prints", "The last prints that were done or stopped on each machine, newest first. At most 3 for each, or limit up to 20", response = list(MachinePrint.serializer()), alsoAnswers = mapOf(422 to "The limit makes no sense"), optionalQuery = listOf("limit")),
     Operation("PUT", "$P/machines/{id}", "Change a machine; another address, serial or access code is tried first", SaveMachine.serializer(), Machine.serializer(), alsoAnswers = mapOf(409 to "The stored access code cannot be decrypted, so it must be sent again", 502 to NOT_READ, 503 to NO_KEY), errorBodies = mapOf(502 to MachineNotRead.serializer())),
     Operation("DELETE", "$P/machines/{id}", "Delete a machine", status = 204),
     Operation("GET", "$P/machines/{id}/lan-send", "Whether the server may send prints straight to a machine over the local network, and whether the machine says it would take them. Asks the machine nothing", response = LanSending.serializer()),

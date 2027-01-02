@@ -38,18 +38,15 @@ import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Swatch
 import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Type
+import app.printdesk.desktop.code
 import app.printdesk.desktop.fitOf
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintJobSlot
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.SliceOn
-import app.printdesk.model.printCodeIn
 import app.printdesk.status.FilamentFit
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import app.printdesk.status.MachineStatus
 import java.util.Locale
 
 // How a job and its prints are put in words and shown, the same on every screen that has them (D107).
@@ -91,17 +88,28 @@ private val PILL = RoundedCornerShape(50)
 @Composable
 private fun Pill(status: PrintStatus, progress: Int?, modifier: Modifier, menu: Boolean) {
   val color = status.color()
+  Pill(status.words(progress), color, modifier, menu) {
+    when (status) {
+      PrintStatus.PRINTING -> MarkShape(Mark.Busy(progress))
+      // Nothing to see to yet: a ring in place of a dot.
+      PrintStatus.SLICING, PrintStatus.SENT, PrintStatus.CANCELLED -> Ring(color)
+      else -> Dot(color)
+    }
+  }
+}
+
+@Composable
+internal fun Ring(color: Color) = Box(Modifier.size(7.dp).border(1.5.dp, color, CircleShape))
+
+/** A state in a word and a [mark], for a job, a print or a machine alike. */
+@Composable
+internal fun Pill(words: String, color: Color, modifier: Modifier = Modifier, menu: Boolean = false, mark: @Composable () -> Unit) {
   Row(
     modifier.clip(PILL).background(color.copy(alpha = 0.10f)).border(1.dp, color.copy(alpha = 0.40f), PILL).padding(horizontal = 9.dp, vertical = 3.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    when (status) {
-      PrintStatus.PRINTING -> MarkShape(Mark.Busy(progress))
-      // Nothing to see to yet: a ring in place of a dot.
-      PrintStatus.SLICING, PrintStatus.SENT, PrintStatus.CANCELLED -> Box(Modifier.size(7.dp).border(1.5.dp, color, CircleShape))
-      else -> Dot(color)
-    }
-    Text(status.words(progress), style = Type.body.copy(color = color, fontWeight = FontWeight.Medium), maxLines = 1)
+    mark()
+    Text(words, style = Type.body.copy(color = color, fontWeight = FontWeight.Medium), maxLines = 1)
     if (menu) Text("▾", style = Type.label.copy(color = color))
   }
 }
@@ -166,29 +174,7 @@ internal fun PrintJob.machinesLine(): String = prints.map { it.machineName ?: it
 /** Time and grams of every print, once all that are to be printed are sliced. */
 internal fun PrintJob.totals(): Pair<Long, Double>? = prints.filter { it.status != PrintStatus.CANCELLED }.map { it.slice ?: return null }.ifEmpty { null }?.let { all -> all.sumOf { it.seconds } to all.sumOf { it.grams } }
 
-internal fun duration(seconds: Long) = if (seconds >= 3600) "${seconds / 3600}h ${"%02d".format(seconds % 3600 / 60)}m" else "${seconds / 60}m"
 internal fun grams(value: Double) = "%.1f g".format(Locale.ROOT, value)
-
-private val DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-private fun day(epochMillis: Long): LocalDate = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
-
-/** How long ago something was, as it would be said. */
-internal fun ago(then: Long, now: Long): String {
-  val minutes = (now - then) / 60_000
-  val days = day(then).until(day(now)).days
-  return when {
-    minutes < 1 -> "just now"
-    minutes < 60 -> "$minutes min ago"
-    day(then) == day(now) || minutes < 6 * 60 -> "${minutes / 60} h ago"
-    day(then).plusDays(1) == day(now) -> "yesterday"
-    day(then).plusDays(7) > day(now) -> "$days days ago"
-    else -> DAY.format(day(then))
-  }
-}
-
-/** A time of day, with its date when that is not today. */
-internal fun moment(epochMillis: Long, now: Long = System.currentTimeMillis()): String =
-  if (day(epochMillis) == day(now)) "at ${timeOf(epochMillis)}" else "${DAY.format(day(epochMillis))} at ${timeOf(epochMillis)}"
 
 /** A job's colors, one over the edge of the other. */
 @Composable
@@ -243,10 +229,14 @@ internal fun LoadLine(filaments: List<ToLoad>, modifier: Modifier = Modifier, br
   }
 }
 
-/** What there is to say of a print at this point: when it ends or ended, why it stopped, where its file is, or what to load. */
+/** What a print's machine says, when it is at this print. */
+internal fun Services.machineAt(print: JobPrint): MachineStatus? = print.machineId?.let(watch::status)?.takeIf { it.code == print.code }
+
+/** What there is to say of a print at this point: when it ends or ended or how long it takes, why it stopped, where its file is, or what to load. */
 @Composable
 internal fun PrintNote(services: Services, job: PrintJob, print: JobPrint, modifier: Modifier = Modifier) {
   val muted = Type.muted
+  val timing = print.timing(services.machineAt(print), ticking(services.now), services.live.isUp)
   when (print.status) {
     PrintStatus.SLICING -> Text(
       when (services.jobs.slicingHere(print)) {
@@ -258,17 +248,14 @@ internal fun PrintNote(services: Services, job: PrintJob, print: JobPrint, modif
       modifier, style = muted, maxLines = 1,
     )
     PrintStatus.READY -> when {
-      services.jobs.hasFile(print) -> LoadLine(services.toLoad(job, print), modifier, brief = true)
+      services.jobs.hasFile(print) -> Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        timing?.let { Text(it, style = muted, maxLines = 1) }
+        LoadLine(services.toLoad(job, print), brief = true)
+      }
       print.slice == null -> Text("Not sliced", modifier, style = muted, maxLines = 1)
       else -> Text(if (print.sliceOn == SliceOn.SERVER) "Its file is no longer on the server" else if (services.jobs.slicedHere(print)) "Its file is no longer here" else "Sliced on another computer", modifier, style = Type.body.copy(color = Ink.warn), maxLines = 1)
     }
-    PrintStatus.SENT -> Text(print.sentAtEpochMillis?.let { "Sent ${moment(it, services.now())}" } ?: "Sent", modifier, style = muted, maxLines = 1)
-    PrintStatus.PRINTING -> Text(
-      print.machineId?.let(services.watch::state)?.takeIf { printCodeIn(it.jobName.orEmpty()) == print.code }?.remainingMinutes?.let { "Ends about ${timeOf(services.now() + it * 60_000L)}" }
-        ?: print.startedAtEpochMillis?.let { "Started ${moment(it, services.now())}" } ?: "On the printer",
-      modifier, style = muted, maxLines = 1,
-    )
-    PrintStatus.DONE -> Text(print.finishedAtEpochMillis?.let { "Finished ${moment(it, services.now())}" } ?: "Finished", modifier, style = muted, maxLines = 1)
+    PrintStatus.SENT, PrintStatus.PRINTING, PrintStatus.DONE -> Text(timing ?: if (print.status == PrintStatus.DONE) "Finished" else "On the printer", modifier, style = muted, maxLines = 2)
     PrintStatus.FAILED -> Text(print.message ?: "It could not be sliced", modifier, style = Type.body.copy(color = Ink.danger))
     PrintStatus.ATTENTION -> Text(print.message ?: "It stopped at the printer", modifier, style = Type.body.copy(color = Ink.warn))
     PrintStatus.CANCELLED -> Text("Not printed", modifier, style = muted, maxLines = 1)

@@ -1824,3 +1824,37 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     not let programs read it, so it is known from search results only.
   - Where these disagree or are silent, only a printer can tell.
     `docs/LAN-SENDING.md` lists what to find out.
+- **D117. Machines show how they are now; setting them up is a press away**
+  (2027-01-01). Builds on D96, D98, D107 and D109.
+  - The Machines page opens on **Now**: a card for each machine, side by side,
+    with one word, icon and color for how it stands, the print it is at with a
+    link to its job, what is loaded, the prints that are to go to it and the
+    last three that ended on it. **Setup** has what the page was before:
+    addresses, serials, the certificate note, and adding, changing and deleting.
+    The web app and the desktop app have the same words and order.
+  - A card names no address, serial or access code. The server's message about
+    a machine it cannot read can hold them, so the card has its own words for
+    each kind of problem and the message itself is under Setup.
+  - Three kinds of trouble are told apart: **Offline** (not reached, or it says
+    nothing), **Needs setup** (it refused the code, or is not the device that was
+    added: only a person can mend that) and **Needs attention** (the printer
+    itself reports an error, or its last print failed).
+  - A print that is not one of Printdesk's is said to be so, with its file's name.
+  - The server adds to what it says of a machine: the code of the print it is at
+    (`printCode`), so that no app has to find it in a name; when it was last heard,
+    beside a problem (`lastHeardAtEpochMillis`, not kept over a restart); nozzle
+    and bed temperature; and the printer's error (`print_error`) as it is shown on
+    the printer, in words for those that stop prints most. The words are our own,
+    after Bambu's public list. `GET /machines/ended-prints` has the last prints
+    that ended on each machine.
+  - Without the live connection the page asks every 15 seconds, for a machine
+    with a problem every minute, and never by itself for one that needs setup:
+    asking hurries the server to try again, and a printer can shut out whoever
+    keeps sending a wrong code.
+  - **A clock time is only given for a print that is under way**, from what its
+    machine says is left: "Finishes at 3:40 PM · 1h 12m left". One that has not
+    begun has a length from its slice: "Takes about 2h 05m". Nobody knows when it
+    will begin, so no time is made up. A whole job says both, apart: "Printing
+    now finishes at 3:40 PM · 4h 10m of printing still to start". A time on
+    another day has its day, and all are written as the reader's system writes
+    them. This replaces "Ends about 15:40".

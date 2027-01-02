@@ -33,6 +33,7 @@ import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -118,6 +119,29 @@ class PrintFollowingTest {
   }
 
   private fun JobPrint.brief() = listOf(status, statusSource, progress, message)
+
+  @Test
+  fun `the last prints that ended are known for each machine, newest first`() = scene {
+    val job = job(4)
+    for (at in 0..2) {
+      now.addAndGet(1000)
+      says(PrinterActivity.PRINTING, job.file(at), percent = 50)
+      says(if (at == 1) PrinterActivity.FAILED else PrinterActivity.FINISHED, job.file(at), percent = 60)
+    }
+    now.addAndGet(1000)
+    says(PrinterActivity.PRINTING, job.file(3), machine = "right")
+    fun ended(limit: Int) = graph.printJobs.lastEnded(limit).map { Triple(it.print.machineId, it.print.copy, it.print.status) }
+    val all = listOf(Triple("left", 3, PrintStatus.DONE), Triple("left", 2, PrintStatus.ATTENTION), Triple("left", 1, PrintStatus.DONE))
+    assertEquals(all, ended(3))
+    assertEquals(all.take(2), ended(2))
+    assertEquals(listOf(job.id, "For the shop", "Pocket Case", 4), graph.printJobs.lastEnded(1).single().let { listOf(it.jobId, it.jobName, it.projectName, it.quantity) })
+
+    // Not printed after all, and printed on another machine.
+    job.set(PrintStatus.CANCELLED, 2)
+    says(PrinterActivity.FINISHED, job.file(3), machine = "right")
+    assertEquals(all.drop(1) + Triple("right", 4, PrintStatus.DONE), ended(3))
+    assertFailsWith<InvalidException> { ended(0) }
+  }
 
   @Test
   fun `a print goes from sent to printing to done as the machine says, and each is told once`() = scene {

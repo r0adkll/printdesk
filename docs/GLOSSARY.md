@@ -44,6 +44,11 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
 - **Machine**: one physical printer on the network, whose status can be read.
   It is one of a printer; several machines can share one. Not to be confused
   with a *machine preset*, the slicer's name for a printer's settings.
+- **Up next**: the prints of a machine that are ready to send, or sent and not
+  started yet. Printdesk keeps no queue; it only shows them (D117).
+- **Offline, needs setup, needs attention**: a machine that cannot be reached; one
+  that refuses what it was added with; one whose printer reports an error or
+  whose last print failed (D117).
 - **Run**: superseded by **job** (D105). Older decisions still say it.
 - **Plate template**: the stored form of a plate: a 3mf holding geometry,
   arrangement and per-object overrides, with all printer, process and filament

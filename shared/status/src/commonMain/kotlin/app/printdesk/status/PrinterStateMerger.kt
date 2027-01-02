@@ -1,5 +1,6 @@
 package app.printdesk.status
 
+import kotlin.math.roundToInt
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -119,8 +120,9 @@ private fun JsonArray.byId(): Map<String, JsonObject>? =
 
 private fun readState(print: JsonObject, at: Long): PrinterState {
   val activityName = print.text("gcode_state")
+  val activity = activityName?.let(::activityOf)
   return PrinterState(
-    activity = activityName?.let(::activityOf),
+    activity = activity,
     activityName = activityName,
     progressPercent = print.int("mc_percent")?.takeIf { it in 0..100 },
     remainingMinutes = print.int("mc_remaining_time")?.takeIf { it >= 0 },
@@ -132,8 +134,16 @@ private fun readState(print: JsonObject, at: Long): PrinterState {
     externalSpools = readExternal(print),
     updatedAtEpochMillis = at,
     fileName = print.text("gcode_file"),
+    nozzleTemperature = print.temperature("nozzle"),
+    bedTemperature = print.temperature("bed"),
+    error = print.number("print_error")?.toLong()?.let(::printerError)
+      // That a print was cancelled is nothing wrong with the printer once that print is out of the way.
+      ?.takeUnless { it.isCancelled && activity != PrinterActivity.FAILED },
   )
 }
+
+private fun JsonObject.temperature(of: String): Temperature? =
+  number("${of}_temper")?.let { Temperature(it.roundToInt(), number("${of}_target_temper")?.roundToInt()) }
 
 private fun activityOf(name: String) = when (name.uppercase()) {
   "IDLE" -> PrinterActivity.IDLE

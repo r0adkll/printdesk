@@ -32,9 +32,9 @@ class PrinterControlTest {
   }
 
   @Test
-  fun storageTaskAndFaultAreRead() {
-    assertEquals(PrinterControl(null, true, "77", "0500-4004"), control(""""sdcard":true,"subtask_id":"77","print_error":83902468"""))
-    assertEquals(PrinterControl(null, false, null, null), control(""""sdcard":"NO_SDCARD","subtask_id":"0","print_error":0"""))
+  fun storageAndTaskAreRead() {
+    assertEquals(PrinterControl(null, true, "77"), control(""""sdcard":true,"subtask_id":"77""""))
+    assertEquals(PrinterControl(null, false, null), control(""""sdcard":"NO_SDCARD","subtask_id":"0""""))
     assertEquals(true, control(""""sdcard":"HAS_SDCARD_NORMAL"""").hasStorage)
   }
 

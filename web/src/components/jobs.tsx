@@ -4,7 +4,8 @@ import { Ban, Check, CircleDashed, CircleDot, CircleX, Printer, Send, TriangleAl
 import { Link } from "react-router";
 import type { PrintJob, PrintStatus } from "@/lib/api";
 import { Card, Swatch } from "@/components/ui";
-import { age, count, duration, grams, jobStatusLabel, orderLine, platesTimes, statusDetail, totals, unique, where } from "@/lib/jobs";
+import { duration } from "@/lib/times";
+import { age, count, grams, jobStatusLabel, orderLine, platesTimes, statusDetail, totals, unique, where } from "@/lib/jobs";
 
 /** Each status has its own word and shape, so that none is told by color alone. */
 export const statusLook: Record<PrintStatus, { icon: typeof Check; tone: string }> = {
@@ -18,7 +19,9 @@ export const statusLook: Record<PrintStatus, { icon: typeof Check; tone: string 
   CANCELLED: { icon: Ban, tone: "border-border bg-bg text-subtle" },
 };
 
-export const pill = (status: PrintStatus) => clsx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium", statusLook[status].tone);
+/** A state in a word and an icon, for a job, a print or a machine alike. */
+export const pillShape = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium";
+export const pill = (status: PrintStatus) => clsx(pillShape, statusLook[status].tone);
 
 export function StatusPill({ status, label }: { status: PrintStatus; label: string }) {
   const Icon = statusLook[status].icon;

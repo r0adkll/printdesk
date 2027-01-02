@@ -133,7 +133,7 @@ class MachineWatch(
     private val latest = MutableStateFlow<MachineStatus?>(null)
     @Volatile private var isConnected = false
     @Volatile private var starter: PrintStarter? = null
-    @Volatile private var lastHeard: Heard.State? = null
+    @Volatile private var lastReport: Heard.State? = null
     /** Everything heard, for whoever waits for something. It goes on over a break in the connection. */
     private val heardNow = MutableSharedFlow<Heard>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val moved = Channel<Unit>(Channel.CONFLATED)
@@ -141,6 +141,7 @@ class MachineWatch(
     @Volatile private var lastTried = TimeSource.Monotonic.markNow()
     private var lastLogged = ""
     private var couldFollowUp = true
+    private var lastHeard: Long? = null
 
     // Last, so that everything above is there when it starts.
     val job: Job = scope.launch {
@@ -150,7 +151,7 @@ class MachineWatch(
 
     fun stop() = job.cancel()
 
-    fun link(): MachineLink? = MachineLink(lastHeard ?: return null, starter ?: return null, heardNow)
+    fun link(): MachineLink? = MachineLink(lastReport ?: return null, starter ?: return null, heardNow)
 
     fun renamed(row: Row) {
       this.row = row
@@ -168,7 +169,11 @@ class MachineWatch(
     }
 
     private fun know(state: PrinterState?, problem: StatusProblem?) {
-      latest.value = MachineStatus(row.id, row.name, clock(), state.takeIf { problem == null }, problem)
+      if (state != null) lastHeard = state.updatedAtEpochMillis
+      latest.value = MachineStatus(
+        row.id, row.name, clock(), state.takeIf { problem == null }, problem,
+        printCode = state?.printCode(), lastHeardAtEpochMillis = lastHeard.takeIf { problem != null },
+      )
       moved.trySend(Unit)
       // The kind and not the message, which can name a serial.
       val now = problem?.kind?.name ?: "read"
@@ -194,7 +199,7 @@ class MachineWatch(
               hasState = true
               isConnected = true
               know(heard.state, null)
-              lastHeard = heard
+              lastReport = heard
               report(heard)
             }
             is Heard.Silence -> if (!hasState) know(null, heard.problem)
@@ -205,7 +210,7 @@ class MachineWatch(
         }
         isConnected = false
         starter = null
-        lastHeard = null
+        lastReport = null
         if (ended == null) continue // stepped aside, and nothing is wrong
         // After a break the last state stands until connecting again has failed, as most breaks are short.
         if (!hasState) know(null, ended)
@@ -321,4 +326,5 @@ private fun PrinterState.withoutTime() = copy(updatedAtEpochMillis = 0)
 private fun PrinterState.withoutProgress() = copy(
   updatedAtEpochMillis = 0, progressPercent = null, remainingMinutes = null, layer = null,
   amsUnits = amsUnits.map { it.copy(humidity = null, temperatureCelsius = null) },
+  nozzleTemperature = null, bedTemperature = null,
 )

@@ -15,7 +15,7 @@ import app.printdesk.status.LanSendPlan
 import app.printdesk.status.LanSending
 import app.printdesk.status.PlannedFilament
 import app.printdesk.status.PrinterActivity
-import app.printdesk.status.PrinterControl
+import app.printdesk.status.PrinterError
 import app.printdesk.status.SendOverLan
 import app.printdesk.status.TrayChoice
 import app.printdesk.status.TrayPlace
@@ -374,7 +374,7 @@ class LanSends(
 
   /** Tells the machine, once, and waits for what it does. */
   private suspend fun start(link: MachineWatch.MachineLink, command: StartCommand, code: String): Outcome {
-    val faultBefore = link.last.control.fault
+    val errorBefore = link.last.state.error
     var last: Heard.State = link.last
     val outcome = withTimeoutOrNull(timing.confirmWithin) {
       link.heard
@@ -385,7 +385,7 @@ class LanSends(
             is Heard.Answered -> refusal(heard, command)
             is Heard.State -> {
               last = heard
-              outcomeOf(heard, command, code, faultBefore)
+              outcomeOf(heard, command, code, errorBefore)
             }
             else -> null
           }
@@ -403,16 +403,17 @@ class LanSends(
     return Outcome.Refused(if (reason?.contains("verif", ignoreCase = true) == true) NOT_IN_DEVELOPER_MODE else "The machine refused the print" + (reason?.let { ": \"$it\"." } ?: "."))
   }
 
-  private fun outcomeOf(heard: Heard.State, command: StartCommand, code: String, faultBefore: String?): Outcome? {
-    val control: PrinterControl = heard.control
+  private fun outcomeOf(heard: Heard.State, command: StartCommand, code: String, errorBefore: PrinterError?): Outcome? {
+    val control = heard.control
+    val error = heard.state.error?.takeIf { it != errorBefore }
     val activity = heard.state.activity
     val isOurs = control.taskId == command.taskId
     return when {
       activity in BUSY -> if (isOurs || heard.state.printCode() == code) Outcome.Began else null
       control.acceptsCommands == false -> Outcome.Refused(NOT_IN_DEVELOPER_MODE)
-      // Only faults that are known to end a start. Another can come and go while it gets ready.
-      control.fault != faultBefore && control.fault in FAULTS -> Outcome.Refused("The machine did not start the print: ${FAULTS[control.fault]} (${control.fault}).")
-      activity == PrinterActivity.FAILED && isOurs -> Outcome.Refused("The machine gave up the print before it began" + (control.fault?.let { " ($it)." } ?: "."))
+      // Only errors that are known to end a start. Another can come and go while it gets ready.
+      error?.code in START_ERRORS -> Outcome.Refused("The machine did not start the print. ${error?.message ?: START_ERRORS[error?.code]} (${error?.code})")
+      activity == PrinterActivity.FAILED && isOurs -> Outcome.Refused("The machine gave up the print before it began" + (error?.let { " (${it.code})." } ?: "."))
       else -> null
     }
   }
@@ -464,13 +465,19 @@ class LanSends(
       "bambu lab p1s" to Model("01P", needsCard = true, calibratesVibration = true),
       "bambu lab p2s" to Model("22E", needsCard = false, calibratesVibration = false),
     )
-    val FAULTS = mapOf(
-      "0500-4002" to "it did not find the file under the address it was given",
-      "0500-4003" to "it could not read the file",
-      "0500-4004" to "it is busy",
-      "0500-C010" to "its storage could not be read or written",
-      "0700-8012" to "it did not accept the choice of trays",
-      "07FF-8012" to "it did not accept the choice of trays",
+
+    /** Those that end a start, with what they mean where [PrinterError] does not know it. */
+    val START_ERRORS = mapOf(
+      "0500-4002" to "It did not find the file under the address it was given.",
+      "0500-4003" to null,
+      "0500-4004" to null,
+      "0500-4006" to null,
+      "0500-400B" to null,
+      "0500-4037" to null,
+      "0500-4038" to null,
+      "0500-C010" to "Its storage could not be read or written.",
+      "0700-8012" to "It did not accept the choice of trays.",
+      "07FF-8012" to "It did not accept the choice of trays.",
     )
   }
 }

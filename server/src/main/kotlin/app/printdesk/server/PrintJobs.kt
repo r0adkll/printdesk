@@ -6,6 +6,7 @@ import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPrint
 import app.printdesk.model.LanSendProgress
+import app.printdesk.model.MachinePrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintJobSlot
 import app.printdesk.model.PrintSlice
@@ -248,6 +249,16 @@ class PrintJobs(
   fun printsSeenPrintingOn(machineId: String): List<Pair<String, JobPrint>> =
     q.printsSeenPrintingOn(machineId).executeAsList().mapNotNull { print(it.print_job_id, it.id) }
 
+  /** The last [limit] prints that ended on each machine there is, the newest first. */
+  fun lastEnded(limit: Int): List<MachinePrint> {
+    if (limit !in 1..MAX_ENDED) throw InvalidException("limit must be from 1 to $MAX_ENDED")
+    return db.transactionWithResult {
+      db.machineQueries.machines().executeAsList().flatMap { q.lastEndedOn(it.id, limit.toLong()).executeAsList() }.mapNotNull { row ->
+        get(row.print_job_id)?.let { job -> MachinePrint(job.id, job.name, job.projectName, job.quantity, job.prints.first { it.id == row.id }) }
+      }
+    }
+  }
+
   private fun print(jobId: String, printId: String) = get(jobId)?.prints?.firstOrNull { it.id == printId }?.let { jobId to it }
 
   /** As the others, but [step] can answer null to leave the print as it is. */
@@ -373,6 +384,8 @@ class PrintJobs(
   companion object {
     const val DEFAULT_LIMIT = 50
     private const val MAX_LIMIT = 200
+    const val DEFAULT_ENDED = 3
+    private const val MAX_ENDED = 20
     private const val MAX_NAME = 100
     private const val MAX_QUANTITY = 50
     private val SHA_256 = Regex("[0-9a-f]{64}")

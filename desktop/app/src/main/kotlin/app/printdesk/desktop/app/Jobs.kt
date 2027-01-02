@@ -564,7 +564,7 @@ data class Target(val printerId: String, val machineId: String? = null)
 /** Whether a job with this overall status is the person's turn. */
 val PrintStatus.waitsForYou: Boolean get() = this == PrintStatus.READY || this == PrintStatus.FAILED || this == PrintStatus.ATTENTION
 
-private val POLL = 15.seconds
+internal val POLL = 15.seconds
 
 /**
  * Keeps what a screen shows of the jobs up to date while it is in front: read at once, and then as

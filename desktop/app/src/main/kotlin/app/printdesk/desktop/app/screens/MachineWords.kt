@@ -5,9 +5,6 @@ import app.printdesk.desktop.app.ui.Ink
 import app.printdesk.status.PrinterActivity
 import app.printdesk.status.PrinterState
 import app.printdesk.status.Tray
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 // How a machine and what it has loaded are put in words, the same on every screen that shows one.
 
@@ -20,9 +17,17 @@ internal fun Tray.place(): String {
   return if (ams >= 128) amsName(ams) else "${amsName(ams)}, slot ${position + 1}"
 }
 
+/** What is on a spool, as its maker calls it or failing that the kind of plastic. */
+internal fun Tray.material(): String = if (isEmpty) "Empty" else subBrand?.ifBlank { null } ?: materialType?.ifBlank { null } ?: "Unknown"
+
+internal fun Tray.left(): String? = remainingPercent?.takeIf { !isEmpty }?.let { "$it% left" }
+
+/** For those who cannot see the swatch. */
+internal fun Tray.saidAloud(): String = listOfNotNull(material(), colorHex?.takeIf { !isEmpty }, left()).joinToString(", ")
+
 internal fun PrinterState.words(): String {
   val percent = progressPercent?.let { " $it%" }.orEmpty()
-  val left = remainingMinutes?.let { ", $it min left" }.orEmpty()
+  val left = remainingMinutes?.let { ", ${duration(it * 60L)} left" }.orEmpty()
   return when (activity) {
     PrinterActivity.IDLE -> "Idle"
     PrinterActivity.PREPARING -> "Preparing to print"
@@ -53,6 +58,3 @@ internal fun PrinterState.dot(): Color = when (activity) {
   PrinterActivity.PAUSED -> Ink.warn
   PrinterActivity.OTHER, null -> Ink.subtle
 }
-
-private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
-internal fun timeOf(epochMillis: Long): String = CLOCK.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
