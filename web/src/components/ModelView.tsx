@@ -1,10 +1,13 @@
 // A job as a model to turn (D84): drag turns it, the wheel zooms. Drawn on a canvas by lib/solid,
 // in the page or, expanded, in a dialog over most of the window.
 import clsx from "clsx";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, X } from "lucide-react";
 import { api } from "@/lib/api";
+import type { Job, JobSeam } from "@/lib/api";
+import { SEAM_MARK, seamMarks } from "@/lib/seams";
 import { decodeMesh, Solid } from "@/lib/solid";
+import type { MeshPart } from "@/lib/solid";
 
 const START = { yaw: 0.6, pitch: 0.55, zoom: 1 };
 // The most pixels drawn along the canvas's long side. Drawing is done here in script, so while the
@@ -12,14 +15,19 @@ const START = { yaw: 0.6, pitch: 0.55, zoom: 1 };
 const MOVING_PIXELS = 1600;
 const RESTING_PIXELS = 3200;
 const REST_MS = 150;
+/** The accent, as the post at a seam corner is drawn. */
+const MARK_COLOR = "#c8f250";
 
 type View = typeof START;
 
-/** [jobs] are the ones that print; [colors] gives each slot id its shade, as "#RRGGBB". [stamp] changes when the geometry might. */
-export function ModelView({ projectId, jobs, colors, stamp, className }: { projectId: string; jobs: { jobId: string; name: string }[]; colors: Record<string, string | undefined>; stamp: string; className?: string }) {
+/**
+ * [jobs] are the ones that print; [colors] gives each slot id its shade, as "#RRGGBB". [stamp] changes
+ * when the geometry might. [plates] and [seams] say where to stand a post for a chosen seam corner.
+ */
+export function ModelView({ projectId, jobs, plates, seams, colors, stamp, className }: { projectId: string; jobs: { jobId: string; name: string }[]; plates: Job[]; seams: JobSeam[]; colors: Record<string, string | undefined>; stamp: string; className?: string }) {
   const [picked, setPicked] = useState<string | null>(null);
   const job = jobs.find((each) => each.jobId === picked) ?? jobs[0];
-  const [solid, setSolid] = useState<Solid | null>(null);
+  const [parts, setParts] = useState<MeshPart[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [view, setView] = useState(START);
   const [expanded, setExpanded] = useState(false);
@@ -34,21 +42,27 @@ export function ModelView({ projectId, jobs, colors, stamp, className }: { proje
 
   useEffect(() => {
     let stale = false;
-    setSolid(null);
+    setParts(null);
     setNote(null);
     setView(START);
     if (!job) return;
     api.mesh(projectId, job.jobId)
-      .then((pack) => { if (!stale) pack ? setSolid(new Solid(decodeMesh(pack))) : setNote("There is no model for this plate."); })
+      .then((pack) => { if (!stale) pack ? setParts(decodeMesh(pack)) : setNote("There is no model for this plate."); })
       .catch((e: Error) => { if (!stale) setNote(e.message); });
     return () => { stale = true; };
   }, [projectId, job?.jobId, stamp]);
+
+  // The posts are added here and not fetched: choosing a corner keeps the model and how it is turned.
+  const plate = plates.find((each) => each.id === job?.jobId);
+  const marks = plate ? seamMarks(plate, seams) : [];
+  const marked = JSON.stringify(marks.map((mark) => Array.from(mark.vertices)));
+  const solid = useMemo(() => (parts ? new Solid([...parts, ...marks]) : null), [parts, marked]);
 
   const chip = "rounded-full border bg-bg/80 px-2.5 py-0.5 text-xs";
   const stage = (
     <>
       {solid ? (
-        <Canvas solid={solid} colors={colors} view={view} onView={setView} label={`Model of ${job?.name ?? "the plate"}, drag to turn`} />
+        <Canvas solid={solid} colors={{ ...colors, [SEAM_MARK]: MARK_COLOR }} view={view} onView={setView} label={`Model of ${job?.name ?? "the plate"}, drag to turn`} />
       ) : (
         <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted">{note ?? (job ? "Loading the model…" : "Nothing prints with these choices.")}</p>
       )}
@@ -59,7 +73,7 @@ export function ModelView({ projectId, jobs, colors, stamp, className }: { proje
         {solid && <button type="button" onClick={() => setView(START)} className={clsx(chip, "border-border text-muted hover:text-fg")}>Reset view</button>}
         {solid && !expanded && <button ref={expand} type="button" aria-haspopup="dialog" onClick={() => setExpanded(true)} className={clsx(chip, "flex items-center gap-1 border-border text-muted hover:text-fg")}><Maximize2 aria-hidden className="size-3" />Expand</button>}
       </div>
-      {solid && <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-subtle">Drag to turn · scroll to zoom</p>}
+      {solid && <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-subtle">Drag to turn · scroll to zoom{solid.slots.includes(SEAM_MARK) && " · the green post is where the seam is hidden"}</p>}
     </>
   );
   const box = "relative overflow-hidden rounded-xl border border-border bg-[#24272D]";

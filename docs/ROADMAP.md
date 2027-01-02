@@ -170,7 +170,8 @@ Milestone 3 progress:
 - Desktop layout reworked into one window of panes (D67).
 - Presets screen reworked: a printer at a time, a review before sending (D69).
 - An earlier slice is reused when nothing has changed (D70).
-- An object's seam can be hidden at a chosen corner (D103). Not printed yet.
+- An object's seam can be hidden at a chosen corner (D103), chosen in the
+  desktop app or the web app (D120). Confirmed on a print.
 - Jobs are kept on the server, with their prints and codes, behind an API
   (D105).
 - Jobs are made, sliced in the background and sent in the desktop app, in
