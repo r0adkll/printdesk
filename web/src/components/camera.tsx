@@ -6,16 +6,23 @@ import clsx from "clsx";
 import { Camera as CameraIcon, CameraOff, Check, CircleDashed, LoaderCircle, Play, RefreshCw, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Camera, Machine } from "@/lib/api";
+import { keep, reread } from "@/lib/fresh";
 import { Button, Notice } from "@/components/ui";
 import { Running, StandPill } from "@/components/machineCards";
 import { Panel } from "@/components/serverSend";
 import { cameraKeys, cameraWords, canTryAgain, isTrouble, useCamera, useCameraFeed, useObjectUrl, useOnScreen, useStill } from "@/lib/camera";
+import { CameraPlayer } from "@/lib/cameraVideo";
 import { jobKeys, useActiveJobs } from "@/lib/jobs";
 import { useLive } from "@/lib/live";
 import { isBusy, problemWords, standOf, useMachineStatuses, workOf } from "@/lib/machines";
 import { moment, useNow } from "@/lib/times";
 
 const SLOW = "Slow feed, about 1 frame a second";
+
+/** A still, which is a video of one picture where the printer sends video: the server never decodes it. */
+const Still = ({ url, isVideo, label }: { url: string; isVideo: boolean; label: string }) => (isVideo
+  ? <video src={url} aria-label={label} muted playsInline autoPlay disablePictureInPicture className="size-full object-contain" />
+  : <img src={url} alt={label} className="size-full object-contain" />);
 
 /** The newest still on a machine's card. Pressing it opens the live view. */
 export function CameraStill({ machine }: { machine: Machine }) {
@@ -27,7 +34,7 @@ export function CameraStill({ machine }: { machine: Machine }) {
   return (
     <div ref={root} className="border-t border-border">
       <button type="button" onClick={() => setOpen(true)} aria-label={`Watch ${machine.name}`} className="group relative block aspect-video w-full overflow-hidden bg-black text-left text-white">
-        {still.url ? <img src={still.url} alt={`What the camera of ${machine.name} saw`} className="size-full object-contain" />
+        {still.url ? <Still url={still.url} isVideo={still.isVideo} label={`What the camera of ${machine.name} saw`} />
           : (
             <span className="flex size-full flex-col items-center justify-center gap-1.5 px-6 pb-6 text-center text-xs text-white/75">
               {still.why ? <CameraOff aria-hidden className="size-5" /> : <CameraIcon aria-hidden className="size-5" />}
@@ -87,9 +94,22 @@ function LiveView({ machine }: { machine: Machine }) {
   const client = useQueryClient();
   const [picture, setPicture] = useState<Blob | null>(null);
   const [asking, setAsking] = useState(false);
-  const feed = useCameraFeed(machine.id, true, (part) => setPicture(new Blob([part], { type: "image/jpeg" })));
+  const screen = useRef<HTMLVideoElement>(null);
+  const player = useRef<CameraPlayer | null>(null);
+  const [plays, setPlays] = useState(false);
+  const [unplayable, setUnplayable] = useState<string | null>(null);
+  const feed = useCameraFeed(
+    machine.id, true,
+    (part) => player.current ? player.current.add(part) : setPicture(new Blob([part], { type: "image/jpeg" })),
+    (codec) => {
+      setUnplayable(null);
+      player.current ??= new CameraPlayer(screen.current!, setUnplayable);
+      player.current.begin(codec);
+    },
+  );
+  useEffect(() => () => { player.current?.close(); player.current = null; }, []);
   const still = useStill(machine.id, false);
-  const url = useObjectUrl(picture) ?? still.url;
+  const url = useObjectUrl(picture);
   const { camera, cut } = feed;
   // The card shows the newest when this closes.
   useEffect(() => () => void client.invalidateQueries({ queryKey: cameraKeys.still(machine.id) }), [client, machine.id]);
@@ -110,9 +130,12 @@ function LiveView({ machine }: { machine: Machine }) {
   return (
     <div className="flex flex-col gap-1.5">
       <Screen>
-        {url && <img src={url} alt={`What the camera of ${machine.name} sees`} className="size-full object-contain" />}
+        {url ? <img src={url} alt={`What the camera of ${machine.name} sees`} className="size-full object-contain" />
+          : still.url && !plays && <Still url={still.url} isVideo={still.isVideo} label={`What the camera of ${machine.name} saw`} />}
+        <video ref={screen} aria-hidden={!plays} onLoadedData={() => setPlays(true)} aria-label={`What the camera of ${machine.name} sees`} muted playsInline disablePictureInPicture className={clsx("absolute inset-0 size-full object-contain", !plays && "opacity-0")} />
         {asking || (!cut && (!camera || state === "CONNECTING")) ? <Over busy title="Connecting to the camera…" />
           : cut ? <Over busy title="Lost the connection to the server">Trying again…</Over>
+          : unplayable && state === "LIVE" ? <Over title={unplayable}><Button onClick={() => void again()}><RefreshCw aria-hidden className="size-4" /> Try again</Button></Over>
           : camera && state !== "LIVE" && (
             <Over title={cameraWords[camera.state]}>
               <p className="max-w-prose text-white/80">{camera.message}</p>
@@ -122,7 +145,7 @@ function LiveView({ machine }: { machine: Machine }) {
             </Over>
           )}
       </Screen>
-      {state === "LIVE" && !cut && <p className="text-xs text-muted">{camera?.kind === "FRAMES" ? SLOW : "Live"}</p>}
+      {state === "LIVE" && !cut && !unplayable && <p className="text-xs text-muted">{camera?.kind === "FRAMES" ? SLOW : "Live"}</p>}
     </div>
   );
 }
@@ -133,7 +156,7 @@ function StillsOnly({ machine }: { machine: Machine }) {
   return (
     <>
       <Screen>
-        {still.url ? <img src={still.url} alt={`What the camera of ${machine.name} saw`} className="size-full object-contain" /> : <Over busy={!still.why} title={still.why ?? "Getting a picture…"} />}
+        {still.url ? <Still url={still.url} isVideo={still.isVideo} label={`What the camera of ${machine.name} saw`} /> : <Over busy={!still.why} title={still.why ?? "Getting a picture…"} />}
       </Screen>
       <p className="text-xs text-muted">{still.takenAt != null && `Picture taken ${moment(still.takenAt, now)}. `}You are signed in with an API token, which a browser cannot use to watch live. A new picture comes every two minutes.</p>
     </>
@@ -154,10 +177,9 @@ export function CameraSwitch({ machine }: { machine: Machine }) {
     setRefusal(null);
     try {
       const saved = await action();
-      await client.cancelQueries({ queryKey: cameraKeys.camera(machine.id) });
-      client.setQueryData(cameraKeys.camera(machine.id), saved);
+      await keep(client, cameraKeys.camera(machine.id), saved);
       client.removeQueries({ queryKey: cameraKeys.still(machine.id) });
-      await client.invalidateQueries({ queryKey: ["machines"] });
+      await reread(client, ["machines"]);
     } catch (e) {
       setRefusal((e as Error).message);
     } finally {

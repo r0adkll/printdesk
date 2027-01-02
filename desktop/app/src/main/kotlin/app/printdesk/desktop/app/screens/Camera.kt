@@ -135,15 +135,21 @@ private fun LiveView(services: Services, machine: Machine) {
   var picture by remember { mutableStateOf<ImageBitmap?>(null) }
   var cut by remember { mutableStateOf(false) }
   var asking by remember { mutableStateOf(false) }
+  var unplayable by remember { mutableStateOf(false) }
   LaunchedEffect(machine.id, round) {
     camera = null
+    unplayable = false
     cut = false
     services.cameras.watch(machine.id).collect { seen ->
       cut = seen is Cameras.Seen.Cut
       when (seen) {
         is Cameras.Seen.Said -> camera = seen.camera
-        is Cameras.Seen.Picture -> picture = seen.image
+        is Cameras.Seen.Picture -> {
+          picture = seen.image
+          unplayable = false
+        }
         Cameras.Seen.Cut -> Unit
+        Cameras.Seen.Unplayable -> unplayable = true
       }
     }
   }
@@ -170,13 +176,14 @@ private fun LiveView(services: Services, machine: Machine) {
       when {
         cut -> Over("Lost the connection to the server", "Trying again…")
         asking || now == null || now.state == CameraState.CONNECTING -> Over("Connecting to the camera…")
+        unplayable && now.state == CameraState.LIVE -> Over("This computer cannot play the camera's video", "It can be watched in the web app.")
         now.state != CameraState.LIVE -> Over(now.state.words(), now.message, now.needs.takeIf { now.state == CameraState.OFF_ON_PRINTER }) {
           if (now.state == CameraState.PAUSED) Button("Keep watching", ::again)
           else if (now.state.isTrouble && now.state != CameraState.NOT_SUPPORTED) Button("Try again", ::again)
         }
       }
     }
-    Text(if (now?.state != CameraState.LIVE || cut) "" else if (now.kind == CameraKind.FRAMES) "Slow feed, about 1 frame a second" else "Live", style = Type.label, maxLines = 1)
+    Text(if (now?.state != CameraState.LIVE || cut || unplayable) "" else if (now.kind == CameraKind.FRAMES) "Slow feed, about 1 frame a second" else "Live", style = Type.label, maxLines = 1)
   }
 }
 

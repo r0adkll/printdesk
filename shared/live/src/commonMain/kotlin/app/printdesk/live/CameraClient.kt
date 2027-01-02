@@ -23,6 +23,9 @@ sealed interface CameraEvent {
   /** How the camera stands. */
   data class Said(val camera: Camera) : CameraEvent
 
+  /** Video comes, and the next [Part] is what it starts with. */
+  data class Video(val width: Int, val height: Int) : CameraEvent
+
   /** A piece of what it sends, as the server passed it on. */
   class Part(val bytes: ByteArray) : CameraEvent
 
@@ -58,6 +61,7 @@ class CameraClient(
                   last = message.camera.state
                   send(CameraEvent.Said(message.camera))
                 }
+                is CameraMessage.Video -> send(CameraEvent.Video(message.width, message.height))
                 null -> Unit
               }
               else -> Unit

@@ -88,7 +88,11 @@ private suspend fun DefaultWebSocketServerSession.show(cameras: Cameras) {
         while (true) {
           when (val next = viewer.next() ?: break) {
             is Cameras.Viewer.Next.State -> say(next.camera)
-            is Cameras.Viewer.Next.Part -> outgoing.send(Frame.Binary(true, next.part.bytes))
+            is Cameras.Viewer.Next.Part -> {
+              val part = next.part
+              if (part is CameraPart.VideoStart) outgoing.send(Frame.Text(CameraMessage.encode(CameraMessage.Video(part.codec, part.width, part.height))))
+              outgoing.send(Frame.Binary(true, part.bytes))
+            }
           }
         }
         leaving.cancel()

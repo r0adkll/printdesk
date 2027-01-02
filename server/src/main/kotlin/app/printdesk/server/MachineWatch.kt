@@ -2,6 +2,7 @@ package app.printdesk.server
 
 import app.printdesk.server.db.Machine as Row
 import app.printdesk.status.MachineStatus
+import app.printdesk.status.PrinterControl
 import app.printdesk.status.PrinterState
 import app.printdesk.status.StatusProblem
 import app.printdesk.status.StatusProblem.Kind
@@ -107,6 +108,9 @@ class MachineWatch(
   /** Why a machine cannot be read right now, or null when it can or has not been tried. */
   fun problem(machineId: String): StatusProblem? = watched[machineId]?.problem
 
+  /** What a machine said last beside its state; null before its full state is in. */
+  fun control(machineId: String): PrinterControl? = watched[machineId]?.control
+
   /** Does [read], which connects to the printer with that serial itself, while the watch lets go of it. */
   suspend fun <T> steppingAside(serial: String, read: suspend () -> T): T =
     withoutWatching(serial) { connection(serial).withLock { read() } }
@@ -156,6 +160,8 @@ class MachineWatch(
 
     val problem get() = latest.value?.problem
 
+    val control get() = lastReport?.control
+
     fun link(): MachineLink? = MachineLink(lastReport ?: return null, starter ?: return null, heardNow)
 
     fun renamed(row: Row) {
@@ -184,7 +190,13 @@ class MachineWatch(
       val now = problem?.kind?.name ?: "read"
       if (now == lastLogged) return
       lastLogged = now
-      if (problem == null) log.info("machine '{}' is being read", row.name) else log.warn("machine '{}' cannot be read: {}", row.name, now)
+      if (problem == null) log.info("machine '{}' is connected and being read", row.name) else log.warn("machine '{}' cannot be read: {}", row.name, problem.kind.logged())
+    }
+
+    /** Said at once, although the status stands until connecting again has failed: otherwise a short break leaves no trace. */
+    private fun broke(problem: StatusProblem) {
+      lastLogged = BROKEN
+      log.warn("the connection to machine '{}' broke ({}), connecting again", row.name, problem.kind.logged())
     }
 
     private suspend fun watch() {
@@ -218,7 +230,7 @@ class MachineWatch(
         lastReport = null
         if (ended == null) continue // stepped aside, and nothing is wrong
         // After a break the last state stands until connecting again has failed, as most breaks are short.
-        if (!hasState) know(null, ended)
+        if (hasState) broke(ended) else know(null, ended)
         failures = if (hasState && started.elapsedNow() >= HELD) 1 else failures + 1
         hurry.tryReceive()
         withTimeoutOrNull(pause(failures, ended)) { hurry.receive() }
@@ -312,8 +324,27 @@ class MachineWatch(
     /** How long a connection must have lasted for its end to be no sign of trouble. */
     val HELD = 1.minutes
     const val MAX_DOUBLINGS = 10
+    const val BROKEN = "broken"
     val NEEDS_A_PERSON = setOf(Kind.NOT_AUTHORIZED, Kind.CERTIFICATE_CHANGED, Kind.WRONG_PRINTER)
   }
+}
+
+/** For the log. The problem's own message can name an address or a serial. */
+private fun Kind.logged() = when (this) {
+  Kind.UNKNOWN_HOST -> "its address is not known"
+  Kind.UNREACHABLE -> "it does not answer"
+  Kind.PORT_CLOSED -> "its port is closed"
+  Kind.TLS_FAILED -> "no secure connection"
+  Kind.WRONG_PRINTER -> "another printer answers"
+  Kind.CERTIFICATE_CHANGED -> "its certificate is not the one it was added with"
+  Kind.UNKNOWN_ISSUER -> "its certificate is from an unknown authority"
+  Kind.NOT_AUTHORIZED -> "the access code was refused"
+  Kind.SIGN_IN_FAILED -> "the sign-in failed"
+  Kind.NOT_ALLOWED_TO_LISTEN -> "it does not let the server listen"
+  Kind.NO_REPORT -> "it is connected but says nothing"
+  Kind.CONNECTION_CLOSED -> "the connection was closed"
+  Kind.REQUEST_REFUSED -> "it refused to tell its state"
+  Kind.CODE_NEEDED -> "the access code must be entered again"
 }
 
 private enum class Difference { NONE, PROGRESS, SOMETHING, DOING }

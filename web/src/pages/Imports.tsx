@@ -5,6 +5,7 @@ import { Link, useNavigate } from "react-router";
 import clsx from "clsx";
 import { FileUp } from "lucide-react";
 import { api } from "@/lib/api";
+import { reread } from "@/lib/fresh";
 import { Card, Notice, PageHeader } from "@/components/ui";
 
 export function Imports() {
@@ -22,7 +23,7 @@ export function Imports() {
     setError(null);
     try {
       const draft = await api.upload(file);
-      await queryClient.invalidateQueries({ queryKey: ["imports"] });
+      await reread(queryClient, ["imports"]);
       navigate(`/imports/${draft.id}`);
     } catch (e) {
       setError(`${file.name} was not imported: ${(e as Error).message}`);

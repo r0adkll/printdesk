@@ -90,6 +90,10 @@ class CamerasTest {
     eventually { true.takeIf { open.get() == 0 } }
   }
 
+  private suspend fun FakeVideoCamera.isLeft() {
+    eventually { true.takeIf { open.get() == 0 } }
+  }
+
   private fun path(id: String, rest: String = "") = "/api/v1/machines/$id/camera$rest"
   /** Whether there is a connection at all. The test's own client does not say how it was refused. */
   private suspend fun HttpClient.isLetIn(id: String): Boolean = try {
@@ -109,7 +113,7 @@ class CamerasTest {
   /** Passes over anything but that state. */
   private suspend fun DefaultClientWebSocketSession.until(state: CameraState): Camera = withTimeout(10.seconds) {
     for (frame in incoming) {
-      val camera = (frame as? Frame.Text)?.let { assertIs<CameraMessage.State>(CameraMessage.decode(it.readText())).camera } ?: continue
+      val camera = (frame as? Frame.Text)?.let { CameraMessage.decode(it.readText()) as? CameraMessage.State }?.camera ?: continue
       if (camera.state == state) return@withTimeout camera
     }
     error("it ended before $state")
@@ -394,6 +398,91 @@ class CamerasTest {
       }
     } finally {
       server.stop(0, 0)
+    }
+  }
+
+  // ---- Video ----
+
+  private fun withVideo(
+    camera: FakeVideoCamera = FakeVideoCamera(), framesPort: Int = 1, timing: CameraTiming = HURRIED, printers: PrinterStatusSource = NoPrinters, watch: WatchTiming? = null, block: suspend TestServer.(FakeVideoCamera) -> Unit,
+  ) = camera.use { withServer(secrets = key, clock = { TEST_NOW }, printers = printers, watch = watch, cameras = it.source(framesPort = framesPort), cameraTiming = timing) { block(it) } }
+
+  /** What a viewer is sent once the video begins: what it starts with, and the pictures that follow. */
+  private suspend fun DefaultClientWebSocketSession.video(pictures: Int): List<ByteArray> = withTimeout(10.seconds) {
+    var said: CameraMessage? = null
+    while (said !is CameraMessage.Video) said = (incoming.receive() as? Frame.Text)?.let { CameraMessage.decode(it.readText()) }
+    assertEquals(CameraMessage.Video("avc1.4D4016", 640, 360), said)
+    List(1 + pictures) { assertIs<Frame.Binary>(incoming.receive()).readBytes() }
+  }
+
+  private fun ByteArray.isKey() = box("mdat")[4].toInt() and 0x1F == NAL_IDR
+
+  @Test
+  fun `a video goes to all who watch over one connection, and who joins later begins with a whole picture`() = withVideo { camera ->
+    val machine = machine(model = "Bambu Lab P2S")
+    listening.webSocket(path(machine.id, "/live")) {
+      val first = video(5)
+      assertEquals("ftyp", first[0].copyOfRange(4, 8).decodeToString())
+      assertTrue(first[1].isKey())
+      assertTrue(first.drop(2).none { it.isKey() })
+      val live = client.get(path(machine.id)).camera()
+      assertEquals(CameraState.LIVE to CameraKind.VIDEO, live.state to live.kind)
+      listening.webSocket(path(machine.id, "/live")) {
+        val later = video(3)
+        assertContentEquals(first[0], later[0])
+        assertTrue(later[1].isKey())
+      }
+    }
+    assertEquals(1, camera.connections.get())
+    camera.isLeft()
+  }
+
+  @Test
+  fun `a video's still is one whole picture`() = withVideo { _ ->
+    val machine = machine(model = "Bambu Lab X1 Carbon")
+    val still = client.get(path(machine.id, "/still"))
+    assertEquals(HttpStatusCode.OK, still.status)
+    assertEquals("video/mp4", still.headers[HttpHeaders.ContentType])
+    assertEquals("no-store", still.headers[HttpHeaders.CacheControl])
+    val sample = still.bodyAsBytes().box("mdat")
+    assertTrue(DrawnVideo.pictures.any { it.any { nal -> nal.nalType == NAL_IDR } && Mp4.sample(it).contentEquals(sample) })
+  }
+
+  @Test
+  fun `a video that breaks off goes on with a new start, and its clock runs on`() = withVideo(FakeVideoCamera(every = 5).also { it.endsAfter = 20 }) { camera ->
+    val machine = machine(model = "Bambu Lab P2S")
+    listening.webSocket(path(machine.id, "/live")) {
+      fun ByteArray.at() = java.nio.ByteBuffer.wrap(box("tfdt"), 4, 8).getLong()
+      val before = video(3)[1].at()
+      assertTrue(video(3)[1].at() > before)
+    }
+    assertEquals(1, camera.mostOpen.get())
+  }
+
+  @Test
+  fun `a model that is not known is tried both ways`() = FakeFrameCamera().use { frames ->
+    withVideo(FakeVideoCamera().also { it.behaviour = FakeVideoCamera.Behaviour.CLOSES_AT_ONCE }, framesPort = frames.port) { video ->
+      val machine = machine(model = "Something new")
+      assertNull(client.get(path(machine.id)).camera().kind)
+      val tried = client.post(path(machine.id, "/test")).camera()
+      assertEquals(CameraState.LIVE to CameraKind.FRAMES, tried.state to tried.kind)
+      frames.isLeft()
+      client.post(path(machine.id, "/test"))
+      assertEquals(1, video.connections.get(), "what worked is remembered")
+    }
+  }
+
+  @Test
+  fun `a printer that says its video is off is not asked, unless a person insists`() {
+    FakePrinter(onRequest = listOf(LIVEVIEW_OFF_REPORT)).use { printer ->
+      withVideo(printers = FakeNetwork(HOST to printer), watch = QUICK) { camera ->
+        val machine = machine(model = "Bambu Lab P2S")
+        graph.machines.startWatching()
+        eventually { graph.machines.status(machine.id)?.state }
+        listening.webSocket(path(machine.id, "/live")) { assertTrue("LAN Mode Liveview" in until(CameraState.OFF_ON_PRINTER).message) }
+        assertEquals(0, camera.connections.get())
+        assertEquals(CameraState.LIVE, client.post(path(machine.id, "/test")).camera().state)
+      }
     }
   }
 

@@ -9,6 +9,7 @@ import clsx from "clsx";
 import { Check, Minus, Pencil, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import type { Machine, MachineStatus, MachineTest, Printer, PrinterState, Tray } from "@/lib/api";
+import { reread } from "@/lib/fresh";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select, Swatch } from "@/components/ui";
 import { CameraSwitch } from "@/components/camera";
 import { MachineCards } from "@/components/machineCards";
@@ -375,7 +376,7 @@ export function Machines() {
               {machines.map((machine) => (
                 <MachineRow
                   key={machine.id} machine={machine} status={statuses[machines.indexOf(machine)]} readable={readable} onEdit={() => open(machine)}
-                  onDelete={async () => { await api.deleteMachine(machine.id); await queryClient.invalidateQueries({ queryKey: ["machines"] }); }}
+                  onDelete={async () => { await api.deleteMachine(machine.id); await reread(queryClient, ["machines"]); }}
                 />
               ))}
             </ul>
@@ -386,9 +387,9 @@ export function Machines() {
         <MachineDialog
           machine={editing.machine} printers={printers.data} onClose={close}
           onSaved={async (saved) => {
-            await queryClient.invalidateQueries({ queryKey: ["machines"] });
+            await reread(queryClient, ["machines"]);
             // Not waited for: reading a printer takes a while, and the row says so itself.
-            void queryClient.invalidateQueries({ queryKey: ["machine-status", saved.id] });
+            void reread(queryClient, ["machine-status", saved.id]);
           }}
         />
       )}

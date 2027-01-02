@@ -24,7 +24,8 @@ slice() { # <name> <what the log has to say of the network> <more docker options
   [ -z "$(docker exec smoke find /data/slicing -mindepth 1 2> /dev/null)" ] || { echo "WRONG: something is left in the scratch folder"; return 1; }
   ! docker exec smoke sh -c 'cat /proc/[0-9]*/comm' | grep -E 'bambu-studio|orca-slicer|cage|Xvfb' || { echo "WRONG: a slicer or its display is still running"; return 1; }
   docker logs smoke 2>&1 | grep -E 'network|sliced ' || true
-  docker logs smoke 2>&1 | grep -q "$network" || { echo "WRONG: the log does not say: $network"; return 1; }
+  # Not with -q, which stops reading at the first match: docker then fails on the closed pipe, and with it the check.
+  docker logs smoke 2>&1 | grep "$network" > /dev/null || { echo "WRONG: the log does not say: $network"; return 1; }
   docker rm -f smoke > /dev/null; docker volume rm smoke-data > /dev/null
 }
 

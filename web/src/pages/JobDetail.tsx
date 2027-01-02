@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { Check, ChevronDown, Download, Pencil, Play, RefreshCw } from "lucide-react";
 import { ApiFailure, api, slicerName } from "@/lib/api";
 import type { Adjustment, JobPrint, PrintJob, PrintStatus, SendOverLan } from "@/lib/api";
+import { keep as keepAnswer, reread } from "@/lib/fresh";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Swatch } from "@/components/ui";
 import { StatusPill, pill, statusLook } from "@/components/jobs";
 import { CameraDialog } from "@/components/camera";
@@ -57,10 +58,8 @@ export function JobDetail() {
 
   /** Keeps what the server answered with, and has the lists ask again. */
   const keep = async (saved: PrintJob) => {
-    // A reading begun before the change must not be laid over it.
-    await queryClient.cancelQueries({ queryKey: jobKeys.detail(id) });
-    queryClient.setQueryData(jobKeys.detail(id), saved);
-    await queryClient.invalidateQueries({ queryKey: jobKeys.lists });
+    await keepAnswer(queryClient, jobKeys.detail(id), saved);
+    await reread(queryClient, jobKeys.lists);
   };
   const change = async (action: () => Promise<unknown>) => {
     setRefusal(null);
@@ -69,7 +68,7 @@ export function JobDetail() {
       await action();
     } catch (e) {
       setRefusal((e as Error).message);
-      await queryClient.invalidateQueries({ queryKey: jobKeys.all });
+      await reread(queryClient, jobKeys.all);
     } finally {
       setBusy(false);
     }
@@ -97,7 +96,7 @@ export function JobDetail() {
       setChecking(null);
     } catch (e) {
       // It can have begun all the same, when only the answer was lost. Then the print says so.
-      await queryClient.invalidateQueries({ queryKey: jobKeys.all });
+      await reread(queryClient, jobKeys.all);
       setNotBegun((others) => ({ ...others, [attempt(print)]: (e as Error).message }));
     } finally {
       setAsking(null);
@@ -113,7 +112,7 @@ export function JobDetail() {
   const remove = () => change(async () => {
     await api.deletePrintJob(id);
     queryClient.removeQueries({ queryKey: jobKeys.detail(id) });
-    await queryClient.invalidateQueries({ queryKey: jobKeys.lists });
+    await reread(queryClient, jobKeys.lists);
     navigate("/jobs");
   });
 

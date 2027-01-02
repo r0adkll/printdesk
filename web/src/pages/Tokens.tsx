@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
 import { api } from "@/lib/api";
 import type { CreatedToken } from "@/lib/api";
+import { reread } from "@/lib/fresh";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle } from "@/components/ui";
 
 const when = (millis: number | null) => (millis === null ? "never" : new Date(millis).toLocaleString());
@@ -15,7 +16,7 @@ export function Tokens() {
   const [made, setMade] = useState<CreatedToken | null>(null);
   const [copied, setCopied] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["tokens"] });
+  const refresh = () => reread(queryClient, ["tokens"]);
 
   const attempt = async (action: () => Promise<unknown>) => {
     setRefusal(null);

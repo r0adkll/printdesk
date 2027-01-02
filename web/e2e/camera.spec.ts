@@ -84,6 +84,47 @@ test("camera: a still on the card opens a live view with the print below it", as
   await shot(page, "camera-live-phone");
 });
 
+test("camera: a printer that sends video is watched as video, close to the moment", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const robin = (await get(request, "/machines")).machines.find((each: { name: string }) => each.name === "Robin");
+  await request.put(`/api/v1/machines/${robin.id}/camera`, { data: { enabled: true }, headers: { Authorization: `Bearer ${secret()}` } });
+  await page.setViewportSize({ width: 1600, height: 1300 });
+  await signIn(page, "/machines");
+  const still = card(page, "Robin").getByLabel("What the camera of Robin saw");
+  await expect.poll(() => still.evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(640);
+  await shot(page, "camera-cards-video");
+
+  await page.getByRole("button", { name: "Watch Robin" }).click();
+  const dialog = page.getByRole("dialog", { name: "Robin" });
+  const video = dialog.getByLabel("What the camera of Robin sees");
+  await expect(dialog.getByText("Live", { exact: true })).toBeVisible();
+  const at = () => video.evaluate((v: HTMLVideoElement) => v.currentTime);
+  const frames = () => video.evaluate((v: HTMLVideoElement) => v.getVideoPlaybackQuality().totalVideoFrames);
+  await expect.poll(at).toBeGreaterThan(0);
+  const [began, shown] = [await at(), await frames()];
+  await expect.poll(at).toBeGreaterThan(began + 2);
+  expect(await frames() - shown).toBeGreaterThan(20);
+  // How far what is shown is behind the newest that came.
+  expect(await video.evaluate((v: HTMLVideoElement) => v.buffered.end(v.buffered.length - 1) - v.currentTime)).toBeLessThan(1.5);
+  await shot(page, "camera-live-video");
+
+  // The simulated printer ends each connection after 20 seconds, and the video goes on.
+  const before = await at();
+  await expect.poll(at, { timeout: 40_000 }).toBeGreaterThan(before + 22);
+  await expect(dialog.getByText("Live", { exact: true })).toBeVisible();
+  const resumed = await frames();
+  await expect.poll(frames).toBeGreaterThan(resumed + 10);
+});
+
+test("camera: video that the printer gives to nobody says what to switch on", async ({ page }) => {
+  await signIn(page, "/machines");
+  await page.getByRole("button", { name: "Watch Plover" }).click();
+  const dialog = page.getByRole("dialog", { name: "Plover" });
+  await expect(dialog.getByText("Camera off on the printer")).toBeVisible();
+  await expect(dialog.getByText("LAN Mode Liveview is off", { exact: false })).toBeVisible();
+  await shot(page, "camera-off-on-printer");
+});
+
 test("camera: a printer that turns it away is said in words, and can be tried again", async ({ page }) => {
   await signIn(page, "/machines");
   await page.getByRole("button", { name: "Watch Wren" }).click();

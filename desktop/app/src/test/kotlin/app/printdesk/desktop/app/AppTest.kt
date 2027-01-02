@@ -2,6 +2,7 @@ package app.printdesk.desktop.app
 
 import kotlinx.coroutines.flow.onCompletion
 import app.printdesk.desktop.CameraPicture
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import app.printdesk.live.CameraEvent
 import app.printdesk.status.CameraState
 import app.printdesk.status.CameraKind
@@ -731,7 +732,22 @@ class AppTest {
     liveFor = { live?.also { l -> l.listeners++ }?.events?.receiveAsFlow() ?: emptyFlow() },
     notifier = { notifier },
     cameraFor = { _, machine -> feed?.also { it.watched += machine }?.events?.receiveAsFlow()?.onCompletion { feed.left++ } ?: emptyFlow() },
+    videoDecoder = { start -> if (playsVideo) counted(MacVideoDecoder.create(start) ?: DrawnDecoder()) else null },
   )
+
+  @Volatile private var playsVideo = true
+  @Volatile private var videoDecoded = 0
+
+  private fun counted(decoder: VideoDecoder) = object : VideoDecoder by decoder {
+    override fun decode(sample: ByteArray) = decoder.decode(sample).also { videoDecoded++ }
+  }
+
+  /** Stands in for the Mac's decoder where there is none. */
+  private class DrawnDecoder : VideoDecoder {
+    private var count = 0
+    override fun decode(sample: ByteArray) = org.jetbrains.skia.Image.makeFromEncoded(DrawnScene.jpeg(count++)).toComposeImageBitmap()
+    override fun close() = Unit
+  }
 
   /** Stands in for the connection to a camera. */
   private class FakeFeed {
@@ -4199,6 +4215,34 @@ class AppTest {
     waitForIdle()
     assertEquals(listOf("m2"), server.cameraTried, "a pause is no trouble to try again")
     assertEquals(3, feed.watched.size)
+  }
+
+  @Test
+  fun `a camera that sends video is shown as video, or said to be beyond this computer`() = runDesktopComposeUiTest(1280, 900) {
+    val server = watchedShop().apply {
+      cameras["m2"] = standing("m2", CameraKind.VIDEO, CameraState.LIVE, "Live video.")
+      still = { CameraPicture(DrawnVideo.pieces[0] + DrawnVideo.pieces[1], System.currentTimeMillis(), null) }
+    }
+    val live = FakeLive()
+    val feed = FakeFeed()
+    openShop(server, live, feed)
+    hear(live) { say(told("m1", atPrint, code = "PD-TEST1-1")); say(told("m2", resting)); say(told("m3", resting)) }
+    onNodeWithContentDescription("What the camera of Magpie saw").assertExists()
+    press("Watch Magpie")
+    fun start() = arrayOf(CameraEvent.Said(standing("m2", CameraKind.VIDEO, CameraState.LIVE)), CameraEvent.Video(640, 360), CameraEvent.Part(DrawnVideo.pieces[0]))
+    hear(feed, *start(), *DrawnVideo.pieces.subList(1, 12).map { CameraEvent.Part(it) }.toTypedArray())
+    waitUntil { videoDecoded == 11 + 2 }
+    waitForIdle()
+    onNodeWithContentDescription("What the camera of Magpie sees").assertExists()
+    onAllNodesWithTextCompat("Live").assertCountEquals(2) // with the connection's own in the window's bar
+    shot("65-camera-live-video")
+
+    playsVideo = false
+    hear(feed, *start())
+    onNodeWithText("This computer cannot play the camera's video").assertExists()
+    playsVideo = true
+    hear(feed, *start(), CameraEvent.Part(DrawnVideo.pieces[1]))
+    onNodeWithText("This computer cannot play the camera's video").assertDoesNotExist()
   }
 
   @Test

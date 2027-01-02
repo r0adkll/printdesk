@@ -261,7 +261,7 @@ class LanSends(
   }
 
   /** Said to a person, on the print. */
-  private class NotSent(message: String) : Exception(message)
+  private class NotSent(message: String, val logged: String = "something spoke against it") : Exception(message)
 
   private suspend fun work(sending: Sending, machineId: String, request: SendOverLan) {
     val failure = try {
@@ -270,18 +270,17 @@ class LanSends(
     } catch (e: CancellationException) {
       throw e
     } catch (e: NotSent) {
+      // The message can hold what the printer said, or an address.
+      log.warn("print {} was not sent to machine '{}': {}", sending.code, machine(machineId)?.name, e.logged)
       e.message
     } catch (e: Exception) {
       // The type alone, as a message can hold anything.
-      log.error("sending print {} went wrong: {}", sending.code, e.javaClass.name)
+      log.error("sending print {} to machine '{}' went wrong: {}", sending.code, machine(machineId)?.name, e.javaClass.name)
       "It could not be sent, for a reason the server did not expect."
     }
     // Before telling, so that nobody reads the reason beside a send that still seems to go on.
     underWay.remove(machineId, sending)
-    if (failure != null) {
-      log.warn("print {} was not sent over the local network", sending.code)
-      jobs.changeFromMachine(sending.jobId, sending.printId) { it.notSent(failure) }
-    }
+    if (failure != null) jobs.changeFromMachine(sending.jobId, sending.printId) { it.notSent(failure) }
   }
 
   private suspend fun sendNow(sending: Sending, machineId: String, request: SendOverLan) {
@@ -297,9 +296,10 @@ class LanSends(
       val md5 = try {
         files.upload(target, name, file, progress(sending, file.length()))
       } catch (e: PrinterFilesException) {
-        throw NotSent(e.message + if (e.leftBehind) " Part of the file may be left on the machine." else "")
+        throw NotSent(e.message + if (e.leftBehind) " Part of the file may be left on the machine." else "", e.kind.logged())
       }
       isThere = true
+      log.info("the file of print {} is on machine '{}'", sending.code, before.row.name)
       // A lot can have happened during the upload.
       val now = checkedAgain(sending, request)
       val expected = find(sending.jobId, sending.printId)?.second?.slice?.file?.md5
@@ -322,13 +322,14 @@ class LanSends(
         }
         is Outcome.Refused -> {
           starts.delete(sending.printId)
-          throw NotSent(outcome.why)
+          throw NotSent(outcome.why, "the machine did not take it")
         }
         Outcome.Unanswered -> {
           isThere = false // as it may yet be printed
           throw NotSent(
             "${now.row.name} has the file, but did not show within ${timing.confirmWithin.inWholeSeconds} seconds that it began to print. Look at the machine before sending again: it may still start. " +
               "If it does nothing at all, Developer Mode is probably off.",
+            "the machine has the file but did not show that it began",
           )
         }
       }
@@ -487,4 +488,13 @@ class LanSends(
       "07FF-8012" to "It did not accept the choice of trays.",
     )
   }
+}
+
+private fun PrinterFilesException.Kind.logged() = when (this) {
+  PrinterFilesException.Kind.UNREACHABLE -> "its file service does not answer"
+  PrinterFilesException.Kind.NOT_TRUSTED -> "its file service shows another certificate"
+  PrinterFilesException.Kind.NOT_AUTHORIZED -> "its file service refused the access code"
+  PrinterFilesException.Kind.STORAGE -> "its storage could not take the file"
+  PrinterFilesException.Kind.REFUSED -> "its file service refused"
+  PrinterFilesException.Kind.DROPPED -> "the connection broke during the upload"
 }

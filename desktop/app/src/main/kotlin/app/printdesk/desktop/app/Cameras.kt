@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import app.printdesk.live.CameraEvent
+import app.printdesk.live.CameraVideo
 import app.printdesk.status.Camera
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
@@ -24,6 +25,9 @@ class Cameras(private val services: Services) {
     class Said(val camera: Camera) : Seen
     class Picture(val image: ImageBitmap) : Seen
     data object Cut : Seen
+
+    /** It sends video this computer cannot show. */
+    data object Unplayable : Seen
   }
 
   private val stills = mutableStateMapOf<String, Still>()
@@ -45,7 +49,7 @@ class Cameras(private val services: Services) {
     val still = try {
       val found = runInterruptible(services.io) { session.machines.cameraStill(machineId) }
       val picture = found.bytes?.let { decode(it) }
-      Still(picture, found.takenAt.takeIf { picture != null }, found.why ?: if (picture == null) "The camera's picture could not be read." else null)
+      Still(picture, found.takenAt.takeIf { picture != null }, found.why ?: if (picture == null) "The camera's picture could not be read on this computer." else null)
     } catch (e: CancellationException) {
       throw e
     } catch (_: Exception) {
@@ -59,19 +63,41 @@ class Cameras(private val services: Services) {
   fun watch(machineId: String): Flow<Seen> {
     val session = services.session ?: return emptyFlow()
     return channelFlow {
-      services.cameraFor(session.connection, machineId).collect { event ->
-        when (event) {
-          is CameraEvent.Said -> send(Seen.Said(event.camera))
-          is CameraEvent.Part -> decode(event.bytes)?.let { send(Seen.Picture(it)) }
-          CameraEvent.Cut -> send(Seen.Cut)
+      var video: VideoDecoder? = null
+      var isStart = false
+      var isVideo = false
+      try {
+        services.cameraFor(session.connection, machineId).collect { event ->
+          when (event) {
+            is CameraEvent.Said -> send(Seen.Said(event.camera))
+            is CameraEvent.Video -> {
+              isVideo = true
+              isStart = true
+            }
+            is CameraEvent.Part -> if (isStart) {
+              isStart = false
+              video?.close()
+              video = withContext(services.io) { CameraVideo.start(event.bytes)?.let(services.videoDecoder) }
+              if (video == null) send(Seen.Unplayable)
+            } else {
+              val picture = if (isVideo) video?.let { decoder -> withContext(services.io) { CameraVideo.sample(event.bytes)?.let(decoder::decode) } } else decode(event.bytes)
+              if (picture != null) send(Seen.Picture(picture))
+            }
+            CameraEvent.Cut -> send(Seen.Cut)
+          }
         }
+      } finally {
+        video?.close()
       }
     }.buffer(1)
   }
 
   private suspend fun decode(bytes: ByteArray): ImageBitmap? = withContext(services.io) {
     try {
-      org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+      // The still of a camera that sends video is a video of one picture.
+      val start = CameraVideo.start(bytes)
+      if (start == null) org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+      else services.videoDecoder(start)?.use { decoder -> CameraVideo.sample(bytes)?.let(decoder::decode) }
     } catch (_: Exception) {
       null
     }

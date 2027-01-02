@@ -8,6 +8,7 @@ import { Check, CircleDashed, TriangleAlert, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { JobPrint, LanSending, Machine, PrintJob, SendOverLan, TrayOption } from "@/lib/api";
 import { Button, Notice } from "@/components/ui";
+import { keep, reread } from "@/lib/fresh";
 import { StandPill } from "@/components/machineCards";
 import { chosenOf, nameOf, same, TrayMatching } from "@/components/trayMatching";
 import { grams } from "@/lib/jobs";
@@ -72,9 +73,8 @@ export function SendSwitch({ machine }: { machine: Machine }) {
     setRefusal(null);
     try {
       const saved = await api.switchLanSending(machine.id, on);
-      await client.cancelQueries({ queryKey });
-      client.setQueryData(queryKey, saved);
-      await client.invalidateQueries({ queryKey: ["machines"] });
+      await keep(client, queryKey, saved);
+      await reread(client, ["machines"]);
     } catch (e) {
       setRefusal((e as Error).message);
     } finally {
