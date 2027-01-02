@@ -155,6 +155,11 @@ class Slicing(
     } catch (e: InvalidException) {
       e.message
     } catch (e: Exception) {
+      if (e.isDatabaseBusy) {
+        // That says nothing of the plate. It is still waiting, and what was made of it is found again.
+        log.warn("print {} has to wait, as the database is busy", what.printId)
+        return delay(RETRY)
+      }
       log.error("print {} could not be sliced", what.printId, e)
       "The server could not slice it: ${e.message ?: e::class.simpleName}"
     }

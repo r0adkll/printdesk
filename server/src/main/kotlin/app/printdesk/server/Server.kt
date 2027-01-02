@@ -1,6 +1,5 @@
 package app.printdesk.server
 
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.engine.printFileName
 import app.printdesk.engine.slicerEngines
@@ -96,7 +95,6 @@ import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.LocalTime
-import java.util.Properties
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -182,11 +180,7 @@ class ServerGraph(
   printerFiles: PrinterFiles = FtpsPrinterFiles(),
   lanTiming: LanTiming = LanTiming(),
 ) {
-  private val driver = run {
-    File(config.dataDir, "db").mkdirs()
-    val properties = Properties().apply { setProperty("foreign_keys", "true") }
-    JdbcSqliteDriver("jdbc:sqlite:${File(config.dataDir, "db/printdesk.db").path}", properties, PrintdeskDb.Schema)
-  }
+  private val driver = openDatabase(File(config.dataDir, "db/printdesk.db"))
   private val ownedHttp = if (http == null && config.oidc != null) HttpClient(CIO) else null
 
   val db = PrintdeskDb(driver)

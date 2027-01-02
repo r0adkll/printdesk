@@ -142,16 +142,10 @@ class PrintJobs(
   }
 
   /**
-   * One at a time, as SQLite turns away a transaction that has read and then finds another writing.
-   * With the machines followed, there is one writing at any moment. Others write too, if only that a
-   * token was used, so it begins by asking for its turn to write: for that, SQLite waits.
+   * One at a time. SQLite sees to that as well (D119), but what happens in here is also done to files
+   * (see [SlicedFiles]), and waiting here is fairer than SQLite's way of asking again now and then.
    */
-  internal fun <T> saving(block: () -> T): T = synchronized(this) {
-    db.transactionWithResult {
-      q.takeTurnToWrite()
-      block()
-    }
-  }
+  internal fun <T> saving(block: () -> T): T = synchronized(this) { db.transactionWithResult { block() } }
 
   private fun checkPlates(request: CreatePrintJob, all: Set<String>, included: Set<String>) {
     if (request.plates.isEmpty()) throw InvalidException("choose at least one plate to print")

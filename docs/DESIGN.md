@@ -1894,3 +1894,15 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     opens the check again. It goes away when the print moves to another machine.
   - After that a print says "Sent from the server at 1:00 PM". It has no "Send
     again": the server counts a print as sent only once its machine has begun it.
+- **D119. What a restart, a busy database and an unattended slice do** (2027-01-01).
+  Small corrections to D105, D108, D110, D112, D115 and D117, found in use.
+  - **Every database transaction takes its turn to write as it begins.** SQLite
+    turns a transaction away at once, without waiting, if it has read something
+    and finds another writing when it comes to write. Only jobs were guarded
+    against that (D115). Saving a preset, a recipe, a printer or a project's
+    name was not, and failed now and then while the server sliced or followed a
+    machine. SQLDelight's driver cannot be told to begin differently, so the
+    server has its own, `Database.kt`. Waiting is for 10 seconds at most. A slice
+    that meets a busy database even so is tried again, and not called failed.
+    The journal stays as it was: SQLite's other kind (WAL) is at its worst with
+    connections as short as these.
