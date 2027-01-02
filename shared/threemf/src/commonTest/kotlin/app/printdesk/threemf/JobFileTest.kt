@@ -70,6 +70,18 @@ class JobFileTest {
     assertEquals(mapOf("bottom_surface_pattern" to "concentric"), lid.parts[1].overrides)
   }
 
+  /** What four cubes in four colors came out in one color by (D123). */
+  @Test
+  fun `an object with one part gets that part's slot itself, as slicers go by nothing else`() {
+    val (job, _) = JobFile.withPartSlots(
+      JobFile.withEverySlot(Fixtures.archive(), 1),
+      mapOf(PartRef("2", "1") to 2, PartRef("20", "19") to 3, PartRef("11", "7") to 1, PartRef("11", "8") to 3, PartRef("11", "9") to 2),
+    )
+    val objects = ThreeMfReader.read(job).objects
+    assertEquals(mapOf("2" to 2, "11" to 1, "20" to 3), objects.associate { it.id to it.slot })
+    assertEquals(listOf(1, 3, 2), objects.single { it.id == "11" }.parts.map { it.slot })
+  }
+
   @Test
   fun `references that match no part are reported back`() {
     val missing = PartRef("11", "99")

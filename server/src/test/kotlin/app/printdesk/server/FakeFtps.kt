@@ -35,6 +35,13 @@ class FakeFtps(serial: String = TEST_SERIAL, certificate: String = "first", priv
   /** While set, an upload is not taken before it opens. */
   @Volatile var hold: CountDownLatch? = null
 
+  /** Gives a port for the file that nothing listens on, as one behind a firewall looks. */
+  @Volatile var hidesDataPort = false
+  /** Turns away each file's connection, as if its TLS session were another. */
+  @Volatile var refusesSessions = false
+  /** What it says to a file it has no place for. A P2S and an H2D without a USB drive say this, and a P1S without its card 550. */
+  @Volatile var cannotWrite = "553 Could not create file."
+
   enum class Storage { FINE, FULL, MISSING }
 
   private val tls = TestCertificates.tls(serial, certificate, Issued.BY_ROOT).serverSocketFactory
@@ -96,7 +103,7 @@ class FakeFtps(serial: String = TEST_SERIAL, certificate: String = "first", priv
           !isSignedIn -> say("530 Please login with USER and PASS.")
           command in setOf("PBSZ", "PROT", "TYPE") -> say("200 OK")
           // Another address than this, as a printer behind a router would give. It must not be used.
-          command == "PASV" -> listen().let { data = it; say("227 Entering Passive Mode (192,0,2,77,${it.localPort shr 8},${it.localPort and 0xFF}).") }
+          command == "PASV" -> listen().let { data = it; if (hidesDataPort) it.close(); say("227 Entering Passive Mode (192,0,2,77,${it.localPort shr 8},${it.localPort and 0xFF}).") }
           command == "EPSV" -> listen().let { data = it; say("229 Entering Extended Passive Mode (|||${it.localPort}|)") }
           command == "STOR" -> if (!store(argument)) return
           command == "SIZE" -> say(files[argument]?.let { "213 ${it.size}" } ?: "550 Could not get file size.")
@@ -108,7 +115,7 @@ class FakeFtps(serial: String = TEST_SERIAL, certificate: String = "first", priv
 
     private fun store(name: String): Boolean {
       if (storage == Storage.MISSING) {
-        say("553 Could not create file.")
+        say(cannotWrite)
         return true
       }
       files[name] = ByteArray(0)
@@ -118,7 +125,7 @@ class FakeFtps(serial: String = TEST_SERIAL, certificate: String = "first", priv
         socket.startHandshake()
         val isReused = socket.session.id.isNotEmpty() && socket.session.id.contentEquals(control.session.id)
         reused += isReused
-        if (!isReused) {
+        if (!isReused || refusesSessions) {
           say("522 SSL connection failed: session reuse required")
           return true
         }

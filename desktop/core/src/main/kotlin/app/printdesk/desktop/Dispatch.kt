@@ -4,6 +4,7 @@ import app.printdesk.engine.SlicedJob
 import app.printdesk.engine.SlicerEngine
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.engine.fingerprintOf
+import app.printdesk.engine.requireEveryFilament
 import app.printdesk.engine.requireIntact
 import app.printdesk.engine.requireWeight
 import app.printdesk.engine.sliceKey
@@ -75,6 +76,7 @@ class BambuConnectHandoff(private val mac: Mac = RealMac) : DispatchDriver {
   @Synchronized
   override fun send(job: SlicedJob) {
     job.requireIntact()
+    job.requireEveryFilament()
     prepare()
     startedAt?.let { started ->
       var waited = 0L

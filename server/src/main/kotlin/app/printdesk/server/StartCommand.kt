@@ -8,6 +8,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import org.slf4j.LoggerFactory
 
 /**
  * Has a printer print a file that was put on it (D116): the one command Printdesk ever gives a printer.
@@ -31,6 +32,12 @@ class StartCommand(
   private val calibratesVibration: Boolean,
 ) {
   val sequenceId: String get() = taskId
+
+  /** What the printer is told of the filaments, as it is sent. It names neither the printer nor an address. */
+  fun log(print: String, machine: String) {
+    val sent = print()
+    LOG.info("print {} is started on machine '{}' with use_ams {}, ams_mapping {}, ams_mapping2 {}", print, machine, sent["use_ams"], sent["ams_mapping"], sent["ams_mapping2"])
+  }
 
   fun json(): String = buildJsonObject { put("print", print()) }.toString()
 
@@ -67,6 +74,7 @@ class StartCommand(
 
   companion object {
     const val COMMAND = "project_file"
+    private val LOG = LoggerFactory.getLogger(StartCommand::class.java)
     private const val NONE = 255
   }
 }

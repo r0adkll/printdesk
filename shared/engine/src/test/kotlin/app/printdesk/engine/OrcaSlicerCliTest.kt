@@ -149,7 +149,7 @@ class OrcaSlicerCliTest {
 
   @Test
   fun `a slice of OrcaSlicer's is never taken for one of Bambu Studio's`() {
-    assertTrue(engine(slicing("")).identity.startsWith("orca-slicer "))
+    assertTrue(engine(slicing("")).identity.let { it.startsWith("orca-slicer ") && it.endsWith(" handoff-2") })
     assertEquals(SlicerId.ORCA, engine(slicing("")).id)
   }
 }

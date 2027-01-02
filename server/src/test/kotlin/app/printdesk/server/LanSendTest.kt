@@ -1,5 +1,8 @@
 package app.printdesk.server
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.AppenderBase
 import app.printdesk.live.LiveMessage
 import app.printdesk.model.ApiError
 import app.printdesk.model.CopiesOn
@@ -36,6 +39,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.utils.io.ByteReadChannel
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
@@ -56,6 +60,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import org.slf4j.LoggerFactory
 
 private const val HOST = "192.0.2.10"
 
@@ -69,10 +74,10 @@ class LanSendTest {
     private val printerId = machine.printerId
     val listener = graph.live.join(null) {}
 
-    suspend fun job(copies: Int = 1, content: ByteArray = slicedFile()): PrintJob {
+    suspend fun job(copies: Int = 1, content: ByteArray = slicedFile(), grams: List<Double> = listOf(12.5)): PrintJob {
       val made = graph.printJobs.create(CreatePrintJob(project, "For the shop", copies, listOf(PlateCopies("Case", listOf(CopiesOn(copies, machine.id))))))
       val fingerprint = MessageDigest.getInstance("SHA-256").digest(content).joinToString("") { "%02x".format(it) }
-      for (print in made.prints) graph.printJobs.reportSlice(made.id, print.id, ReportSlice(printerId, PrintSlice(3600, 12.5, listOf(12.5), fingerprint, "desk")))
+      for (print in made.prints) graph.printJobs.reportSlice(made.id, print.id, ReportSlice(printerId, PrintSlice(3600, 12.5, grams, fingerprint, "desk")))
       graph.slicedFiles.receive(fingerprint, ByteReadChannel(content))
       return graph.printJobs.get(made.id)!!
     }
@@ -120,16 +125,16 @@ class LanSendTest {
   }
 
   private fun scene(
-    switchedOn: Boolean = true, model: String = "Bambu Lab P1S", confirmWithin: Duration = 5.seconds,
+    switchedOn: Boolean = true, model: String = "Bambu Lab P1S", confirmWithin: Duration = 5.seconds, serial: String = TEST_SERIAL,
     prepare: SimulatedPrinter.() -> Unit = {}, block: suspend Scene.() -> Unit,
-  ) = SimulatedPrinter().use { printer ->
+  ) = SimulatedPrinter(serial).use { printer ->
     printer.prepare()
     withServer(
       clock = now::get, secrets = Secrets.fromText(Secrets.newKey()), printers = FakeNetwork(HOST to printer.mqtt), watch = QUICK,
       printerFiles = printer.files, lanTiming = LanTiming(confirmWithin = confirmWithin, tellEvery = Duration.ZERO),
     ) {
       val p1s = graph.settings.savePrinter(null, SavePrinter(model, model))!!
-      val machine = graph.machines.save(null, SaveMachine("Left", p1s.id, HOST, TEST_SERIAL, TEST_CODE))!!
+      val machine = graph.machines.save(null, SaveMachine("Left", p1s.id, HOST, serial, TEST_CODE))!!
       assertFalse(machine.lanSend)
       if (switchedOn) graph.lanSends.switch(machine.id, true)
       eventually { graph.machines.status(machine.id)?.state }
@@ -247,6 +252,28 @@ class LanSendTest {
   }
 
   @Test
+  fun `a file that prints with fewer filaments than the plate has colors is refused`() = scene {
+    // As the first real one was: four colors, and all of it sliced in the first (D123).
+    val job = job(grams = listOf(2.03, 0.0, 0.0, 0.0))
+    assertEquals("This slice uses 1 filament, but the plate has parts in 4, so some would come out in the wrong color. Slice it again before sending it.", refusal(job.send()))
+    assertEquals(emptyList(), printer.ftp.commands)
+  }
+
+  @Test
+  fun `a print in four colors is told of a tray for each, in the order of the file`() =
+    scene(
+      prepare = { trays = listOf("000000FF", "6C47B2FF", "5E43B7FF", "FFFFFFFF").mapIndexed { at, color -> SimulatedPrinter.tray(at, "PLA", color, "GFA00") } },
+    ) {
+      val job = job(content = slicedFile(used = listOf("#5E43B7", "#FFFFFF", "#000000", "#6C47B2")), grams = List(4) { 1.0 })
+      assertEquals(listOf("A3", "A4", "A1", "A2"), job.check().filaments.map { it.trayName })
+      job.send()
+      job.once { it.sentOverLan }
+      val command = printer.commands.single()
+      assertEquals(listOf("true", "[2,3,0,1]"), listOf("use_ams", "ams_mapping").map { command[it].toString() })
+      assertEquals(listOf(2, 3, 0, 1).joinToString(",", "[", "]") { """{"ams_id":0,"slot_id":$it}""" }, command["ams_mapping2"].toString())
+    }
+
+  @Test
   fun `a machine that is busy, away or without a card is sent nothing`() = scene {
     val job = job()
     for (busy in listOf("PREPARE", "RUNNING", "PAUSE")) {
@@ -262,6 +289,39 @@ class LanSendTest {
     eventually { job.check().problems.takeIf { it == listOf("Left is not connected right now.") } }
     assertEquals(LanReadiness.UNKNOWN, sending().readiness)
     assertEquals(emptyList(), printer.ftp.commands)
+  }
+
+  @Test
+  fun `a P2S without a USB drive is warned of beforehand, and its refusal says what it needs`() =
+    // As the first real one did (D122): 553 to the file, and with a drive in it the same print went well.
+    scene(model = "Bambu Lab P2S", serial = P2S_SERIAL, prepare = { hasCard = false; ftp.storage = FakeFtps.Storage.MISSING }) {
+      val job = job(content = slicedFile(model = "Bambu Lab P2S"))
+      assertEquals(true to listOf("Left says that no USB drive is plugged in. It needs one to receive files over the network."), job.check().let { it.canSend to it.warnings })
+      val message = job.failsToSend()
+      assertTrue(message.startsWith("Left could not write the file (553 \"Could not create file.\"). It needs a USB drive plugged in"), message)
+      assertEquals(emptyList(), printer.commands)
+      // One that goes on saying so with a drive in it can still be sent to.
+      printer.ftp.storage = FakeFtps.Storage.FINE
+      job.send()
+      assertNull(job.once { it.sentOverLan }.message)
+    }
+
+  @Test
+  fun `a failed upload is one line in the log, with the step and the answer`() {
+    val lines = CopyOnWriteArrayList<String>()
+    val logger = LoggerFactory.getLogger(PrinterFiles::class.java) as Logger
+    val appender = object : AppenderBase<ILoggingEvent>() { override fun append(event: ILoggingEvent) { lines += event.formattedMessage } }
+    appender.start()
+    logger.addAppender(appender)
+    try {
+      scene(prepare = { ftp.storage = FakeFtps.Storage.MISSING; ftp.cannotWrite = "550 Permission denied." }) {
+        val job = job()
+        assertTrue("Check that its SD card is in" in job.failsToSend())
+        assertEquals("uploading print ${job.now().code} to machine 'Left' failed at STOR: 550 \"Permission denied.\"; the machine says it has a card or drive: true", lines.single { job.now().code in it })
+      }
+    } finally {
+      logger.detachAppender(appender)
+    }
   }
 
   @Test
@@ -330,7 +390,7 @@ class LanSendTest {
   fun `a failed upload starts nothing and leaves nothing`() = scene {
     val job = job()
     printer.ftp.storage = FakeFtps.Storage.FULL
-    assertEquals("The printer's storage is full.", job.failsToSend())
+    assertEquals("The printer's storage is full (452 \"Insufficient storage space.\").", job.failsToSend())
     printer.ftp.storage = FakeFtps.Storage.FINE
     printer.ftp.breaksAfter = 1000
     graph.printJobs.saveStatus(job.id, job.prints[0].id, SavePrintStatus(PrintStatus.READY))
@@ -445,11 +505,15 @@ class LanSendTest {
   }
 
   companion object {
-    /** A sliced file with two filaments listed and the second used, as far as sending reads it. */
-    fun slicedFile(model: String = "Bambu Lab P1S", nozzle: String = "0.4", plates: Int = 1): ByteArray {
-      val settings = """{"printer_model":"$model","nozzle_diameter":["$nozzle"],"filament_colour":["#FFFFFF","#101010"]}"""
+    private const val P2S_SERIAL = "22E00A000000001"
+
+    /** A sliced file with two filaments listed and the second used, or all of [used], as far as sending reads it. */
+    fun slicedFile(model: String = "Bambu Lab P1S", nozzle: String = "0.4", plates: Int = 1, used: List<String>? = null): ByteArray {
+      val settings = """{"printer_model":"$model","nozzle_diameter":["$nozzle"],"filament_colour":${Json.encodeToString(used ?: listOf("#FFFFFF", "#101010"))}}"""
+      val filaments = used?.mapIndexed { at, color -> at + 1 to color } ?: listOf(2 to "#101010")
       val info = (1..plates).joinToString("", "<config>", "</config>") {
-        """<plate><metadata key="index" value="$it"/><filament id="2" tray_info_idx="GFA00" type="PLA" color="#101010" used_m="4" used_g="12.5"/></plate>"""
+        """<plate><metadata key="index" value="$it"/>""" +
+          filaments.joinToString("") { (id, color) -> """<filament id="$id" tray_info_idx="GFA00" type="PLA" color="$color" used_m="4" used_g="12.5"/>""" } + "</plate>"
       }
       val entries = linkedMapOf(ThreeMfArchive.PROJECT_SETTINGS to settings.encodeToByteArray(), ThreeMfArchive.SLICE_INFO to info.encodeToByteArray())
       for (plate in 1..plates) entries["Metadata/plate_$plate.gcode"] = ByteArray(50_000) { (it * 31 % 251).toByte() }
