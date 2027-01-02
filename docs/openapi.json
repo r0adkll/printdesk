@@ -1497,6 +1497,188 @@
         }
       }
     },
+    "/api/v1/jobs/{id}/prints/{print}/send-lan": {
+      "post": {
+        "operationId": "postJobsByIdPrintsByPrintSendLan",
+        "summary": "Send a ready print straight to its machine and start it. Goes on after the answer: the print's lanSend says how far it is, its status becomes SENT or PRINTING once the machine began, and otherwise its message says why not. Asked again meanwhile, it does nothing more",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "print",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendOverLan"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Something speaks against sending it now; the error says what",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/prints/{print}/send-lan/check": {
+      "post": {
+        "operationId": "postJobsByIdPrintsByPrintSendLanCheck",
+        "summary": "What sending a print straight to its machine would do now: the trays it would use, and all that speaks against it. Does nothing",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "print",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendOverLan"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanSendPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/{id}/prints/{print}/sent": {
       "post": {
         "operationId": "postJobsByIdPrintsByPrintSent",
@@ -2383,6 +2565,130 @@
           },
           "503": {
             "description": "The server has no usable PRINTDESK_SECRET_KEY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/machines/{id}/lan-send": {
+      "get": {
+        "operationId": "getMachinesByIdLanSend",
+        "summary": "Whether the server may send prints straight to a machine over the local network, and whether the machine says it would take them. Asks the machine nothing",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanSending"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putMachinesByIdLanSend",
+        "summary": "Allow or stop sending prints straight to a machine. It works only with a printer in LAN-only mode with Developer Mode on, which costs it Bambu's cloud, the Handy app and Bambu Connect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveLanSending"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanSending"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
             "content": {
               "application/json": {
                 "schema": {
@@ -5693,6 +5999,35 @@
           "objects"
         ]
       },
+      "FilamentTray": {
+        "type": "object",
+        "properties": {
+          "filament": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "filament",
+          "unit",
+          "position"
+        ]
+      },
       "FlatPoint": {
         "type": "object",
         "properties": {
@@ -6108,6 +6443,19 @@
           },
           "tooLight": {
             "type": "boolean"
+          },
+          "sentOverLan": {
+            "type": "boolean"
+          },
+          "lanSend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LanSendProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6130,7 +6478,9 @@
           "finishedAtEpochMillis",
           "engine",
           "sliceOn",
-          "tooLight"
+          "tooLight",
+          "sentOverLan",
+          "lanSend"
         ]
       },
       "JobSeam": {
@@ -6155,6 +6505,108 @@
           "objectName",
           "occurrence",
           "corner"
+        ]
+      },
+      "LanReadiness": {
+        "type": "string",
+        "enum": [
+          "ACCEPTS",
+          "REFUSES",
+          "UNKNOWN"
+        ]
+      },
+      "LanSendPlan": {
+        "type": "object",
+        "properties": {
+          "canSend": {
+            "type": "boolean"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "filaments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedFilament"
+            }
+          }
+        },
+        "required": [
+          "canSend",
+          "problems",
+          "warnings",
+          "fileName",
+          "sizeBytes",
+          "filaments"
+        ]
+      },
+      "LanSendProgress": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/LanSendStage"
+          },
+          "percent": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "stage",
+          "percent"
+        ]
+      },
+      "LanSendStage": {
+        "type": "string",
+        "enum": [
+          "UPLOADING",
+          "STARTING"
+        ]
+      },
+      "LanSending": {
+        "type": "object",
+        "properties": {
+          "machineId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/LanReadiness"
+          },
+          "explanation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "machineId",
+          "enabled",
+          "readiness",
+          "explanation"
         ]
       },
       "LiveMessage": {
@@ -6422,6 +6874,9 @@
                 "type": "null"
               }
             ]
+          },
+          "lanSend": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6432,7 +6887,8 @@
           "serial",
           "fingerprint",
           "hasCode",
-          "issuerVerified"
+          "issuerVerified",
+          "lanSend"
         ]
       },
       "MachineNotRead": {
@@ -6821,6 +7277,48 @@
           "color",
           "material",
           "preset"
+        ]
+      },
+      "PlannedFilament": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "materialType": {
+            "type": "string"
+          },
+          "colorHex": {
+            "type": "string"
+          },
+          "tray": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrayPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trayName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "number",
+          "materialType",
+          "colorHex",
+          "tray",
+          "trayName"
         ]
       },
       "PlateCopies": {
@@ -7921,6 +8419,17 @@
           "corner"
         ]
       },
+      "SaveLanSending": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
       "SaveMachine": {
         "type": "object",
         "properties": {
@@ -8287,6 +8796,28 @@
           "HIGH_X_HIGH_Y"
         ]
       },
+      "SendOverLan": {
+        "type": "object",
+        "properties": {
+          "trays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilamentTray"
+            }
+          },
+          "levelBed": {
+            "type": "boolean"
+          },
+          "timelapse": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "trays",
+          "levelBed",
+          "timelapse"
+        ]
+      },
       "ServerSlicer": {
         "type": "object",
         "properties": {
@@ -8604,6 +9135,30 @@
           "filamentId",
           "subBrand",
           "remainingPercent"
+        ]
+      },
+      "TrayPlace": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "unit",
+          "position"
         ]
       }
     }

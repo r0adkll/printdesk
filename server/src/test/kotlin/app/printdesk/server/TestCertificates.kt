@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.KeyManagerFactory
@@ -47,6 +48,7 @@ object TestCertificates {
     Runtime.getRuntime().addShutdownHook(Thread { folder.deleteRecursively() })
   }
   private val contexts = ConcurrentHashMap<String, SSLContext>()
+  private val pemIdentities = ConcurrentHashMap<String, Identity>()
 
   /** A key, and its certificate followed by those of its issuers. */
   private class Identity(val store: File, val key: PrivateKey, val chain: List<X509Certificate>)
@@ -86,6 +88,13 @@ object TestCertificates {
     }
     val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, password) }
     SSLContext.getInstance("TLS").apply { init(managers.keyManagers, null, null) }
+  }
+
+  /** The key and certificate of a printer named [serial], for a server that reads them from a file. */
+  fun pem(serial: String): String {
+    val printer = pemIdentities.computeIfAbsent(serial) { identity("$serial-pem", "CN=$serial", issuer = root) }
+    fun block(name: String, bytes: ByteArray) = "-----BEGIN $name-----\n${Base64.getMimeEncoder(64, "\n".encodeToByteArray()).encodeToString(bytes)}\n-----END $name-----\n"
+    return block("PRIVATE KEY", printer.key.encoded) + block("CERTIFICATE", printer.chain.first().encoded)
   }
 
   /** Valid for 30 days from [start]; issued by itself when there is no [issuer]. */

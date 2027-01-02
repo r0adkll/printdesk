@@ -35,6 +35,8 @@ class FakePrinter(
   private val dropsOnRequest: Boolean = false,
   private val refusesSubscription: Boolean = false,
   private val protocols: List<String> = listOf("TLSv1.3", "TLSv1.2"),
+  /** Takes what is published before anything else is done with it, and answers whether that was all there is to do. */
+  private val takes: (String) -> Boolean = { false },
 ) : AutoCloseable {
   /** Payloads published to the request topic, over all connections. */
   val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -123,7 +125,9 @@ class FakePrinter(
           val topic = body.text()
           if (topic != "device/$certificateSerial/request") strayTopics += topic
           if (header and 0x06 != 0) body.skip(2) // a packet id, when a receipt is wanted
-          requests += body.rest().decodeToString()
+          val request = body.rest().decodeToString()
+          requests += request
+          if (takes(request)) continue
           if (dropsOnRequest) return
           synchronized(socket) { onRequest.forEach { output.report(it) } }
         }

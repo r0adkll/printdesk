@@ -90,7 +90,25 @@ data class JobPrint(
   val sliceOn: SliceOn = SliceOn.DESKTOP,
   /** It failed only because the server found its slice far lighter than an earlier one of the same plate. A person who knows that to be right can have it sliced at any weight. */
   val tooLight: Boolean = false,
+  /** The last time it was sent, the server sent it straight to the machine (D116), and not a person through the slicer's own apps. */
+  val sentOverLan: Boolean = false,
+  /** Set while the server is sending it to the machine. Its status is still [PrintStatus.READY] then. */
+  val lanSend: LanSendProgress? = null,
 )
+
+@Serializable
+data class LanSendProgress(
+  val stage: LanSendStage,
+  /** Of the upload. */
+  val percent: Int,
+)
+
+enum class LanSendStage {
+  UPLOADING,
+
+  /** The machine has the file and was told to print it, and has yet to show that it does. */
+  STARTING,
+}
 
 /** Where a print is sliced (D115). */
 enum class SliceOn {

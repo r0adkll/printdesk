@@ -1,0 +1,23 @@
+-- Prints a machine was told to start and has not been seen to start or refuse (D116). Written before it is
+-- told, so that neither asking again nor a restart can start a print twice.
+CREATE TABLE lan_start (
+  print_id TEXT NOT NULL PRIMARY KEY,
+  machine_id TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+
+all:
+SELECT * FROM lan_start;
+
+byPrint:
+SELECT at FROM lan_start WHERE print_id = ?;
+
+-- Whichever print it was: the machine could still begin it.
+lastOnMachine:
+SELECT print_id, at FROM lan_start WHERE machine_id = ? ORDER BY at DESC LIMIT 1;
+
+insert:
+INSERT OR REPLACE INTO lan_start (print_id, machine_id, at) VALUES (?, ?, ?);
+
+delete:
+DELETE FROM lan_start WHERE print_id = ?;

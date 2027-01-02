@@ -1,5 +1,7 @@
 package app.printdesk.server
 
+import app.printdesk.status.CommandAnswer
+import app.printdesk.status.PrinterControl
 import app.printdesk.status.PrinterState
 import app.printdesk.status.ReportKind
 import app.printdesk.status.StatusProblem
@@ -7,7 +9,10 @@ import app.printdesk.status.StatusProblem.Kind
 import java.time.Instant
 import kotlin.time.Duration
 
-/** Reads what a printer says about itself (D23, D95). Never changes anything on the printer. */
+/**
+ * Reads what a printer says about itself (D23, D95). Never changes anything on the printer by itself;
+ * [follow] hands out the one way there is to have it start a print (D116).
+ */
 interface PrinterStatusSource {
   /**
    * Listens for [listenFor] and gives back everything learned, including how far it got if it
@@ -26,8 +31,20 @@ interface PrinterStatusSource {
 /** What following a printer brings. */
 sealed interface Heard {
   /** [isFirst] on each new connection, when what led up to this state may have been missed. */
-  class State(val state: PrinterState, val isFirst: Boolean) : Heard
+  class State(val state: PrinterState, val isFirst: Boolean, val control: PrinterControl = PrinterControl()) : Heard
   class Silence(val problem: StatusProblem) : Heard
+
+  /** Comes first on each new connection. [starter] works for as long as that lasts. */
+  class Connected(val starter: PrintStarter) : Heard
+
+  /** The answer to a command, whoever gave it. */
+  class Answered(val answer: CommandAnswer) : Heard
+}
+
+/** Has a printer start a print whose file is on it (D116). It takes that one command and no other, so nothing else can be sent. */
+fun interface PrintStarter {
+  /** Whether it was sent, once. Not whether the printer took it. */
+  suspend fun start(command: StartCommand): Boolean
 }
 
 /** Not a data class, so that the access code cannot end up in a log through `toString`. */

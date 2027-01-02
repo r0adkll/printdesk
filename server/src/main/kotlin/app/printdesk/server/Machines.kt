@@ -164,6 +164,7 @@ class Machines(
     // Without a key it cannot be told, and the missing key is the thing to say.
     hasCode = secrets.problem != null || secrets.open(row.sealed_code, row.id) != null,
     issuerVerified = row.issuer_verified?.let { it != 0L },
+    lanSend = row.lan_send != 0L,
   )
 
   private fun StatusReading.toTest() = MachineTest(

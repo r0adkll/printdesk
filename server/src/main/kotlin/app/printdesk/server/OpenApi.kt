@@ -53,12 +53,16 @@ import app.printdesk.model.SavedPreset
 import app.printdesk.model.SignInOptions
 import app.printdesk.model.SliceRecord
 import app.printdesk.model.Slicing
+import app.printdesk.status.LanSendPlan
+import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineNotRead
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.MachineTest
 import app.printdesk.status.Machines
+import app.printdesk.status.SaveLanSending
 import app.printdesk.status.SaveMachine
+import app.printdesk.status.SendOverLan
 import app.printdesk.status.TestMachine
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
@@ -178,6 +182,8 @@ object OpenApi {
     Operation("POST", "$P/machines/test", "Connect to a machine once and say how far it got; stores nothing. A certificate from no known authority stops it unless its fingerprint is accepted", TestMachine.serializer(), MachineTest.serializer()),
     Operation("PUT", "$P/machines/{id}", "Change a machine; another address, serial or access code is tried first", SaveMachine.serializer(), Machine.serializer(), alsoAnswers = mapOf(409 to "The stored access code cannot be decrypted, so it must be sent again", 502 to NOT_READ, 503 to NO_KEY), errorBodies = mapOf(502 to MachineNotRead.serializer())),
     Operation("DELETE", "$P/machines/{id}", "Delete a machine", status = 204),
+    Operation("GET", "$P/machines/{id}/lan-send", "Whether the server may send prints straight to a machine over the local network, and whether the machine says it would take them. Asks the machine nothing", response = LanSending.serializer()),
+    Operation("PUT", "$P/machines/{id}/lan-send", "Allow or stop sending prints straight to a machine. It works only with a printer in LAN-only mode with Developer Mode on, which costs it Bambu's cloud, the Handy app and Bambu Connect", SaveLanSending.serializer(), LanSending.serializer()),
     Operation("GET", "$P/machines/{id}/status", "A machine as the server last heard it: its state, or why there is none", response = MachineStatus.serializer(), alsoAnswers = mapOf(503 to NO_KEY)),
 
     Operation("GET", "$P/materials", "List materials", response = list(Material.serializer())),
@@ -204,6 +210,8 @@ object OpenApi {
     Operation("GET", "$PRINT/slice", "What a sliced print's file was made from, for the check before sending", response = SliceRecord.serializer(), alsoAnswers = mapOf(422 to "The file came from a desktop, and what its job was made with is gone")),
     Operation("GET", "$PRINT/sliced", "A print's sliced file, named for the print. Not there when it was sliced elsewhere, or its job was over 30 days ago", binaryResponse = true),
     Operation("PUT", "$PRINT/sliced", "Send the file a desktop sliced a print to, after its report", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to "The print is not sliced", 422 to "The file is not the one that was reported, or is too large"), binaryBody = true),
+    Operation("POST", "$PRINT/send-lan", "Send a ready print straight to its machine and start it. Goes on after the answer: the print's lanSend says how far it is, its status becomes SENT or PRINTING once the machine began, and otherwise its message says why not. Asked again meanwhile, it does nothing more", SendOverLan.serializer(), PrintJob.serializer(), 202, mapOf(409 to "Something speaks against sending it now; the error says what")),
+    Operation("POST", "$PRINT/send-lan/check", "What sending a print straight to its machine would do now: the trays it would use, and all that speaks against it. Does nothing", SendOverLan.serializer(), LanSendPlan.serializer()),
     Operation("POST", "$PRINT/sent", "Report that a ready print was sent, or sent again", response = PrintJob.serializer(), alsoAnswers = mapOf(409 to NOT_NOW)),
     Operation("PUT", "$PRINT/status", "Set a print's status by hand, whatever it was", SavePrintStatus.serializer(), PrintJob.serializer()),
 

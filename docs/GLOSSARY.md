@@ -20,6 +20,12 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
   hears what they report and follows prints by their code (D108).
 - **Live connection**: the WebSocket over which the server tells clients what
   changed, as it happens (`docs/LIVE.md`).
+- **Sending over the local network** (`send-lan`, `lanSend`): the server puts a
+  print's file on its machine and starts it, without Bambu Connect (D116). Off
+  for each machine until switched on.
+- **Developer Mode**: a printer's own setting, within its LAN-only mode, that has
+  it take prints from software other than Bambu Lab's. It costs the printer the
+  cloud and the Handy app (`docs/LAN-SENDING.md`).
 - **Part**: a named piece of geometry within a plate that can take its own color.
 - **Slot**: a color role in a project (Body, Logo, Insert). Parts are assigned to slots.
 - **Option**: a choice made per job. A *shape option* selects plates or objects; a

@@ -58,6 +58,8 @@ CREATE TABLE print_job_print (
   -- Whether a person said then that it can weigh what it will, and whether it failed for its weight.
   slice_any_weight INTEGER NOT NULL DEFAULT 0,
   too_light INTEGER NOT NULL DEFAULT 0,
+  -- Whether the server sent it to the machine itself (D116).
+  sent_over_lan INTEGER NOT NULL DEFAULT 0,
   UNIQUE (print_job_id, number)
 );
 
@@ -120,6 +122,9 @@ ORDER BY print_job_print.number;
 printByCode:
 SELECT id, print_job_id FROM print_job_print WHERE code = ?;
 
+jobOfPrint:
+SELECT print_job_id FROM print_job_print WHERE id = ?;
+
 -- What the server has to slice, the longest waiting first. Being the database, it is still there after a restart.
 printsForServer:
 SELECT print_job_print.id, print_job_print.print_job_id, print_job_print.plate_id, print_job_print.printer_id, print_job_print.slice_afresh_at, print_job_print.slice_any_weight
@@ -150,7 +155,7 @@ UPDATE print_job_print SET
   printer_id = ?, printer_name = ?, machine_id = ?, machine_name = ?,
   status = ?, status_source = ?, progress = ?, message = ?,
   seconds = ?, grams = ?, filament_grams_json = ?, fingerprint = ?, sliced_on = ?,
-  sent_at = ?, started_at = ?, finished_at = ?, slice_on = ?, too_light = ?
+  sent_at = ?, started_at = ?, finished_at = ?, slice_on = ?, too_light = ?, sent_over_lan = ?
 WHERE id = ?;
 
 deletePrintsOf:

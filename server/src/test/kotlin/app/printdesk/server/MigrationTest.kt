@@ -77,9 +77,17 @@ class MigrationTest {
 
   /** What there was before the server could slice. */
   private fun Statement.backToDesktopSlicing() {
+    backToNoLanSending()
     executeUpdate("ALTER TABLE print_job_print DROP COLUMN slice_on")
     for (column in listOf("slice_afresh_at", "slice_any_weight", "too_light")) executeUpdate("ALTER TABLE print_job_print DROP COLUMN $column")
     for (table in listOf("sliced_file", "server_setting")) executeUpdate("DROP TABLE $table")
+  }
+
+  /** What there was before the server could send a print to a machine. */
+  private fun Statement.backToNoLanSending() {
+    executeUpdate("ALTER TABLE print_job_print DROP COLUMN sent_over_lan")
+    executeUpdate("ALTER TABLE machine DROP COLUMN lan_send")
+    executeUpdate("DROP TABLE lan_start")
   }
 
   /** The tables of jobs, which every database older than them lacks. */

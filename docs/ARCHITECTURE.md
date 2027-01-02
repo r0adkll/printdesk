@@ -25,8 +25,11 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   `JobFileBuilder`.
 - **Dispatch driver** [D12]: `dispatch(sliced file, printer, slot mapping,
   print options) -> outcome`. Implemented by the Bambu Connect hand-off
-  (desktop only). The direct LAN driver is implemented against a simulator and
-  disabled [D25].
+  (desktop only), and on the server by `LanSends`, which sends straight to a
+  machine where that is switched on [D116]. It uploads through `PrinterFiles`
+  and starts the print over `MachineWatch`'s own connection
+  (`MachineWatch.link`), which takes a `StartCommand` and nothing else. Tested
+  against `SimulatedPrinter`; no real printer has been sent anything yet.
 - **Printer status** [D23, D95]: `observe(printer) -> state, loaded filaments`.
   Optional; nothing in version 1 may require it. It informs the pre-print
   check and never ticks or blocks it. On the server, `MachineWatch` stays
@@ -113,7 +116,8 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
 5. The desktop fetches the file from the server if it is not there yet, and the
    dispatch driver for that printer sends it: today, Bambu Connect
    opens with it, and the printer and slots are chosen there [D12]. The desktop
-   then tells the server that the print was sent.
+   then tells the server that the print was sent. Or, asked to, the server sends
+   its file to the machine itself and starts it [D116].
 6. The server finds the print by its code in what the machine says it prints,
    and follows it from there [D108]. A person can set any status by hand.
    Each change reaches the desktop app over the live connection, and the end
@@ -144,7 +148,6 @@ shared/live         live connection: its messages and the client [D108]
 shared/purge        purge matrix calculation
 shared/preview      flat layered preview rendering
 shared/engine       slicer engines: running one, reading and checking what it made [D113] (JVM)
-shared/dispatch     not there yet: dispatch-driver interface, LAN driver + simulator
 server/             Ktor app: api, db, files, import, runs, auth
 web/                React app
 desktop/app         entry point, DI graph, windows, menu bar
