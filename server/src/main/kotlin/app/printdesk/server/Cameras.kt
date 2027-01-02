@@ -337,8 +337,11 @@ class Cameras(
         if (problem.kind == CameraProblem.Kind.REFUSED || problem.kind == CameraProblem.Kind.NOT_TRUSTED) if (before == null) stuck = problem
         failures = if (hasShown && started.elapsedNow() >= timing.held) 0 else failures + 1
         // Most breaks are over before anyone needs to hear of them.
-        if (failures == 0) settle(CameraState.CONNECTING, "Connecting to the camera again…", isOutcome = false)
-        else settle(problem.state(), problem.message, isOutcome = true)
+        if (failures == 0) {
+          settle(CameraState.CONNECTING, "Connecting to the camera again…", isOutcome = false)
+          lastLogged = CameraState.CONNECTING
+          log.info("the connection to the camera of machine '{}' broke, connecting again", row.name)
+        } else settle(problem.state(), problem.message, isOutcome = true)
         if (stuck != null) hurry.receive() else withTimeoutOrNull(pause(failures, problem)) { hurry.receive() }
       }
     }

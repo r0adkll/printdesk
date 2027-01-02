@@ -38,6 +38,8 @@ class FakePrinter(
   /** Takes what is published before anything else is done with it, and answers whether that was all there is to do. */
   private val takes: (String) -> Boolean = { false },
 ) : AutoCloseable {
+  /** The access code it takes, which it can be given anew. */
+  @Volatile var code = TEST_CODE
   /** Payloads published to the request topic, over all connections. */
   val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
   /** Topics anything else was published to. There should never be any. */
@@ -107,7 +109,7 @@ class FakePrinter(
           val client = body.text()
           val user = body.text()
           val password = body.text().also { passwords += it }
-          val isAllowed = user == "bblp" && password == TEST_CODE
+          val isAllowed = user == "bblp" && password == code
           output.packet(0x20, byteArrayOf(0, if (isAllowed) 0 else 5))
           if (!isAllowed) return
           signIns += client

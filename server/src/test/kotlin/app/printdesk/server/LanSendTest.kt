@@ -333,6 +333,21 @@ class LanSendTest {
   }
 
   @Test
+  fun `each step of sending is one line in the log, which names no more than the machine and the print`() = LogOf(LanSends::class.java).use { log ->
+    scene {
+      val job = job(copies = 2)
+      val (first, second) = job.prints.map { it.code }
+      printer.ftp.breaksAfter = 1000
+      job.failsToSend()
+      log.says("sending print $first to machine 'Left'", "print $first was not sent to machine 'Left': the connection broke during the upload")
+      printer.ftp.breaksAfter = null
+      job.send(1)
+      job.once(1) { it.sentOverLan }
+      log.says("sending print $second to machine 'Left'", "the file of print $second is on machine 'Left'", "machine 'Left' began print $second")
+    }
+  }
+
+  @Test
   fun `a machine that gets busy during the upload is left alone`() = scene {
     val job = job()
     printer.ftp.hold = CountDownLatch(1)
