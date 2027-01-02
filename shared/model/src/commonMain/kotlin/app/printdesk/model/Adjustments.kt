@@ -124,5 +124,33 @@ object Adjustments {
   }
 }
 
+/**
+ * What became of [adjustment] in a job, to be read after its label: one line when it is the same for
+ * every plate, and otherwise one for each way it went, saying for which. A plate that has been sliced
+ * says what was done. For another only what the job has it set to is known, as presets may yet change.
+ */
+fun PrintJob.became(adjustment: Adjustment): List<String> {
+  val own = adjustments[adjustment.id]
+  val isOn = (own ?: adjustment.default) == AdjustmentValue.ON
+  fun JobPrint.done() = slice?.adjustments?.firstOrNull { it.id == adjustment.id }
+  fun JobPrint.fate(): String {
+    // A copy that is still to be sliced goes the way of those that have been.
+    val done = done() ?: prints.firstOrNull { it.plateId == plateId && it.printerId == printerId && it.done() != null }?.done()
+    return when {
+      done?.outcome == AdjustmentOutcome.APPLIED -> "Applied"
+      done?.outcome == AdjustmentOutcome.OFF -> "Off"
+      done != null -> done.reason ?: "Not applicable"
+      !isOn -> "Off" + if (own == null) " by default" else ""
+      else -> "On" + (if (own == null) " by default" else "") + ", for ${adjustment.appliesTo}" +
+        if (engine in adjustment.engines) "" else ", unless the printer's preset already has it"
+    }
+  }
+  val fates = prints.groupBy { it.fate() }
+  if (fates.size < 2) return fates.keys.toList()
+  // A plate that went both ways did so on different printers, as a rule, or was sliced again in part.
+  val split = prints.groupBy { it.plateName }.filterValues { copies -> copies.distinctBy { it.fate() }.size > 1 }.keys
+  return fates.map { (fate, of) -> of.map { if (it.plateName in split) "${it.plateName} on ${it.printerName}" else it.plateName }.distinct().joinToString(", ") + ": " + fate }
+}
+
 /** What the applied ones set in the printer's settings, all together. */
 val List<PackageAdjustment>.machineSettings: JsonObject get() = JsonObject(flatMap { it.machineSettings.entries }.associate { it.key to it.value })

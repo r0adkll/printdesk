@@ -122,8 +122,7 @@ private fun ProjectStep(projects: List<Project>, onClose: () -> Unit, onChoose: 
 private fun FormWindow(services: Services, form: NewJobForm, onClose: () -> Unit, onCreated: (PrintJob) -> Unit) {
   LaunchedEffect(form) { form.load() }
   LaunchedEffect(form, form.asked) { form.resolve() }
-  val using = form.using
-  LaunchedEffect(form, form.resolution, using, form.ticked, form.adjusted) { form.checkPrinters(using) }
+  LaunchedEffect(form, form.resolution, form.slicedFor, form.adjusted) { form.checkPrinters(form.using) }
   // Once the machines have answered, the one offered stays put.
   LaunchedEffect(form, form.resolution, services.watch.reading) { if (!services.watch.reading) form.settle() }
 
@@ -375,10 +374,15 @@ private fun Outcome(services: Services, form: NewJobForm) {
     val placed = form.ticked.flatMap { plate -> form.rowsOf(plate).mapNotNull { row -> row.target?.let { it to plate } } }.distinct().groupBy({ it.first }, { it.second })
     for ((target, prints) in placed) LoadCard(services, form, target, prints)
     watch.machines?.statusUnavailable?.let { Text(it, style = Type.muted) }
-    val numbers = form.numbers
+    val forecast = form.forecast
+    val from = when {
+      forecast?.serverSlicedAt == null -> "as sliced before."
+      forecast.isPartlyHere -> "as sliced before, here and on the server."
+      else -> "as the server sliced it before, ${moment(forecast.serverSlicedAt, services.now())}."
+    }
     Text(
-      if (numbers == null) "Time and weight are known once it is sliced."
-      else "${duration(numbers.seconds)} · ${grams(numbers.grams)} in all, as sliced before.",
+      if (forecast == null) "Time and weight are known once it is sliced."
+      else "${duration(forecast.numbers.seconds)} · ${grams(forecast.numbers.grams)} in all, $from",
       style = Type.muted,
     )
   }

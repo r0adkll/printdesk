@@ -32,7 +32,9 @@ import app.printdesk.model.MachinePrint
 import app.printdesk.model.Material
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
+import app.printdesk.model.EstimateRequest
 import app.printdesk.model.JobPackage
+import app.printdesk.model.PlateEstimate
 import app.printdesk.model.PresetRef
 import app.printdesk.model.Preset
 import app.printdesk.model.PresetVersion
@@ -169,14 +171,26 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   } catch (e: ServerRefusal) {
     if (e.status == 404) emptyList() else throw e
   }
+  override fun estimates(projectId: String, request: EstimateRequest): List<PlateEstimate> = try {
+    send("/projects/$projectId/estimates", EstimateRequest.serializer(), request, ListSerializer(PlateEstimate.serializer()))
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) emptyList() else throw e
+  }
   override fun createPrintJob(job: CreatePrintJob) = send("/jobs", CreatePrintJob.serializer(), job, PrintJob.serializer())
   override fun savePrintJob(id: String, details: SavePrintJob) = send("/jobs/$id", SavePrintJob.serializer(), details, PrintJob.serializer(), put = true)
   override fun deletePrintJob(id: String) = delete("/jobs/$id")
   override fun printPackage(jobId: String, printId: String) = get("/jobs/$jobId/prints/$printId/package", JobPackage.serializer())
   override fun savePrintMachine(jobId: String, printId: String, machine: SavePrintMachine) =
     send("/jobs/$jobId/prints/$printId/machine", SavePrintMachine.serializer(), machine, PrintJob.serializer(), put = true)
-  override fun reportSlice(jobId: String, printId: String, report: ReportSlice) =
-    send("/jobs/$jobId/prints/$printId/slice", ReportSlice.serializer(), report, PrintJob.serializer(), put = true)
+  override fun reportSlice(jobId: String, printId: String, report: ReportSlice): PrintJob {
+    fun report(said: ReportSlice) = send("/jobs/$jobId/prints/$printId/slice", ReportSlice.serializer(), said, PrintJob.serializer(), put = true)
+    return try {
+      report(report)
+    } catch (e: ServerRefusal) {
+      // A server from before D119 refuses what it does not know of.
+      if (e.status == 400 && report.slice.adjustments != null) report(report.copy(slice = report.slice.copy(adjustments = null))) else throw e
+    }
+  }
   override fun reportSliceFailure(jobId: String, printId: String, report: ReportSliceFailure) =
     send("/jobs/$jobId/prints/$printId/slice-failure", ReportSliceFailure.serializer(), report, PrintJob.serializer(), put = true)
   // Said only when it is the server, which one too old to slice is never asked to.

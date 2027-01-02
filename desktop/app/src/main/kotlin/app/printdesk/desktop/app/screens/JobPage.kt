@@ -45,12 +45,11 @@ import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Swatch
 import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Type
-import app.printdesk.model.Adjustment
-import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.SliceOn
+import app.printdesk.model.became
 import app.printdesk.model.isActive
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
@@ -307,7 +306,7 @@ private fun Rail(state: JobScreen.State, job: PrintJob) {
         Text(slot.slot, style = Type.muted, maxLines = 1)
       }
     }
-    for (each in services.jobs.adjustments.orEmpty()) Fact(each.label, job.says(each))
+    for (each in services.jobs.adjustments.orEmpty()) Fact(each.label, job.became(each).joinToString("\n"))
     Divider()
     job.totals()?.let { (seconds, weight) ->
       Row {
@@ -317,15 +316,6 @@ private fun Rail(state: JobScreen.State, job: PrintJob) {
     }
     Button("Open project", state.openProject, Modifier.fillMaxWidth())
   }
-}
-
-/** What the job has an adjustment set to. Which plates it changes depends on their recipes, so that is said along with it. */
-private fun PrintJob.says(adjustment: Adjustment): String {
-  // Whether the printer's preset has it after all is only known where the package is made; that it has is the rule.
-  if (prints.none { it.engine in adjustment.engines }) return adjustment.notNeeded
-  val own = adjustments[adjustment.id]
-  val on = (own ?: adjustment.default) == AdjustmentValue.ON
-  return (if (on) "On" else "Off") + (if (own == null) " by default" else "") + if (on) ", for ${adjustment.appliesTo}" else ""
 }
 
 /** Whether an answer names a shape, such as a variant. A color's answer is an id, which says nothing to a person. */

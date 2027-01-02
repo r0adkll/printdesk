@@ -34,6 +34,7 @@ private val NotificationKind.label get() = when (this) {
   NotificationKind.PRINT_FINISHED -> "A print is finished"
   NotificationKind.PRINT_NEEDS_ATTENTION -> "A print needs attention"
   NotificationKind.JOB_FINISHED -> "A job is finished"
+  NotificationKind.SLICE_FAILED -> "The server could not slice a plate"
 }
 
 /** Which news is shown as a notification on this Mac (D110). Each choice counts at once. */

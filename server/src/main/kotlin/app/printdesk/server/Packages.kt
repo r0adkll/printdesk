@@ -30,15 +30,24 @@ class Packages(
   private val seams: Seams,
 ) {
 
+  /** A package whose job file has yet to be made, which is most of the work. Until then [about] has none, and no warnings. */
+  class Draft(val about: JobPackage, private val make: () -> Pair<ByteArray, List<String>>) {
+    /** The package, with its file given to [keep], which answers the file's hash. */
+    fun finish(keep: (ByteArray) -> String): JobPackage = make().let { (file, warnings) -> about.copy(file = keep(file), warnings = warnings) }
+  }
+
   /** Null when the project's latest version has no job with that id. Refused when the job is not ready. Adjustments are at their defaults. */
-  fun build(project: Project, jobId: String, request: ResolveRequest): JobPackage? {
+  fun build(project: Project, jobId: String, request: ResolveRequest): JobPackage? = draft(project, jobId, request)?.finish(files::put)
+
+  /** As [build], with the adjustments as [chosen], and its file still to be made. */
+  fun draft(project: Project, jobId: String, request: ResolveRequest, chosen: Map<String, AdjustmentValue> = emptyMap()): Draft? {
     val version = project.versions.last()
     val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
     val resolution = options.resolve(project, request)
     val resolved = resolution.jobs.firstOrNull { it.jobId == jobId }
       ?: throw InvalidException("these choices leave plate '${job.name}' out")
     val colors = resolution.slots.mapNotNull { slot -> slot.color?.let { slot.slotId to it } }.toMap()
-    return build(project, version, job, resolved, colors, resolution.problems + resolution.settingsProblems, emptyMap())
+    return draft(project, version, job, resolved, colors, resolution.problems + resolution.settingsProblems, chosen)
   }
 
   /**
@@ -61,10 +70,10 @@ class Packages(
     }
     val problems = mutableListOf<String>()
     val resolved = settings.resolveJob(project.id, plate, version.slots, colors, print.printerId, print.engine, problems)
-    return build(project, version, plate, resolved, colors, problems, made.adjustments)
+    return draft(project, version, plate, resolved, colors, problems, made.adjustments).finish(files::put)
   }
 
-  private fun build(project: Project, version: ProjectVersion, job: Job, resolved: ResolvedJob, colors: Map<String, Color>, problems: List<String>, chosen: Map<String, AdjustmentValue>): JobPackage {
+  private fun draft(project: Project, version: ProjectVersion, job: Job, resolved: ResolvedJob, colors: Map<String, Color>, problems: List<String>, chosen: Map<String, AdjustmentValue>): Draft {
     val printer = resolved.printer
     val machine = resolved.machine
     val process = resolved.process
@@ -90,24 +99,27 @@ class Packages(
     val machineSettings = flattened(machine)
     val engine = resolved.engine
     val adjustments = Adjustments.settle(processSettings, machineSettings, engine, chosen)
-    val layout = Json.parseToJsonElement(db.projectQueries.versionById(version.id).executeAsOne().layout_json).jsonObject
-    val template = ZipIo.read(files.get(version.templateFile) ?: error("template ${version.templateFile} is missing from the file store"))
-    val builder = JobFileBuilder.of(engine) ?: throw InvalidException("this server cannot make a file for ${engine.label}")
-    val (withSlots, unmatched) = builder.build(
-      JobFileParts(
-        template, layout,
-        machine = JsonObject(machineSettings + adjustments.machineSettings),
-        process = processSettings,
-        filaments = filaments.map { flattened(it.preset) },
-        colors = filaments.map { it.color.hex },
-        parts = job.parts.associate { PartRef(it.objectId, it.partId) to position.getValue(it.slotId) },
-      ),
-    )
-    check(unmatched.isEmpty()) { "the template no longer has parts $unmatched of plate '${job.name}'" }
+    val about = JobPackage(job.id, job.name, "", job.plateIndex, printer, machine, process, filaments, emptyList(), adjustments, engine)
+    return Draft(about) {
+      val layout = Json.parseToJsonElement(db.projectQueries.versionById(version.id).executeAsOne().layout_json).jsonObject
+      val template = ZipIo.read(files.get(version.templateFile) ?: error("template ${version.templateFile} is missing from the file store"))
+      val builder = JobFileBuilder.of(engine) ?: throw InvalidException("this server cannot make a file for ${engine.label}")
+      val (withSlots, unmatched) = builder.build(
+        JobFileParts(
+          template, layout,
+          machine = JsonObject(machineSettings + adjustments.machineSettings),
+          process = processSettings,
+          filaments = filaments.map { flattened(it.preset) },
+          colors = filaments.map { it.color.hex },
+          parts = job.parts.associate { PartRef(it.objectId, it.partId) to position.getValue(it.slotId) },
+        ),
+      )
+      check(unmatched.isEmpty()) { "the template no longer has parts $unmatched of plate '${job.name}'" }
 
-    val (painted, warnings) = seams.paint(withSlots, project, job)
+      val (painted, warnings) = seams.paint(withSlots, project, job)
 
-    return JobPackage(job.id, job.name, files.put(ZipIo.write(painted)), job.plateIndex, printer, machine, process, filaments, warnings, adjustments, engine)
+      ZipIo.write(painted) to warnings
+    }
   }
 
   private fun flattened(ref: PresetRef): JsonObject =

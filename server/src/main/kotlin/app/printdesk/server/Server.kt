@@ -1,6 +1,5 @@
 package app.printdesk.server
 
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.engine.printFileName
 import app.printdesk.engine.slicerEngines
@@ -15,6 +14,7 @@ import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.CreateToken
 import app.printdesk.model.JobPrint
 import app.printdesk.model.Me
+import app.printdesk.model.EstimateRequest
 import app.printdesk.model.PreviewRequest
 import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
@@ -96,7 +96,6 @@ import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.LocalTime
-import java.util.Properties
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -182,11 +181,7 @@ class ServerGraph(
   printerFiles: PrinterFiles = FtpsPrinterFiles(),
   lanTiming: LanTiming = LanTiming(),
 ) {
-  private val driver = run {
-    File(config.dataDir, "db").mkdirs()
-    val properties = Properties().apply { setProperty("foreign_keys", "true") }
-    JdbcSqliteDriver("jdbc:sqlite:${File(config.dataDir, "db/printdesk.db").path}", properties, PrintdeskDb.Schema)
-  }
+  private val driver = openDatabase(File(config.dataDir, "db/printdesk.db"))
   private val ownedHttp = if (http == null && config.oidc != null) HttpClient(CIO) else null
 
   val db = PrintdeskDb(driver)
@@ -215,7 +210,7 @@ class ServerGraph(
   private val watch = MachineWatch(
     background, printerStatus, config.secrets, clock, watchTiming,
     changed = { live.publish(LiveMessage.MachineStatusChanged(it)) },
-    reported = PrintFollower(printJobs, clock)::reported,
+    reported = PrintFollower(printJobs, db, clock)::reported,
   ).also { live.machineStatuses = it::statuses }
   val machines = Machines(db, clock, printerStatus, config.secrets, watch)
   val lanSends = LanSends(background, db, printJobs, slicedFiles, watch, config.secrets, printerFiles, clock, lanTiming) { job, project -> live.publish(LiveMessage.JobChanged(job, project)) }
@@ -676,6 +671,11 @@ fun Application.printdesk(graph: ServerGraph) {
         post("/projects/{id}/resolve") {
           val project = call.project(graph) ?: return@post
           call.respond(graph.options.resolve(project, call.receive<ResolveRequest>()))
+        }
+
+        post("/projects/{id}/estimates") {
+          val project = call.project(graph) ?: return@post
+          call.respond(graph.slicing.estimates(project, call.receive<EstimateRequest>()))
         }
 
         // Pictures drawn from the geometry in the colours of some choices; see Previews.

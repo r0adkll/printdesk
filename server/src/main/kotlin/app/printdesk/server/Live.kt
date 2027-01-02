@@ -6,6 +6,7 @@ import app.printdesk.model.ApiError
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
+import app.printdesk.model.SliceOn
 import app.printdesk.model.StatusSource
 import app.printdesk.status.MachineStatus
 import io.ktor.http.HttpHeaders
@@ -113,15 +114,22 @@ class LiveHub(
         else -> Unit
       }
     }
+    // A desktop that fails to slice says so itself, and what a person set they know.
+    val unsliced = after.prints.filter { it.status == PrintStatus.FAILED && was[it.id]?.status != PrintStatus.FAILED && it.sliceOn == SliceOn.SERVER && it.statusSource == StatusSource.DESKTOP }
+    for (copies in unsliced.groupBy { it.plateId to it.printerId }.values) {
+      val print = copies.first()
+      publish(notification(NotificationKind.SLICE_FAILED, after, print, "Could not be sliced for ${print.printerName}" + print.message?.let { ": $it" }.orEmpty(), copies.size))
+    }
     // Done for a job is every print done or cancelled, with at least one done.
     if (after.status == PrintStatus.DONE && before.status != PrintStatus.DONE) {
       publish(notification(NotificationKind.JOB_FINISHED, after, null, if (after.prints.size == 1) "The print is done" else "All prints are done"))
     }
   }
 
-  private fun notification(kind: NotificationKind, job: PrintJob, print: JobPrint?, message: String) = LiveMessage.Notification(
+  private fun notification(kind: NotificationKind, job: PrintJob, print: JobPrint?, message: String, copies: Int = 1) = LiveMessage.Notification(
     id = UUID.randomUUID().toString(), kind = kind, jobId = job.id, jobName = job.name, projectId = job.projectId,
-    printId = print?.id, plateName = print?.plateName, copy = print?.copy, machineName = print?.machineName,
+    printId = print?.id.takeIf { copies == 1 }, plateName = print?.plateName, copy = print?.copy.takeIf { copies == 1 },
+    machineName = print?.machineName.takeIf { kind != NotificationKind.SLICE_FAILED },
     message = message, atEpochMillis = clock(),
   )
 }

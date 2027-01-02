@@ -1,0 +1,6 @@
+-- What became of each slicing adjustment when a print was sliced (D119). Known already of what the server sliced and still has.
+ALTER TABLE print_job_print ADD COLUMN adjustments_json TEXT;
+
+UPDATE print_job_print SET adjustments_json = (
+  SELECT json_extract(sliced_file.record_json, '$.job.adjustments') FROM sliced_file WHERE sliced_file.fingerprint = print_job_print.fingerprint
+);

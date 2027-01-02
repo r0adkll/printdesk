@@ -1,5 +1,7 @@
 package app.printdesk.server
 
+import app.printdesk.model.AdjustmentOutcome
+import app.printdesk.model.PackageAdjustment
 import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.CopiesOn
@@ -85,6 +87,8 @@ class MigrationTest {
 
   /** What there was before the server could send a print to a machine. */
   private fun Statement.backToNoLanSending() {
+    executeUpdate("DROP TABLE machine_end")
+    executeUpdate("ALTER TABLE print_job_print DROP COLUMN adjustments_json")
     executeUpdate("ALTER TABLE print_job_print DROP COLUMN sent_over_lan")
     executeUpdate("ALTER TABLE machine DROP COLUMN lan_send_ended")
     executeUpdate("ALTER TABLE machine DROP COLUMN lan_send")
@@ -413,6 +417,37 @@ class MigrationTest {
         upgraded.printJobs.sliceAgain(job.id, job.prints[1].id, SliceOn.SERVER)
         assertEquals(listOf(job.prints[1].id), upgraded.printJobs.forServer().map { it.printId })
         assertEquals(1, upgraded.slicing.save(SaveSlicing(true, 1)).concurrency)
+      } finally {
+        upgraded.close()
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `what was adjusted in a print is filled in from the slices the server still has`() {
+    val dir = Files.createTempDirectory("printdesk-migrate").toFile()
+    try {
+      val before = ServerGraph(Config(dir, 0), { TEST_NOW })
+      val project = before.projects.confirm(before.imports.create("a.3mf", BareMeshUpload.bytes).id, ConfirmImport("Thing", listOf(SlotChoice(1, "Main")), listOf(JobChoice(1, "Plate"))))!!
+      val color = before.options.createColor(SaveColor("Black", "#000000"))
+      before.options.saveOptions(project, SaveOptions(listOf(ProjectOption("Main", OptionKind.COLOR, slot = "Main", allowedColors = listOf(color.id), defaultColor = color.id))))
+      val p1s = before.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+      val job = before.printJobs.create(CreatePrintJob(project.id, "First", 2, listOf(PlateCopies("Plate", listOf(CopiesOn(2, printerId = p1s.id))))))
+      val made = listOf("a", "b").mapIndexed { at, each -> PrintSlice(60, 1.5, listOf(1.5), each.repeat(64), "desk").also { before.printJobs.reportSlice(job.id, job.prints[at].id, ReportSlice(p1s.id, it)) } }
+      before.close()
+      DriverManager.getConnection("jdbc:sqlite:${File(dir, "db/printdesk.db").path}").use { connection ->
+        connection.createStatement().use {
+          it.executeUpdate("INSERT INTO sliced_file (fingerprint, size_bytes, md5, created_at, record_json) VALUES ('${made[0].fingerprint}', 1, 'm', 0, '{\"job\":{\"adjustments\":[{\"id\":\"route-layer-starts\",\"outcome\":\"APPLIED\"}]}}')")
+          it.executeUpdate("ALTER TABLE print_job_print DROP COLUMN adjustments_json")
+          it.executeUpdate("PRAGMA user_version = 13")
+        }
+      }
+
+      val upgraded = ServerGraph(Config(dir, 0), { TEST_NOW })
+      try {
+        assertEquals(listOf(listOf(PackageAdjustment("route-layer-starts", AdjustmentOutcome.APPLIED)), null), upgraded.printJobs.get(job.id)!!.prints.map { it.slice!!.adjustments })
       } finally {
         upgraded.close()
       }

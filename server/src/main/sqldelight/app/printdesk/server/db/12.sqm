@@ -1,0 +1,6 @@
+-- The print whose end at each machine has been counted, so that a restart does not count it again (D119).
+CREATE TABLE machine_end (
+  machine_id TEXT NOT NULL PRIMARY KEY REFERENCES machine(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  task_id TEXT
+);

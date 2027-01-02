@@ -62,6 +62,26 @@ class PrinterStateMergerTest {
   }
 
   @Test
+  fun anEndingThatIsThereTwiceIsReadOnce() {
+    // A P1S given a file by an app that added the ending to a name which had it, and the same from a P2S.
+    val p1s = merger.apply {
+      accept(P1_FULL, 1)
+      accept("""{"print":{"gcode_file":"Some_Part_1h.gcode.3mf.3mf","subtask_name":"Some_Part_1h.gcode.3mf","msg":1}}""", 2)
+    }.state
+    assertEquals("Some_Part_1h.gcode.3mf" to "Some_Part_1h.gcode.3mf", p1s?.jobName to p1s?.fileName)
+    val p2s = PrinterStateMerger().apply {
+      accept(P2S_FULL, 1)
+      accept("""{"print":{"gcode_file":"/data/Some_Part_1h_PD-7K3F2A-3.gcode.3mf.gcode.3mf","subtask_name":"Some_Part_1h_PD-7K3F2A-3.3mf.3MF"}}""", 2)
+    }.state
+    assertEquals("Some_Part_1h_PD-7K3F2A-3.3mf" to "/data/Some_Part_1h_PD-7K3F2A-3.gcode.3mf", p2s?.jobName to p2s?.fileName)
+
+    // Anything else is left as it is said, also a project's own file that was sliced.
+    for (name in listOf("Some_Part_1h", "Some_Part_1h.3mf.gcode.3mf", "Some.3mf.3mf part", "/data/Metadata/plate_1.gcode", ".3mf")) {
+      assertEquals(name, read("""{"print":{"subtask_name":"$name"}}""").jobName)
+    }
+  }
+
+  @Test
   fun temperaturesAreReadInWholeDegrees() {
     val heating = read("""{"print":{"nozzle_temper":183.6,"nozzle_target_temper":"220","bed_temper":"59.9"}}""")
     assertEquals(Temperature(184, 220) to Temperature(60, null), heating.nozzleTemperature to heating.bedTemperature)

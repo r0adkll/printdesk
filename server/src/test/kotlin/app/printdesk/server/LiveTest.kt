@@ -142,7 +142,7 @@ class LiveTest {
     val silent = setOf(
       "POST /tokens", "DELETE /tokens/{id}", "POST /imports", "POST /catalog/refresh", "POST /machines/test",
       // These only work something out.
-      "POST /projects/{id}/resolve", "POST /projects/{id}/preview", "POST /projects/{id}/jobs/{job}/preview", "POST /projects/{id}/jobs/{job}/package",
+      "POST /projects/{id}/resolve", "POST /projects/{id}/estimates", "POST /projects/{id}/preview", "POST /projects/{id}/jobs/{job}/preview", "POST /projects/{id}/jobs/{job}/package",
     )
     val changing = OpenApi.operations.filter { it.method != "GET" && it.path.startsWith("/api/v1") }.map { it.method to it.path.removePrefix("/api/v1") }
     for ((method, path) in changing) {

@@ -2,7 +2,9 @@ package app.printdesk.desktop
 
 import app.printdesk.model.Adjustment
 import app.printdesk.model.CreatePrintJob
+import app.printdesk.model.EstimateRequest
 import app.printdesk.model.JobPackage
+import app.printdesk.model.PlateEstimate
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.ReportSlice
@@ -28,6 +30,9 @@ interface JobServer {
   fun printJob(id: String): PrintJob?
   /** What can be set on top of the presets when slicing (D112). None when the server is too old to have any. */
   fun adjustments(): List<Adjustment> = emptyList()
+
+  /** What the server's last slices of exactly the same came to, for the plates it has any of (D119). None when it is too old to say. */
+  fun estimates(projectId: String, request: EstimateRequest): List<PlateEstimate> = emptyList()
 
   fun createPrintJob(job: CreatePrintJob): PrintJob
   fun savePrintJob(id: String, details: SavePrintJob): PrintJob

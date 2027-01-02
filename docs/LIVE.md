@@ -68,10 +68,15 @@ or null when the file is not from Printdesk.
   on to something else and nobody saw how the print ended.
 - `JOB_FINISHED`: every print of a job is done or cancelled, and at least one
   is done. Comes after the `PRINT_FINISHED` of its last print.
+- `SLICE_FAILED`: the server could not slice a plate, and `message` says why.
+  One comes for all the copies that waited for the same slice. What a desktop
+  cannot slice raises none.
 
 With it come `id`, `jobId`, `jobName`, `projectId`, `message` (plain words) and
 `atEpochMillis`, and for the first two also `printId`, `plateName`, `copy` and
-`machineName`, which are null for a job. What a person set by hand raises no
+`machineName`, which are null for a job. `SLICE_FAILED` has a `plateName`, and a
+`printId` and `copy` when it is about one copy only. More kinds may come: pass
+over one you do not know. What a person set by hand raises no
 notification about the print, but can finish the job.
 
 A notification is sent once, to whoever is connected at that moment. It is not

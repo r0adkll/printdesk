@@ -59,7 +59,7 @@ sealed interface LiveMessage {
     val jobId: String,
     val jobName: String,
     val projectId: String,
-    /** The print it is about. This and the three after it are null when it is about the whole job. */
+    /** The print it is about. This and the three after it are null when it is about the whole job, and this and [copy] when it is about several copies of a plate. */
     val printId: String?,
     val plateName: String?,
     val copy: Int?,
@@ -99,4 +99,7 @@ enum class NotificationKind {
 
   /** The last print of a job was done, or was cancelled with others done. */
   JOB_FINISHED,
+
+  /** The server could not slice a plate. Once for all its copies that waited for the same slice. */
+  SLICE_FAILED,
 }

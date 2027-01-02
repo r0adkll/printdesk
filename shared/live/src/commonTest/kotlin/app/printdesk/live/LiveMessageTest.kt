@@ -33,6 +33,8 @@ class LiveMessageTest {
   fun whatANewerServerAddsIsPassedOver() {
     assertNull(LiveMessage.decode("""{"type":"somethingNew","a":1}"""))
     assertNull(LiveMessage.decode("not json"))
+    // A kind of news that came later, as SLICE_FAILED is to apps from before it.
+    assertNull(LiveMessage.decode("""{"type":"notification","id":"n","kind":"SOMETHING_NEW","jobId":"j","jobName":"Shop","projectId":"p","printId":null,"plateName":null,"copy":null,"machineName":null,"message":"New.","atEpochMillis":5}"""))
     assertEquals(LiveMessage.ProjectChanged("p"), LiveMessage.decode("""{"type":"projectChanged","projectId":"p","extra":[1]}"""))
   }
 }

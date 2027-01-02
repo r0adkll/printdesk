@@ -19,6 +19,14 @@ CREATE TABLE machine (
   lan_send_ended INTEGER NOT NULL DEFAULT 0
 );
 
+-- The print whose end at a machine has been counted, for as long as the machine names it and prints nothing (D119).
+CREATE TABLE machine_end (
+  machine_id TEXT NOT NULL PRIMARY KEY REFERENCES machine(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  -- The machine's own id for that run, where it gives one.
+  task_id TEXT
+);
+
 machines:
 SELECT * FROM machine ORDER BY name, id;
 
@@ -50,3 +58,12 @@ UPDATE machine SET lan_send = ?, lan_send_ended = 0 WHERE id = ?;
 
 deleteMachine:
 DELETE FROM machine WHERE id = ?;
+
+endAt:
+SELECT code, task_id FROM machine_end WHERE machine_id = ?;
+
+saveEnd:
+INSERT OR REPLACE INTO machine_end (machine_id, code, task_id) VALUES (?, ?, ?);
+
+forgetEnd:
+DELETE FROM machine_end WHERE machine_id = ?;

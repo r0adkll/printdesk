@@ -1,5 +1,10 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.EstimateRequest
+import app.printdesk.model.PlateEstimate
+import app.printdesk.model.PlateOnPrinter
+import app.printdesk.model.AdjustmentOutcome
+import app.printdesk.model.PackageAdjustment
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.PlateCopies
@@ -67,6 +72,29 @@ class JobServerTest {
     )
     assertTrue("\"fingerprint\":\"ab\"" in bodies[6] && "\"slicedOn\":\"here\"" in bodies[6])
     assertTrue("\"status\":\"DONE\"" in bodies.last())
+  }
+
+  @Test
+  fun `a server from before estimates has none`() {
+    val request = EstimateRequest(listOf(PlateOnPrinter("Lid", "r")))
+    answer = """[{"plate":"Lid","printerId":"r","seconds":60,"grams":1.5,"slicedAtEpochMillis":5}]"""
+    assertEquals(listOf(PlateEstimate("Lid", "r", 60, 1.5, 5)), api.estimates("p", request))
+    assertEquals(listOf("POST /projects/p/estimates"), asked)
+    status = 404
+    answer = ""
+    assertEquals(emptyList(), api.estimates("p", request))
+  }
+
+  @Test
+  fun `a server that does not know what was adjusted is told the rest`() {
+    status = 400
+    answer = """{"error":"Encountered an unknown key 'adjustments'"}"""
+    val slice = PrintSlice(1, 2.0, listOf(2.0), "ab", "here", adjustments = listOf(PackageAdjustment("route-layer-starts", AdjustmentOutcome.APPLIED)))
+    assertFailsWith<ServerRefusal> { api.reportSlice("j", "x", ReportSlice("r", slice)) }
+    assertEquals(listOf(true, false), bodies.map { "adjustments" in it })
+    // Without it there is nothing to leave out.
+    assertFailsWith<ServerRefusal> { api.reportSlice("j", "x", ReportSlice("r", slice.copy(adjustments = null))) }
+    assertEquals(3, bodies.size)
   }
 
   @Test

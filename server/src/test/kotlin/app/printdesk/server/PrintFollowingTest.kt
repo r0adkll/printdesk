@@ -24,6 +24,7 @@ import app.printdesk.model.StatusSource
 import app.printdesk.threemf.ThreeMfArchive
 import app.printdesk.threemf.ZipIo
 import app.printdesk.status.PrinterActivity
+import app.printdesk.status.PrinterControl
 import app.printdesk.status.PrinterState
 import app.printdesk.status.SaveMachine
 import ch.qos.logback.classic.Logger
@@ -72,7 +73,7 @@ class PrintFollowingTest {
   /** A job of some copies, and machines that say what the test has them say. */
   private inner class Scene(val graph: ServerGraph, private val listener: LiveHub.Listener) {
     val p1s = graph.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
-    private val follower = PrintFollower(graph.printJobs, now::get)
+    private var follower = PrintFollower(graph.printJobs, graph.db, now::get)
     private val project = graph.plainProject()
     private val rows = listOf("left" to "01P00A000000000", "right" to "01P00A000000001").associate { (id, serial) ->
       graph.db.machineQueries.insertMachine(id, id.replaceFirstChar(Char::uppercase), p1s.id, HOST, serial, "", "", TEST_NOW, null)
@@ -89,8 +90,13 @@ class PrintFollowingTest {
       return graph.printJobs.get(made.id)!!
     }
 
-    suspend fun says(activity: PrinterActivity, name: String?, percent: Int? = null, machine: String = "left", first: Boolean = false, file: String? = null) =
-      follower.reported(rows.getValue(machine), Heard.State(state(activity, name, percent, file), first))
+    suspend fun says(activity: PrinterActivity, name: String?, percent: Int? = null, machine: String = "left", first: Boolean = false, file: String? = null, task: String? = null) =
+      follower.reported(rows.getValue(machine), Heard.State(state(activity, name, percent, file), first, PrinterControl(taskId = task)))
+
+    /** As when the server starts again: what it only had in mind is gone. */
+    fun restart() {
+      follower = PrintFollower(graph.printJobs, graph.db, now::get)
+    }
 
     fun PrintJob.now() = graph.printJobs.get(id)!!
     fun PrintJob.print(at: Int = 0) = now().prints[at]
@@ -316,25 +322,130 @@ class PrintFollowingTest {
   }
 
   @Test
-  fun `the name of each new print is logged once, without what identifies the printer`() {
+  fun `a print that was under way is picked up after a restart without a word to anyone`() = scene {
+    val job = job()
+    says(PrinterActivity.PRINTING, job.file(), percent = 40, first = true)
+    val before = job.now()
+    told()
+
+    now.addAndGet(60_000)
+    restart()
+    repeat(2) { says(PrinterActivity.PRINTING, job.file(), percent = 40, first = it == 0) }
+    assertEquals(before, job.now())
+    assertEquals(emptyList(), told())
+
+    // Further along is worth one notice, and is no news.
+    restart()
+    says(PrinterActivity.PRINTING, job.file(), percent = 55, first = true)
+    assertEquals(listOf<LiveMessage>(LiveMessage.JobChanged(job.id, job.projectId)), told())
+    assertEquals(before.prints.single().copy(progress = 55), job.print())
+    assertEquals(1, graph.printJobs.list().size)
+  }
+
+  @Test
+  fun `an end is told once, whether it came before, during or after a restart`() = scene {
+    for ((end, kind) in listOf(PrinterActivity.FINISHED to NotificationKind.PRINT_FINISHED, PrinterActivity.FAILED to NotificationKind.PRINT_NEEDS_ATTENTION)) {
+      val seen = job(copies = 2)
+      says(PrinterActivity.PRINTING, seen.file(), percent = 90)
+      says(end, seen.file(), percent = 90)
+      assertEquals(listOf(kind), notifications().map { it.kind })
+      restart()
+      says(end, seen.file(), percent = 90, first = true)
+      assertEquals(emptyList(), told())
+
+      says(PrinterActivity.PRINTING, seen.file(1), percent = 90)
+      told()
+      restart()
+      says(end, seen.file(1), percent = 100, first = true)
+      assertEquals(1, notifications().count { it.kind == kind })
+      restart()
+      says(end, seen.file(1), percent = 100, first = true)
+      assertEquals(emptyList(), told())
+    }
+  }
+
+  @Test
+  fun `a print sent again is not over because its machine still names it from before, also after a restart`() = scene {
+    val job = job()
+    says(PrinterActivity.PRINTING, job.file(), percent = 90, task = "1")
+    says(PrinterActivity.FAILED, job.file(), percent = 90, task = "1")
+    job.set(PrintStatus.READY)
+    graph.printJobs.markSent(job.id, job.print().id)
+    told()
+
+    restart()
+    says(PrinterActivity.FAILED, job.file(), percent = 90, first = true, task = "1")
+    assertEquals(PrintStatus.SENT to emptyList<LiveMessage>(), job.print().status to told())
+
+    // Begun and ended while nobody listened. That it is another task shows that this is another end.
+    restart()
+    says(PrinterActivity.FINISHED, job.file(), percent = 100, first = true, task = "2")
+    assertEquals(PrintStatus.DONE, job.print().status)
+  }
+
+  /** What is logged of prints while [block] runs. */
+  private fun logged(block: suspend Scene.() -> Unit): List<String> {
     val logger = LoggerFactory.getLogger(PrintFollower::class.java) as Logger
     val lines = ListAppender<ILoggingEvent>().apply { start() }
     logger.addAppender(lines)
     try {
-      scene {
-        val job = job()
-        repeat(3) { says(PrinterActivity.PRINTING, job.file(), percent = it, file = "/01P00A000000000/$HOST\u001b/a.gcode") }
-        says(PrinterActivity.FINISHED, job.file())
-        says(PrinterActivity.PRINTING, "Else 01p00a000000000")
-      }
+      scene(block)
     } finally {
       logger.detachAppender(lines)
     }
-    val said = lines.list.map { it.formattedMessage }
+    return lines.list.map { it.formattedMessage }
+  }
+
+  @Test
+  fun `the log tells a print that is picked up after a restart from a new one`() {
+    val said = logged {
+      val job = job(copies = 2)
+      says(PrinterActivity.PRINTING, job.file(), first = true)
+      restart()
+      says(PrinterActivity.PRINTING, job.file(), first = true)
+      says(PrinterActivity.PRINTING, "Cable clip", machine = "right", first = true)
+      says(PrinterActivity.FINISHED, "Cable clip", machine = "right")
+      says(PrinterActivity.PRINTING, "Cable clip", machine = "right")
+      restart()
+      // Begun while the server was away.
+      says(PrinterActivity.PRINTING, job.file(1), first = true)
+    }
+    assertEquals(
+      listOf(
+        "machine 'Left' has a new print", "machine 'Left' is still at the print it was at before the restart",
+        "machine 'Right' was already printing when first heard from", "machine 'Right' has a new print", "machine 'Left' has a new print",
+      ),
+      said.map { it.substringBefore(": name ") },
+    )
+  }
+
+  @Test
+  fun `the name of each new print is logged once, without what identifies the printer`() {
+    val said = logged {
+      val job = job()
+      repeat(3) { says(PrinterActivity.PRINTING, job.file(), percent = it, file = "/01P00A000000000/$HOST\u001b/a.gcode") }
+      says(PrinterActivity.FINISHED, job.file())
+      says(PrinterActivity.PRINTING, "Else 01p00a000000000")
+    }
     assertEquals(2, said.size, said.toString())
     assertTrue("name 'Pocket Case PD-" in said[0] && "print code PD-" in said[0], said[0])
     assertFalse('\u001b' in said[0])
     assertTrue("print code none" in said[1])
+  }
+
+  @Test
+  fun `a file name with its ending twice is shown and followed with it once`() {
+    FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
+      withServer(secrets = Secrets.fromText(Secrets.newKey()), printers = FakeNetwork(HOST to printer), watch = QUICK) {
+        val p1s = graph.settings.savePrinter(null, SavePrinter("P1S", "Bambu Lab P1S"))!!
+        val machine = assertNotNull(graph.machines.save(null, SaveMachine("Left", p1s.id, HOST, TEST_SERIAL, TEST_CODE)))
+        graph.machines.status(machine.id)
+        printer.say("""{"print":{"gcode_state":"RUNNING","mc_percent":3,"subtask_name":"Some_Part_1h_PD-7K3F2A-3.gcode.3mf","gcode_file":"Some_Part_1h_PD-7K3F2A-3.gcode.3mf.3mf"}}""")
+        val status = eventually { graph.machines.status(machine.id)?.takeIf { it.printCode != null } }
+        assertEquals("PD-7K3F2A-3", status.printCode)
+        assertEquals(List(2) { "Some_Part_1h_PD-7K3F2A-3.gcode.3mf" }, listOf(status.state?.jobName, status.state?.fileName))
+      }
+    }
   }
 
   @Test

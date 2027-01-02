@@ -2,6 +2,7 @@ package app.printdesk.server
 
 import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.Adjustments
+import app.printdesk.model.PackageAdjustment
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPrint
@@ -54,6 +55,7 @@ class PrintJobs(
 
   private val q get() = db.printJobQueries
   private val stringMap = MapSerializer(String.serializer(), String.serializer())
+  private val outcomeList = ListSerializer(PackageAdjustment.serializer())
   private val adjustmentMap = MapSerializer(String.serializer(), AdjustmentValue.serializer())
   private val engineMap = MapSerializer(String.serializer(), SlicerId.serializer())
   private val slotList = ListSerializer(PrintJobSlot.serializer())
@@ -142,16 +144,10 @@ class PrintJobs(
   }
 
   /**
-   * One at a time, as SQLite turns away a transaction that has read and then finds another writing.
-   * With the machines followed, there is one writing at any moment. Others write too, if only that a
-   * token was used, so it begins by asking for its turn to write: for that, SQLite waits.
+   * One at a time. SQLite sees to that as well (D119), but what happens in here is also done to files
+   * (see [SlicedFiles]), and waiting here is fairer than SQLite's way of asking again now and then.
    */
-  internal fun <T> saving(block: () -> T): T = synchronized(this) {
-    db.transactionWithResult {
-      q.takeTurnToWrite()
-      block()
-    }
-  }
+  internal fun <T> saving(block: () -> T): T = synchronized(this) { db.transactionWithResult { block() } }
 
   private fun checkPlates(request: CreatePrintJob, all: Set<String>, included: Set<String>) {
     if (request.plates.isEmpty()) throw InvalidException("choose at least one plate to print")
@@ -231,8 +227,18 @@ class PrintJobs(
     change(what.jobId, what.printId) { print -> slice()?.let { print.sliced(what.printerId, it, SliceOn.SERVER) } }
   }
 
-  fun failedHere(what: ServerSlice, reason: String, tooLight: Boolean = false): PrintJob? =
-    unlessTaken { change(what.jobId, what.printId) { it.sliceFailed(what.printerId, reason, SliceOn.SERVER, tooLight) } }
+  /** Every copy that waits for the same slice fails with it, as one change, so that it is told of once. */
+  fun failedHere(what: ServerSlice, reason: String, tooLight: Boolean = false): PrintJob? {
+    val (before, after) = saving {
+      val before = get(what.jobId) ?: return@saving null
+      val failing = before.prints.filter { it.status == PrintStatus.SLICING && it.sliceOn == SliceOn.SERVER && it.plateId == what.plateId && it.printerId == what.printerId }
+      if (failing.isEmpty()) return@saving null
+      for (each in failing) changeUntold(before.id, each.id) { it.sliceFailed(what.printerId, reason, SliceOn.SERVER, tooLight) }
+      before to get(before.id)!!
+    } ?: return null
+    changed(before, after)
+    return after
+  }
 
   private fun unlessTaken(change: () -> PrintJob?): PrintJob? = try {
     change()
@@ -289,6 +295,7 @@ class PrintJobs(
       filament_grams_json = after.slice?.let { Json.encodeToString(gramsList, it.filamentGrams) },
       fingerprint = after.slice?.fingerprint,
       sliced_on = after.slice?.slicedOn,
+      adjustments_json = after.slice?.adjustments?.let { Json.encodeToString(outcomeList, it) },
       sent_at = after.sentAtEpochMillis,
       started_at = after.startedAtEpochMillis,
       finished_at = after.finishedAtEpochMillis,
@@ -328,7 +335,9 @@ class PrintJobs(
       throw InvalidException("a slice cannot take less than no time or filament")
     }
     val slicedOn = slice.slicedOn.orNull() ?: throw InvalidException("say which computer has the sliced file")
-    return slice.copy(fingerprint = fingerprint, slicedOn = slicedOn)
+    // One this server does not have is an older or a newer app's, and would mean nothing to anyone.
+    val adjustments = slice.adjustments?.filter { each -> Adjustments.all.any { it.id == each.id } }?.distinctBy { it.id }
+    return slice.copy(adjustments = adjustments, fingerprint = fingerprint, slicedOn = slicedOn)
   }
 
   private fun String?.orNull(): String? = this?.trim()?.ifEmpty { null }
@@ -369,7 +378,7 @@ class PrintJobs(
     progress = row.progress?.toInt(),
     message = row.message,
     slice = row.fingerprint?.let {
-      PrintSlice(row.seconds!!, row.grams!!, Json.decodeFromString(gramsList, row.filament_grams_json!!), it, row.sliced_on!!, row.file_md5?.let { md5 -> SlicedFile(row.file_size!!, md5) })
+      PrintSlice(row.seconds!!, row.grams!!, Json.decodeFromString(gramsList, row.filament_grams_json!!), it, row.sliced_on!!, row.file_md5?.let { md5 -> SlicedFile(row.file_size!!, md5) }, row.adjustments_json?.let { of -> Json.decodeFromString(outcomeList, of) })
     },
     sentAtEpochMillis = row.sent_at,
     startedAtEpochMillis = row.started_at,

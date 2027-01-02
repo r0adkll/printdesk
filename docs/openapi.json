@@ -3905,6 +3905,87 @@
         }
       }
     },
+    "/api/v1/projects/{id}/estimates": {
+      "post": {
+        "operationId": "postProjectsByIdEstimates",
+        "summary": "What plates came to when the server last sliced them exactly as they would be now; those it never did are left out",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstimateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlateEstimate"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/jobs/{job}/mesh": {
       "get": {
         "operationId": "getProjectsByIdJobsByJobMesh",
@@ -6050,6 +6131,52 @@
           "objects"
         ]
       },
+      "EstimateRequest": {
+        "type": "object",
+        "properties": {
+          "plates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlateOnPrinter"
+            }
+          },
+          "colorway": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "choices": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "adjustments": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "engines": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "plates",
+          "colorway",
+          "choices",
+          "adjustments",
+          "engines"
+        ]
+      },
       "FilamentTray": {
         "type": "object",
         "properties": {
@@ -7236,7 +7363,8 @@
         "enum": [
           "PRINT_FINISHED",
           "PRINT_NEEDS_ATTENTION",
-          "JOB_FINISHED"
+          "JOB_FINISHED",
+          "SLICE_FAILED"
         ]
       },
       "Nozzle": {
@@ -7450,6 +7578,50 @@
         "required": [
           "plate",
           "copies"
+        ]
+      },
+      "PlateEstimate": {
+        "type": "object",
+        "properties": {
+          "plate": {
+            "type": "string"
+          },
+          "printerId": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "grams": {
+            "type": "number"
+          },
+          "slicedAtEpochMillis": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "plate",
+          "printerId",
+          "seconds",
+          "grams",
+          "slicedAtEpochMillis"
+        ]
+      },
+      "PlateOnPrinter": {
+        "type": "object",
+        "properties": {
+          "plate": {
+            "type": "string"
+          },
+          "printerId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plate",
+          "printerId"
         ]
       },
       "Preset": {
@@ -7798,6 +7970,19 @@
                 "type": "null"
               }
             ]
+          },
+          "adjustments": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PackageAdjustment"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7806,7 +7991,8 @@
           "filamentGrams",
           "fingerprint",
           "slicedOn",
-          "file"
+          "file",
+          "adjustments"
         ]
       },
       "PrintStatus": {

@@ -1894,3 +1894,55 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     opens the check again. It goes away when the print moves to another machine.
   - After that a print says "Sent from the server at 1:00 PM". It has no "Send
     again": the server counts a print as sent only once its machine has begun it.
+- **D119. What a restart, a busy database and an unattended slice do** (2027-01-01).
+  Small corrections to D105, D108, D110, D112, D115 and D117, found in use.
+  - **Every database transaction takes its turn to write as it begins.** SQLite
+    turns a transaction away at once, without waiting, if it has read something
+    and finds another writing when it comes to write. Only jobs were guarded
+    against that (D115). Saving a preset, a recipe, a printer or a project's
+    name was not, and failed now and then while the server sliced or followed a
+    machine. SQLDelight's driver cannot be told to begin differently, so the
+    server has its own, `Database.kt`. Waiting is for 10 seconds at most. A slice
+    that meets a busy database even so is tried again, and not called failed.
+    The journal stays as it was: SQLite's other kind (WAL) is at its worst with
+    connections as short as these.
+  - **A restart is quiet.** A print that is under way is picked up again: its
+    row, its start and its status stay, nobody is notified, and clients hear of
+    it only if it got further meanwhile. The log says "is still at the print it
+    was at before the restart". For a file that is not Printdesk's it says "was
+    already printing when first heard from", as nothing is stored of those.
+  - Which end was last counted at each machine is now stored (`machine_end`,
+    schema 13, `12.sqm`), with the machine's own id for that run. It was only
+    remembered, so after a restart a print that had been sent again was at once
+    done or stopped, by the end of its run before, and notified of. Another
+    id for the run still tells of an end that nobody heard.
+  - **A file's ending is read once.** Printdesk shows the names a machine reports
+    and adds nothing to them, yet a machine was seen to name a file
+    `….gcode.3mf.3mf`. That comes from whatever sent the file or from the
+    printer. Repeated endings are now dropped where reports are read, so the log
+    and the Machines page both have the name the file really had. Finding a
+    print's code never depended on it.
+  - **A job says what was adjusted, not what it was set to.** With every plate in
+    OrcaSlicer a job's page said "Not needed", which is the rule with Orca's
+    presets and was wrong for a printer whose preset has it off. What became of
+    each adjustment (D112) is now kept with a print's slice, by the server for
+    its own and as a desktop reports it. The page goes by that, for each way it
+    went where plates differ. For a plate that has yet to be sliced it says what
+    the job is set to, with what that depends on. `13.sqm` (schema 14) fills in
+    older prints from the slices the server still has; of others it is not known.
+    The desktop leaves the field out for a server that refuses it.
+  - **A plate the server cannot slice is news** (`SLICE_FAILED`), as nobody is
+    looking at it then. It comes once for a plate and printer, however many
+    copies waited for that slice, and again only if it fails again. It is on
+    until switched off behind the bell. A desktop's own failure raises none, and
+    neither does a restart, after which the plate is still waiting. The web app
+    shows no notifications of any kind, so not this one. Desktop apps from
+    before it pass over a kind they do not know; a test now holds that.
+  - **A new job is estimated from the server's slices too.** The dialog knew time
+    and weight only of what its own Mac had sliced. `POST /projects/{id}/estimates`
+    answers what each plate came to when the server last sliced exactly the
+    same, by the key it reuses slices with (D115), so the numbers are those that
+    the job will get. The dialog asks about plates it has not sliced itself, and
+    says that it was the server and when. With nothing for even one plate it
+    says nothing, as before. The job file, which is the slow part, is only made
+    for the key when a kept slice agrees in all else, and is not stored.

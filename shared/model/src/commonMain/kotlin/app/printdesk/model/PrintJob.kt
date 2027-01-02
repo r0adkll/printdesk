@@ -158,6 +158,8 @@ data class PrintSlice(
   val slicedOn: String,
   /** The file as the server has it (D115). Null when it has none: it was sliced elsewhere, or was deleted some time after its job was done. Passed over in a report. */
   val file: SlicedFile? = null,
+  /** What became of each slicing adjustment when it was sliced (D119). Null where that is not known: it was sliced before this was kept, or by an app that does not say. */
+  val adjustments: List<PackageAdjustment>? = null,
 )
 
 /** A sliced file on the server. */
@@ -225,6 +227,24 @@ data class CreatePrintJob(
   /** Who slices its prints. Left out, as desktop apps from before the server could do, a desktop does. */
   val sliceOn: SliceOn? = null,
 )
+
+/** Asks what plates came to when the server last sliced them exactly as they would be now (D119). The choices are as in [CreatePrintJob]. */
+@Serializable
+data class EstimateRequest(
+  val plates: List<PlateOnPrinter>,
+  val colorway: String? = null,
+  val choices: Map<String, String> = emptyMap(),
+  val adjustments: Map<String, AdjustmentValue> = emptyMap(),
+  val engines: Map<String, SlicerId> = emptyMap(),
+)
+
+/** A plate, by its name, sliced for a printer. */
+@Serializable
+data class PlateOnPrinter(val plate: String, val printerId: String)
+
+/** What one copy of a plate takes, going by an earlier slice. */
+@Serializable
+data class PlateEstimate(val plate: String, val printerId: String, val seconds: Long, val grams: Double, val slicedAtEpochMillis: Long)
 
 /** Where the copies of one plate are printed. They add up to the job's quantity. */
 @Serializable
