@@ -6,12 +6,13 @@ import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
 import { Check, ChevronDown, Download, Pencil, RefreshCw } from "lucide-react";
 import { ApiFailure, api, slicerName } from "@/lib/api";
-import type { Adjustment, JobPrint, PrintJob, PrintStatus } from "@/lib/api";
+import type { Adjustment, JobPrint, PrintJob, PrintStatus, SendOverLan } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Swatch } from "@/components/ui";
 import { StatusPill, pill, statusLook } from "@/components/jobs";
+import { SendingNote, ServerSendDialog } from "@/components/serverSend";
 import { useLive } from "@/lib/live";
 import { useMachineStatuses } from "@/lib/machines";
-import { duration, jobTiming, momentAlone, printTiming, useNow } from "@/lib/times";
+import { duration, jobTiming, momentAlone, printTiming, sentFromServer, useNow } from "@/lib/times";
 import { count, grams, isUnfinished, jobKeys, jobStatusLabel, statusWords, statuses, summary, totals, unique, useRefreshInterval, where } from "@/lib/jobs";
 
 export function JobDetail() {
@@ -20,8 +21,18 @@ export function JobDetail() {
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const refetchInterval = useRefreshInterval();
-  const query = useQuery({ queryKey: jobKeys.detail(id), queryFn: () => api.printJob(id), refetchInterval });
+  const interval = useRefreshInterval();
+  const query = useQuery({
+    queryKey: jobKeys.detail(id), queryFn: () => api.printJob(id),
+    // A send is soon over, so without the live connection it is asked about more often.
+    refetchInterval: (now) => (interval && now.state.data?.prints.some((print) => print.lanSend) ? 2_000 : interval),
+  });
+  // Without it the page is as it was before the server could send.
+  const lan = (useQuery({ queryKey: ["machines"], queryFn: api.machines }).data?.machines ?? []).filter((machine) => machine.lanSend).map((machine) => machine.id);
+  const [checking, setChecking] = useState<string | null>(null);
+  // The print the server is being asked to send, until it has answered, and why it would not.
+  const [asking, setAsking] = useState<string | null>(null);
+  const [notBegun, setNotBegun] = useState<Record<string, string>>({});
   // Without it nothing is offered that only the server could do; the page works all the same.
   const slicing = useQuery({ queryKey: ["slicing"], queryFn: api.slicing }).data;
   const job = query.data;
@@ -68,6 +79,27 @@ export function JobDetail() {
   const reslice = (prints: JobPrint[], anyWeight = false) => change(async () => {
     for (const print of prints) await keep(await api.reslicePrint(id, print.id, anyWeight));
   });
+  // On another machine it is another matter.
+  const attempt = (print: JobPrint) => `${print.id} ${print.machineId}`;
+  const isSending = (print: JobPrint) => asking === print.id || !!print.lanSend;
+  const fromServer = (print: JobPrint) => print.status === "READY" && !!print.slice?.file && !!print.machineId && lan.includes(print.machineId);
+  const forget = (print: JobPrint) => setNotBegun(({ [attempt(print)]: _, ...rest }) => rest);
+  const send = async (print: JobPrint, how: Partial<SendOverLan>) => {
+    if (asking || isSending(print) || print.status !== "READY") return;
+    setAsking(print.id);
+    forget(print);
+    try {
+      await keep(await api.sendPrint(id, print.id, how));
+      setChecking(null);
+    } catch (e) {
+      // It can have begun all the same, when only the answer was lost. Then the print says so.
+      await queryClient.invalidateQueries({ queryKey: jobKeys.all });
+      setNotBegun((others) => ({ ...others, [attempt(print)]: (e as Error).message }));
+    } finally {
+      setAsking(null);
+    }
+  };
+  const checked = job.prints.find((print) => print.id === checking && fromServer(print) && !print.lanSend);
   const download = (print: JobPrint) => change(async () => {
     const { name, file } = await api.slicedFile(id, print.id);
     const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: name });
@@ -109,10 +141,11 @@ export function JobDetail() {
             <PlateCard
               key={prints[0].plateId} job={job} prints={prints} busy={busy} serverSlices={serverSlices} timingOf={(print) => printTiming(print, statusAt(print), now, live)}
               onReslice={(print, anyWeight) => void reslice([print], anyWeight)} onDownload={(print) => void download(print)}
+              isSending={isSending} whyNotSent={(print) => notBegun[attempt(print)] ?? print.message} onSend={(print) => (fromServer(print) && !asking ? () => { forget(print); setChecking(print.id); } : null)}
               onStatus={(print, status) => void change(async () => keep(await api.savePrintStatus(id, print.id, status)))}
             />
           ))}
-          <p className="text-sm text-muted">Jobs are created and sent from the desktop app. Sliced files are kept for 30 days after the whole job is over.</p>
+          <p className="text-sm text-muted">{job.prints.some((print) => print.machineId && lan.includes(print.machineId)) ? "Jobs are created in the desktop app. Send from server has the server put the file on the machine and start it, after a check. Prints for other machines are sent from the desktop app." : "Jobs are created and sent from the desktop app."} Sliced files are kept for 30 days after the whole job is over.</p>
         </div>
         <Card className="flex flex-col gap-4 p-4">
           <Details job={job} onSaved={keep} />
@@ -121,6 +154,12 @@ export function JobDetail() {
           <Link to={`/projects/${job.projectId}`} className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-raised text-sm font-medium hover:bg-hover">Open project</Link>
         </Card>
       </div>
+      {checked && (
+        <ServerSendDialog
+          key={checked.id} job={job} print={checked} name={job.quantity === 1 ? checked.plateName : `${checked.plateName} ${checked.copy} of ${job.quantity}`}
+          asking={asking === checked.id} refusal={notBegun[attempt(checked)] ?? null} onSend={(how) => void send(checked, how)} onClose={() => setChecking(null)}
+        />
+      )}
     </>
   );
 }
@@ -137,8 +176,11 @@ function MarkDone({ left, busy, onConfirm }: { left: number; busy: boolean; onCo
   );
 }
 
-function PlateCard({ job, prints, busy, serverSlices, timingOf, onStatus, onReslice, onDownload }: {
+function PlateCard({ job, prints, busy, serverSlices, timingOf, isSending, whyNotSent, onSend, onStatus, onReslice, onDownload }: {
   job: PrintJob; prints: JobPrint[]; busy: boolean; serverSlices: (print: JobPrint) => boolean; timingOf: (print: JobPrint) => string | null;
+  isSending: (print: JobPrint) => boolean; whyNotSent: (print: JobPrint) => string | null;
+  /** Opens the check before the server sends it, or null where the server cannot. */
+  onSend: (print: JobPrint) => (() => void) | null;
   onStatus: (print: JobPrint, status: PrintStatus) => void; onReslice: (print: JobPrint, anyWeight: boolean) => void; onDownload: (print: JobPrint) => void;
 }) {
   const name = prints[0].plateName;
@@ -153,13 +195,17 @@ function PlateCard({ job, prints, busy, serverSlices, timingOf, onStatus, onResl
           const copy = `${name} ${print.copy} of ${job.quantity}`;
           // A print that is over is sliced again only when its file is gone: that makes it one to print once more.
           const again = serverSlices(print) && (print.status === "FAILED" || (!isUnfinished(print) && !!print.slice && !print.slice.file));
+          const sending = isSending(print);
+          const why = print.status === "READY" ? whyNotSent(print) : null;
+          const send = onSend(print);
           return (
           <li key={print.id} aria-label={`${name} ${print.copy} of ${job.quantity}`} className="grid grid-cols-2 items-center gap-x-4 gap-y-2 px-4 py-3 text-sm @2xl:grid-cols-[3.5rem_minmax(0,1fr)_10rem_minmax(0,1.4fr)_minmax(0,1.2fr)]">
             <span className="font-medium">{print.copy} of {job.quantity}</span>
             <span className="text-right @2xl:text-left">{where(print)}</span>
-            <StatusMenu print={print} label={`Status of ${name} ${print.copy} of ${job.quantity}`} busy={busy} onPick={(status) => onStatus(print, status)} />
+            <StatusMenu print={print} label={`Status of ${name} ${print.copy} of ${job.quantity}`} busy={busy} sending={sending} onPick={(status) => onStatus(print, status)} />
             <div className="col-span-2 min-w-0 text-muted @2xl:col-span-1">
-              <Progress print={print} timing={timingOf(print)} />
+              {sending ? <SendingNote print={print} /> : <Progress print={print} timing={timingOf(print)} message={why ?? print.message} />}
+              {send && !sending && <Button variant="primary" className="mt-2" disabled={busy} aria-label={`${why ? "Try again: send" : "Send"} ${copy} from the server`} onClick={send}>{why ? "Try again" : "Send from server"}</Button>}
               {again && (
                 <Button className="mt-2 h-7 px-2.5" disabled={busy} aria-label={print.tooLight ? `Accept the lower weight of ${copy}` : `Slice ${copy} again`} onClick={() => onReslice(print, print.tooLight)}>
                   {print.tooLight ? "Accept weight" : "Slice again"}
@@ -189,27 +235,30 @@ function PlateCard({ job, prints, busy, serverSlices, timingOf, onStatus, onResl
 const size = (bytes: number) => (bytes < 100_000 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
 
 /** What is known about how far a print is: its progress, what went wrong, and when it ends or ended or how long it takes. */
-function Progress({ print, timing }: { print: JobPrint; timing: string | null }) {
+function Progress({ print, timing, message }: { print: JobPrint; timing: string | null; message: string | null }) {
+  const sent = print.status === "SENT" ? null : sentFromServer(print, Date.now());
   return (
     <>
       {print.status === "PRINTING" && print.progress != null && (
         <progress aria-label="Printed" max={100} value={print.progress} className="mb-1 block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-hover [&::-moz-progress-bar]:bg-fg [&::-webkit-progress-bar]:bg-hover [&::-webkit-progress-value]:bg-fg" />
       )}
       {print.status === "SLICING" && <div>{print.sliceOn === "SERVER" ? "Slicing on the server" : "Waiting for a computer with the desktop app to slice it"}</div>}
-      {print.message && <div className={clsx(print.status === "FAILED" && "text-danger", print.status === "ATTENTION" && "text-warn")}>{print.message}</div>}
+      {message && <div className={clsx(print.status === "FAILED" && "text-danger", (print.status === "ATTENTION" || print.status === "READY") && "text-warn")}>{message}</div>}
       {timing && <div>{timing}</div>}
+      {sent && <div className="text-xs">{sent}</div>}
       {print.statusSource === "MANUAL" && <div className="text-xs text-subtle">set by hand</div>}
     </>
   );
 }
 
 /** The status pill of a print, which opens the statuses it can be given by hand. */
-function StatusMenu({ print, label, busy, onPick }: { print: JobPrint; label: string; busy: boolean; onPick: (status: PrintStatus) => void }) {
+function StatusMenu({ print, label, busy, sending, onPick }: { print: JobPrint; label: string; busy: boolean; sending: boolean; onPick: (status: PrintStatus) => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const Icon = statusLook[print.status].icon;
-  const words = print.status === "PRINTING" && print.progress != null ? `Printing ${print.progress}%` : statusWords[print.status];
+  const look = sending ? "SENT" : print.status;
+  const Icon = statusLook[look].icon;
+  const words = sending ? "Sending" : print.status === "PRINTING" && print.progress != null ? `Printing ${print.progress}%` : statusWords[print.status];
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
@@ -223,7 +272,7 @@ function StatusMenu({ print, label, busy, onPick }: { print: JobPrint; label: st
       onKeyDown={(e) => e.key === "Escape" && open && close()}
       onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
     >
-      <button ref={button} type="button" disabled={busy} aria-expanded={open} aria-label={`${label}: ${words}. Change`} onClick={() => setOpen(!open)} className={clsx(pill(print.status), "py-1 disabled:opacity-50")}>
+      <button ref={button} type="button" disabled={busy} aria-expanded={open} aria-label={`${label}: ${words}. Change`} onClick={() => setOpen(!open)} className={clsx(pill(look), "py-1 disabled:opacity-50")}>
         <Icon aria-hidden className="size-3" />{words}<ChevronDown aria-hidden className="size-3" />
       </button>
       {open && (

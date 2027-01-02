@@ -265,7 +265,7 @@ private fun PrintRow(services: Services, job: PrintJob, print: JobPrint, wide: B
   ) {
     Text(job.nameOf(print), Modifier.width(if (job.quantity > 1) 150.dp else 100.dp), style = Type.heading, maxLines = 1)
     PrintMachine(services, job, print, Modifier.width(if (wide) 200.dp else 170.dp), change = false)
-    Box(Modifier.width(128.dp)) { StatusPill(print.status, print.progress, print.code) }
+    Box(Modifier.width(128.dp)) { StatusPill(print.status, print.progress, print.code, sending = services.jobs.isServerSending(print)) }
     PrintNote(services, job, print, Modifier.weight(1f))
     if (wide) print.slice?.let { Text("${duration(it.seconds)} · ${grams(it.grams)}", style = Type.mono.copy(color = Ink.muted), maxLines = 1) }
     PrintActions(services, job, print)

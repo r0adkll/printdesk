@@ -14,7 +14,9 @@ CREATE TABLE machine (
   -- Null for a machine from before that was checked.
   issuer_verified INTEGER,
   -- Whether the server may send prints straight to it (D116).
-  lan_send INTEGER NOT NULL DEFAULT 0
+  lan_send INTEGER NOT NULL DEFAULT 0,
+  -- 1 when that was on and ended because the machine became another one, until a person switches it again (D118).
+  lan_send_ended INTEGER NOT NULL DEFAULT 0
 );
 
 machines:
@@ -39,11 +41,12 @@ INSERT INTO machine (id, name, printer_id, host, serial, fingerprint, sealed_cod
 updateMachine:
 UPDATE machine SET
   name = :name, printer_id = :printer_id, host = :host, serial = :serial, fingerprint = :fingerprint, sealed_code = :sealed_code,
-  issuer_verified = :issuer_verified, lan_send = CASE WHEN serial = :serial AND fingerprint = :fingerprint THEN lan_send ELSE 0 END
+  issuer_verified = :issuer_verified, lan_send = CASE WHEN serial = :serial AND fingerprint = :fingerprint THEN lan_send ELSE 0 END,
+  lan_send_ended = CASE WHEN serial = :serial AND fingerprint = :fingerprint THEN lan_send_ended ELSE max(lan_send, lan_send_ended) END
 WHERE id = :id;
 
 setLanSend:
-UPDATE machine SET lan_send = ? WHERE id = ?;
+UPDATE machine SET lan_send = ?, lan_send_ended = 0 WHERE id = ?;
 
 deleteMachine:
 DELETE FROM machine WHERE id = ?;

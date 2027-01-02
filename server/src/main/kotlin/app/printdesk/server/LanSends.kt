@@ -22,6 +22,7 @@ import app.printdesk.status.TrayPlace
 import app.printdesk.status.chooseTrays
 import app.printdesk.status.label
 import app.printdesk.status.place
+import app.printdesk.status.trayOptions
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -107,7 +108,7 @@ class LanSends(
         null -> LanReadiness.UNKNOWN to "This machine does not say whether Developer Mode is on. Sending a print will tell."
       }
     }
-    return LanSending(row.id, row.lan_send != 0L, readiness, explanation)
+    return LanSending(row.id, row.lan_send != 0L, readiness, explanation, offSinceMachineChanged = row.lan_send == 0L && row.lan_send_ended != 0L)
   }
 
   private fun machine(id: String) = db.machineQueries.machineById(id).executeAsOneOrNull()
@@ -164,7 +165,7 @@ class LanSends(
     content?.used?.zip(places)?.forEach { (filament, place) -> trays[filament.number - 1] = place }
     val filaments = content?.used.orEmpty().mapIndexed { at, filament ->
       val place = places.getOrNull(at)
-      PlannedFilament(filament.number, filament.needs.materialType, filament.needs.colorHex, place, place?.label)
+      PlannedFilament(filament.number, filament.needs.materialType, filament.needs.colorHex, place, place?.label, link?.let { trayOptions(filament, content!!.used.size, it.last.state) }.orEmpty())
     }
     val plan = LanSendPlan(problems.isEmpty(), problems, warnings, remoteName(job, print), file?.length(), filaments)
     return Checked(plan, row, file, content, trays, link)

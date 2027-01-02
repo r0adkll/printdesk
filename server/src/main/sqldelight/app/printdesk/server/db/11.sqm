@@ -1,0 +1,2 @@
+-- The server says so when it stopped sending to a machine by itself, as the machine became another one (D118).
+ALTER TABLE machine ADD COLUMN lan_send_ended INTEGER NOT NULL DEFAULT 0;

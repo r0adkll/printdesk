@@ -34,6 +34,24 @@ class TrayChoiceTest {
   }
 
   @Test
+  fun everyTrayIsAnOptionWithWhatSpeaksAgainstIt() {
+    val state = state(tray(0), tray(1, color = "#FF0000"), tray(2, "PETG"), tray(3, null, null), external = listOf(tray(254, unit = null)))
+    fun options(count: Int) = trayOptions(black, count, state).map { Triple(it.name, it.canUse, it.warning) }
+    assertEquals(
+      listOf(
+        Triple("A1", true, null), Triple("A2", true, "A2 is another color: #FF0000."), Triple("A3", false, null),
+        Triple("A4", true, "The machine does not know what is in A4."), Triple("the external spool", true, null),
+      ),
+      options(1),
+    )
+    assertEquals(Triple("the external spool", false, null), options(2).last())
+    val empty = PrinterState(
+      PrinterActivity.IDLE, null, null, null, null, null, null, emptyList(), listOf(AmsUnit(0, null, null, listOf(Tray(0, 0, isEmpty = true)))), emptyList(), 0,
+    )
+    assertEquals(listOf(false to null), trayOptions(black, 1, empty).map { it.canUse to it.material })
+  }
+
+  @Test
   fun spoolsThatAreAlikeWillBothDoAndTheFirstIsTaken() {
     assertEquals(listOf("A1"), choose(state(tray(0), tray(1)), black))
   }

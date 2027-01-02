@@ -420,6 +420,7 @@ test("machines: what each is at, what comes next and what it did last, and the s
       const { prints } = await (await route.fetch({ url: new URL(`/api/v1/jobs/${earlier.id}`, route.request().url()).href })).json() as Job;
       return route.fulfill({ json: [{ jobId: earlier.id, jobName: "Earlier order", projectName: "Pocket Case", quantity: 1, print: { ...prints[0], machineId: "wren", machineName: "Wren" } }] });
     }
+    if (path.endsWith("/lan-send")) return route.fulfill({ status: 404, json: { error: "not found" } });
     const id = path.split("/")[1];
     asked.push(id);
     return route.fulfill({ json: { machineId: id, machineName: id, readAtEpochMillis: Date.now(), problem: null, printCode: null, lastHeardAtEpochMillis: null, ...says[id] } });

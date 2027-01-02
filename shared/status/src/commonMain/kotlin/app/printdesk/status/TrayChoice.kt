@@ -47,7 +47,7 @@ sealed interface TrayChoice {
  * does not know, but not a plastic that is known to be another: the file is sliced for its temperatures.
  */
 fun chooseTrays(needed: List<PrintFilament>, state: PrinterState, byHand: Map<Int, TrayPlace> = emptyMap()): List<TrayChoice> {
-  val inUnits = state.amsUnits.flatMap { it.trays }.filter { it.unit in FOUR_SPOOL_UNITS || it.unit in ONE_SPOOL_UNITS }
+  val inUnits = state.traysInUnits
   val choices = needed.map { filament ->
     val place = byHand[filament.number]
     if (place == null) {
@@ -62,6 +62,17 @@ fun chooseTrays(needed: List<PrintFilament>, state: PrinterState, byHand: Map<In
     if (other == null) choice else TrayChoice.Refused("${needed[at].label} and ${needed[other].label.replaceFirstChar(Char::lowercase)} would both come from ${(choice as TrayChoice.Chosen).tray.place.label}.")
   }
 }
+
+/** What each tray would be as a person's choice for [filament], which is one of [count] in the print. */
+fun trayOptions(filament: PrintFilament, count: Int, state: PrinterState): List<TrayOption> = (state.traysInUnits + state.externalSpools).map { tray ->
+  val choice = chosenByHand(filament, tray.place, tray, isOnly = count == 1)
+  TrayOption(
+    tray.place, tray.place.label, if (tray.isEmpty) null else tray.subBrand?.ifBlank { null } ?: tray.materialType?.ifBlank { null }, tray.colorHex, tray.isEmpty,
+    canUse = choice is TrayChoice.Chosen, warning = (choice as? TrayChoice.Chosen)?.warning,
+  )
+}
+
+private val PrinterState.traysInUnits get() = amsUnits.flatMap { it.trays }.filter { it.unit in FOUR_SPOOL_UNITS || it.unit in ONE_SPOOL_UNITS }
 
 private fun choose(filament: PrintFilament, trays: List<Tray>): TrayChoice {
   val needs = filament.needs

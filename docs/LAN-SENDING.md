@@ -40,42 +40,61 @@ Files of prints that began stay on the card; clear them out now and then.
 
 ## Trying it on one printer
 
-There are no buttons for this yet. The commands need an API token in `TOKEN` and
-the ids from `GET /api/v1/machines` and `GET /api/v1/jobs`.
+The steps are the same in the web app and the desktop app.
 
 1. Choose the printer you can best do without, and let it finish. Leave the
    others as they are.
 2. On the printer: Settings, then WLAN (P1S) or LAN Mode (P2S). Switch on LAN Only
    Mode, and then Developer Mode. The names can differ with the firmware.
-3. In Printdesk, check that the machine is still read. If not, save it again with
-   the access code the printer shows now.
+3. In Printdesk, open Machines and then **Setup**, and check that the machine is
+   still read. If not, press Edit and enter the access code the printer shows now.
 4. Let the server reach the printer on TCP port 990 as well as 8883, and on
    the high ports the printer opens for each file (1024 to 65535, as it is not
    documented which).
-5. Switch it on, and read what comes back. `readiness` says whether the printer
-   reports that it takes prints.
-
-   ```
-   curl -X PUT https://printdesk.example.com/api/v1/machines/$MACHINE/lan-send \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"enabled": true}'
-   ```
+5. Tick **Send from the server** on that machine, read what it says, and press
+   **Switch on**. Below the switch it then says whether the printer reports that
+   it takes prints: "Accepts prints", "Refuses prints" or "Can't tell whether it
+   accepts prints". With the last, sending a print will tell.
 6. Make a job of something small in one color, for that machine, sliced on the
-   server. Ask what would happen. Nothing is sent by this:
+   server. On the job's page press **Send from server**. This opens a check, and
+   sends nothing yet.
+7. Compare the tray beside each filament with what is really in the printer.
+   Another can be chosen there. Where Printdesk will not guess, it says why and
+   asks for one. A tray with another plastic cannot be chosen.
+8. **Stand at the printer.** Tick that the plate is clear, and press **Send to**
+   with the machine's name. The print's row says how far it is. Be ready to stop
+   the print at the printer's screen: Printdesk cannot.
+9. To undo it all: untick Send from the server, and switch Developer Mode off at
+   the printer.
 
-   ```
-   curl -X POST https://printdesk.example.com/api/v1/jobs/$JOB/prints/$PRINT/send-lan/check \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}'
-   ```
+Whatever goes wrong, the print stays ready and says why, and the button becomes
+**Try again**. If it says that the machine did not answer, look at the machine
+before trying again.
 
-   Compare the tray it names with what is really in the printer. Another can be
-   chosen with `{"trays": [{"filament": 1, "unit": 0, "position": 2}]}`, which is A3.
-7. **Stand at the printer with the plate clear**, and send the same to
-   `…/send-lan`. Be ready to stop it at the screen.
-8. To undo it all: `{"enabled": false}`, and Developer Mode off at the printer.
+If the machine's serial number or certificate becomes another, the server
+switches this off by itself, and Setup says so.
 
-Whatever goes wrong, the print stays ready and says why. If it says that the
-machine did not answer, look at the machine before trying again.
+## The same without the apps
+
+With an API token in `TOKEN` and the ids from `GET /api/v1/machines` and
+`GET /api/v1/jobs`. Switch it on:
+
+```
+curl -X PUT https://printdesk.example.com/api/v1/machines/$MACHINE/lan-send \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"enabled": true}'
+```
+
+Ask what would happen, which sends nothing:
+
+```
+curl -X POST https://printdesk.example.com/api/v1/jobs/$JOB/prints/$PRINT/send-lan/check \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}'
+```
+
+Another tray can be chosen with
+`{"trays": [{"filament": 1, "unit": 0, "position": 2}]}`, which is A3. The same
+body to `…/send-lan` sends it and starts the print.
 
 ## What to find out
 
@@ -84,13 +103,13 @@ Things no public source settles. Note the model and firmware with each.
 1. Does the upload work at all: does port 990 show the same certificate as port
    8883, and does it take the file? (A refusal names the certificate or the TLS
    session.)
-2. Does `readiness` say `ACCEPTS` with Developer Mode on and `REFUSES` with it off?
-   The P1S may say `UNKNOWN` in both.
+2. Does Setup say "Accepts prints" with Developer Mode on and "Refuses prints" with
+   it off? For the P1S it may say that it can't tell in both.
 3. Does the print start, and is its name on the printer's screen the one with the
    print code? Does Printdesk then show it as printing?
-4. Is the filament taken from the tray that `check` named? Then the same with two
+4. Is the filament taken from the tray that the check named? Then the same with two
    colors, where a mistake in the order would show, and from the external spool.
-5. Does the bed get leveled when asked, and not with `{"levelBed": false}`?
+5. Does the bed get leveled when asked, and not when "Level the bed first" is off?
 6. Does a second print after the first start, and the same print sent again?
 7. What happens with the SD card out (P1S), or nothing plugged in (P2S)?
 8. What does the printer do when a print is sent with Developer Mode off: refuse,

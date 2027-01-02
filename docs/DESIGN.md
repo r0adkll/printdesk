@@ -1858,3 +1858,39 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     now finishes at 3:40 PM · 4h 10m of printing still to start". A time on
     another day has its day, and all are written as the reader's system writes
     them. This replaces "Ends about 15:40".
+- **D118. Sending from the server, in the apps** (2027-01-01). Builds on D116
+  and D117, and is the same in the web app and the desktop app.
+  - **The switch is under Machines, Setup**, on each machine: "Send from the
+    server". Switching it on first says what the printer needs (LAN Only and
+    Developer Mode), what that costs, and what the server does and never does.
+    Switching it off asks nothing. While it is on, the machine's readiness is
+    beside it in the server's words, and its card under Now says "Sends from
+    server".
+  - The server now remembers that it switched sending off itself, because the
+    serial number or certificate became another (`offSinceMachineChanged`), and
+    the switch says so until someone sets it again. Schema 12 (`11.sqm`).
+  - **The button is "Send from server"**, on a print that is ready, for a machine
+    where this is on, and whose file the server has. It opens a check and sends
+    nothing. Everywhere else things are as they were. On the web this is the
+    first way to send a print at all.
+  - **The check is the server's own** (`…/send-lan/check`): the machine and its
+    state, the plate, how long it takes, and each filament beside the tray it
+    would come from. It is asked again when a tray is picked and when the machine
+    says something else. Only trays a person picked are sent along: the rest the
+    server chooses again at the last moment, by its strict rules.
+  - The plan lists every tray for each filament (`options`), with what speaks
+    against it, so that the rules stay in one place. Another color or a spool that
+    is not known can be picked, with a warning. Another plastic is shown and
+    cannot be.
+  - **One tick is asked for: that the plate is clear.** The machine starts by
+    itself, and nothing in what it reports says what lies on the plate.
+  - In the desktop app Bambu Connect stays a choice inside the check, and the
+    check of D90 then follows. It is not a second button on each row. A printer
+    in Developer Mode may not take prints from Bambu Connect.
+  - While it is being sent the row says "Uploading to Heron · 42%" and then
+    "Starting · waiting for Heron to begin", and the button cannot be pressed.
+    A page without the live connection asks every 2 seconds for that time.
+  - What went wrong is on the row in the server's words, with "Try again", which
+    opens the check again. It goes away when the print moves to another machine.
+  - After that a print says "Sent from the server at 1:00 PM". It has no "Send
+    again": the server counts a print as sent only once its machine has begun it.

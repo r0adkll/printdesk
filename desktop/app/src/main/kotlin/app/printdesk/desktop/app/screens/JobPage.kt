@@ -139,7 +139,11 @@ fun JobUi(state: JobScreen.State, modifier: Modifier = Modifier) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
           JobProblems(services)
           for (copies in job.prints.groupBy { it.plateId }.values) PlateCard(services, job, copies, wide)
-          Text("Send opens the check before printing, then ${services.driver.name}. A copy can change machine until it is sent.", style = Type.muted)
+          val fromServer = job.prints.any { services.watch.takesFromServer(it.machineId) }
+          Text(
+            (if (fromServer) "Send from server has the server put the file on the machine and start it, after a check. " else "") + "Send opens the check before printing, then ${services.driver.name}. A copy can change machine until it is sent.",
+            style = Type.muted,
+          )
         }
       }
       Divider(vertical = true)
@@ -209,7 +213,7 @@ private fun PlateCard(services: Services, job: PrintJob, copies: List<JobPrint>,
 private fun CopyLine(services: Services, job: PrintJob, print: JobPrint, of: Int, wide: Boolean) {
   val copy: @Composable () -> Unit = { Text("${print.copy} of $of", Modifier.width(52.dp), style = Type.heading, maxLines = 1) }
   val status: @Composable () -> Unit = {
-    Box(Modifier.width(150.dp)) { StatusPill(print.status, print.progress, "Status of ${job.nameOf(print)}", choices = print.statusChoices()) { if (it != print.status) services.jobs.setStatus(job, print, it) } }
+    Box(Modifier.width(150.dp)) { StatusPill(print.status, print.progress, "Status of ${job.nameOf(print)}", choices = print.statusChoices(), sending = services.jobs.isServerSending(print)) { if (it != print.status) services.jobs.setStatus(job, print, it) } }
   }
   val note: @Composable (Modifier) -> Unit = { modifier ->
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -244,7 +248,7 @@ private fun CopyLine(services: Services, job: PrintJob, print: JobPrint, of: Int
 }
 
 @Composable
-private fun Progress(percent: Int) {
+internal fun Progress(percent: Int) {
   val shape = RoundedCornerShape(2.dp)
   Box(Modifier.fillMaxWidth().widthIn(max = 200.dp).height(4.dp).clip(shape).background(Ink.border)) {
     Box(Modifier.fillMaxWidth(percent.coerceIn(0, 100) / 100f).fillMaxHeight().background(Ink.text))

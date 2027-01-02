@@ -95,7 +95,10 @@ private fun MachineCard(machine: Machine, state: MachinesScreen.State, now: Long
     Row(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.m, top = Space.m, bottom = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(machine.name, style = Type.heading, maxLines = 1)
-        Text(state.printers.firstOrNull { it.id == machine.printerId }?.name.orEmpty(), style = Type.label, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+          Text(state.printers.firstOrNull { it.id == machine.printerId }?.name.orEmpty(), style = Type.label, maxLines = 1)
+          if (machine.lanSend) SendsBadge()
+        }
       }
       StandPill(stand, said?.progressPercent)
     }
@@ -209,7 +212,7 @@ private fun Trays(name: String?, trays: List<Tray>) {
 @Composable
 private fun Next(work: MachinesScreen.Work, state: MachinesScreen.State) = Section("UP NEXT") {
   if (work.next.isEmpty()) Text("No prints waiting for it.", style = Type.muted)
-  for (each in work.next.take(SHOWN)) PrintLine(each, state) { StatusPill(each.print.status, null, "") }
+  for (each in work.next.take(SHOWN)) PrintLine(each, state) { StatusPill(each.print.status, null, "", sending = each.print.lanSend != null) }
   if (work.next.size > SHOWN) Text("and ${work.next.size - SHOWN} more", style = Type.label)
 }
 

@@ -254,7 +254,7 @@ printer, shipped disabled.
 - **TODO when the owner is ready:** move one printer to LAN-only Developer
   Mode and verify the LAN driver on hardware [D21], by the steps in
   `docs/LAN-SENDING.md`.
-- Next: the switch and a "Send from server" button in the web and desktop apps.
+- Done: the switch and "Send from server" in the web and desktop apps [D118].
 
 ## Slicers
 
@@ -264,8 +264,8 @@ printer, shipped disabled.
 - Done: the server can slice with the same engines and keeps the sliced files
   for a while [D115]. Its image has both slicers, and CI has them slice in it.
   The apps leave slicing to it.
-- Done: direct LAN sending from the server, from the files it keeps, without
-  buttons yet and not tried on a real printer [D116].
+- Done: direct LAN sending from the server, from the files it keeps, and
+  from both apps. Not tried on a real printer [D116, D118].
 
 ## Later, unscheduled
 

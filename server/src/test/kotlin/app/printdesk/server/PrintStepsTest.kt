@@ -108,7 +108,9 @@ class PrintStepsTest {
   @Test
   fun `moved to another machine of its printer it stays as it is, and to another printer it is sliced again`() {
     val beside = print(READY).movedTo(PrintTarget("p1s", "P1S", "middle", "Middle"))
-    assertEquals(print(READY).copy(machineId = "middle", machineName = "Middle"), beside)
+    // But for why it was not sent to the one before (D116).
+    assertEquals(print(READY).copy(machineId = "middle", machineName = "Middle", message = null), beside)
+    assertEquals(print(FAILED).message, print(FAILED).movedTo(PrintTarget("p1s", "P1S", "middle", "Middle")).message)
 
     val elsewhere = print(READY).movedTo(other)
     assertEquals(listOf("p2s", "P2S", "right", "Right"), listOf(elsewhere.printerId, elsewhere.printerName, elsewhere.machineId, elsewhere.machineName))

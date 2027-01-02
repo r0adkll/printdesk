@@ -78,6 +78,8 @@ export function printTiming(print: JobPrint, status: MachineStatus | null | unde
     case "READY":
       return takes && `Takes ${takes}`;
     case "SENT":
+      // The server only counts it as sent once the machine has begun (D116).
+      if (print.sentOverLan) return `${sentFromServer(print, now)}${also}`;
       return `${print.sentAtEpochMillis ? `Sent ${moment(print.sentAtEpochMillis, now)}, not started` : "Not started"}${also}`;
     case "PRINTING":
       return endWords(status, now, live, print.slice?.seconds) ?? (print.startedAtEpochMillis ? `Started ${moment(print.startedAtEpochMillis, now)}${also}` : null);
@@ -89,6 +91,10 @@ export function printTiming(print: JobPrint, status: MachineStatus | null | unde
       return null;
   }
 }
+
+/** Who sent it and when, for a print the server sent; null for any other. */
+export const sentFromServer = (print: JobPrint, now: number) =>
+  print.sentOverLan ? `Sent from the server${print.sentAtEpochMillis ? ` ${moment(print.sentAtEpochMillis, now)}` : ""}` : null;
 
 /** What is left of a job: when what is printing ends, and how much has not begun. Null when there is nothing left, or nothing known. */
 export function jobTiming(job: PrintJob, now: number, statusOf: (print: JobPrint) => MachineStatus | null | undefined) {

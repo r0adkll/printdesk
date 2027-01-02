@@ -114,13 +114,17 @@ internal fun JobPrint.timing(machine: MachineStatus?, now: Long, live: Boolean):
   val takes = slice?.let { "about ${duration(it.seconds)}" }
   return when (status) {
     PrintStatus.READY -> takes?.let { "Takes $it" }
-    PrintStatus.SENT -> (sentAtEpochMillis?.let { "Sent ${moment(it, now)}, not started" } ?: "Not started") + takes?.let { " · takes $it" }.orEmpty()
+    // The server only counts it as sent once the machine has begun (D116).
+    PrintStatus.SENT -> if (sentOverLan) sentFromServer(now) + takes?.let { " · takes $it" }.orEmpty() else (sentAtEpochMillis?.let { "Sent ${moment(it, now)}, not started" } ?: "Not started") + takes?.let { " · takes $it" }.orEmpty()
     PrintStatus.PRINTING -> machine?.endWords(now, live, slice?.seconds)
       ?: startedAtEpochMillis?.let { started -> "Started ${moment(started, now)}" + takes?.let { " · takes $it" }.orEmpty() }
     PrintStatus.DONE -> finishedAtEpochMillis?.let { "Finished ${moment(it, now)}" }
     PrintStatus.SLICING, PrintStatus.FAILED, PrintStatus.ATTENTION, PrintStatus.CANCELLED -> null
   }
 }
+
+/** Who sent it and when, for a print the server sent; null for any other. */
+internal fun JobPrint.sentFromServer(now: Long): String? = if (sentOverLan) "Sent from the server" + sentAtEpochMillis?.let { " ${moment(it, now)}" }.orEmpty() else null
 
 /** What is left of a job: when what is printing ends, and how much has not begun. Null when there is nothing left, or nothing known. */
 internal fun PrintJob.timing(now: Long, machineOf: (JobPrint) -> MachineStatus?): String? {

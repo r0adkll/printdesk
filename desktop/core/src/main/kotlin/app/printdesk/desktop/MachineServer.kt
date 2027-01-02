@@ -1,6 +1,7 @@
 package app.printdesk.desktop
 
 import app.printdesk.model.MachinePrint
+import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.MachineTest
@@ -30,4 +31,7 @@ interface MachineServer {
    */
   fun saveMachine(id: String?, machine: SaveMachine): Machine
   fun deleteMachine(id: String)
+  /** Whether the server may send prints straight to a machine, and whether the machine would take them (D116). Asks the machine nothing. Null when the server is too old to send any. */
+  fun lanSending(id: String): LanSending? = null
+  fun switchLanSending(id: String, on: Boolean): LanSending = throw ServerRefusal(404, "this server cannot send prints")
 }

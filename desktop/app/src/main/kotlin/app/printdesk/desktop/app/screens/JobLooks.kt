@@ -73,12 +73,12 @@ private fun PrintStatus.color(): Color = when (this) {
 
 /** A status as a pill. With [onChoose] it opens a list of those a person can give it. */
 @Composable
-internal fun StatusPill(status: PrintStatus, progress: Int?, label: String, modifier: Modifier = Modifier, choices: List<PrintStatus> = emptyList(), onChoose: ((PrintStatus) -> Unit)? = null) {
-  if (onChoose == null) return Pill(status, progress, modifier, menu = false)
+internal fun StatusPill(status: PrintStatus, progress: Int?, label: String, modifier: Modifier = Modifier, choices: List<PrintStatus> = emptyList(), sending: Boolean = false, onChoose: ((PrintStatus) -> Unit)? = null) {
+  if (onChoose == null) return Pill(status, progress, modifier, menu = false, sending)
   var open by remember { mutableStateOf(false) }
   Box(modifier) {
     PickMenu(open, { open = it }, choices, status, onChoose, 180.dp, item = { Text(it.words(), maxLines = 1) }) {
-      Pill(status, progress, Modifier.clip(PILL).clickable(role = Role.DropdownList) { open = !open }.semantics { contentDescription = label }, menu = true)
+      Pill(status, progress, Modifier.clip(PILL).clickable(role = Role.DropdownList) { open = !open }.semantics { contentDescription = label }, menu = true, sending)
     }
   }
 }
@@ -86,7 +86,8 @@ internal fun StatusPill(status: PrintStatus, progress: Int?, label: String, modi
 private val PILL = RoundedCornerShape(50)
 
 @Composable
-private fun Pill(status: PrintStatus, progress: Int?, modifier: Modifier, menu: Boolean) {
+private fun Pill(status: PrintStatus, progress: Int?, modifier: Modifier, menu: Boolean, sending: Boolean) {
+  if (sending) return Pill("Sending", Ink.text, modifier, menu) { Ring(Ink.text) }
   val color = status.color()
   Pill(status.words(progress), color, modifier, menu) {
     when (status) {
@@ -248,14 +249,19 @@ internal fun PrintNote(services: Services, job: PrintJob, print: JobPrint, modif
       modifier, style = muted, maxLines = 1,
     )
     PrintStatus.READY -> when {
+      services.jobs.isServerSending(print) -> SendingNote(print, modifier)
       services.jobs.hasFile(print) -> Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        services.jobs.whyNotSent(print)?.let { Text(it, style = Type.body.copy(color = Ink.warn)) }
         timing?.let { Text(it, style = muted, maxLines = 1) }
         LoadLine(services.toLoad(job, print), brief = true)
       }
       print.slice == null -> Text("Not sliced", modifier, style = muted, maxLines = 1)
       else -> Text(if (print.sliceOn == SliceOn.SERVER) "Its file is no longer on the server" else if (services.jobs.slicedHere(print)) "Its file is no longer here" else "Sliced on another computer", modifier, style = Type.body.copy(color = Ink.warn), maxLines = 1)
     }
-    PrintStatus.SENT, PrintStatus.PRINTING, PrintStatus.DONE -> Text(timing ?: if (print.status == PrintStatus.DONE) "Finished" else "On the printer", modifier, style = muted, maxLines = 2)
+    PrintStatus.SENT, PrintStatus.PRINTING, PrintStatus.DONE -> Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(timing ?: if (print.status == PrintStatus.DONE) "Finished" else "On the printer", style = muted, maxLines = 2)
+      if (print.status != PrintStatus.SENT) print.sentFromServer(services.now())?.let { Text(it, style = Type.label, maxLines = 1) }
+    }
     PrintStatus.FAILED -> Text(print.message ?: "It could not be sliced", modifier, style = Type.body.copy(color = Ink.danger))
     PrintStatus.ATTENTION -> Text(print.message ?: "It stopped at the printer", modifier, style = Type.body.copy(color = Ink.warn))
     PrintStatus.CANCELLED -> Text("Not printed", modifier, style = muted, maxLines = 1)
@@ -273,22 +279,32 @@ internal fun PrintActions(services: Services, job: PrintJob, print: JobPrint, mo
   if (checking && made != null) {
     PreflightDialog(made, services.driver.name, services::lookAtMachines, print.machineId, print.machineName, told = services.watch::newer, live = services.live.isUp, onSend = { checking = false; jobs.send(job, print) }, onClose = { checking = false })
   }
+  // Gone as soon as it is being sent, whoever asked for that.
+  var serverChecking by remember(print.id, print.slice, print.status, print.machineId, print.lanSend != null) { mutableStateOf(false) }
+  val openConnect = {
+    // The check is of the file itself, so it has to be here first.
+    if (made != null) checking = true else jobs.fetch(job, print) { checking = true }
+    // The printer app takes a while to be ready for a file, and the check takes the person a while.
+    jobs.prepareToSend()
+  }
+  if (serverChecking) ServerSendDialog(services, job, print, onConnect = { serverChecking = false; openConnect() }, onClose = { serverChecking = false })
   Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
     if (made != null) Button("Show file", { services.reveal(made.file) }, Modifier.semantics { contentDescription = "Show the file of $name" })
     val lost = !jobs.hasFile(print) && print.slice != null && (print.status == PrintStatus.READY || print.status == PrintStatus.SENT)
     when {
       jobs.sending == print.id -> Button("Opening…", {}, Modifier.semantics { contentDescription = "Opening ${services.driver.name}" }, enabled = false)
       jobs.fetching == print.id -> Button("Getting the file…", {}, Modifier.semantics { contentDescription = "Getting the file of $name" }, enabled = false)
+      print.status == PrintStatus.READY && jobs.isServerSending(print) -> Button("Sending…", {}, Modifier.semantics { contentDescription = "Sending $name from the server" }, enabled = false)
+      print.status == PrintStatus.READY && jobs.serverSends(print) -> Button(
+        if (jobs.whyNotSent(print) != null) "Try again" else "Send from server", { jobs.forgetNotBegun(print); serverChecking = true },
+        Modifier.semantics { contentDescription = "Send $name from the server" }, kind = ButtonKind.Primary, enabled = jobs.sending == null && jobs.fetching == null && jobs.askingToSend == null,
+      )
       jobs.hasFile(print) && print.status == PrintStatus.READY -> Button(
-        "Send",
-        {
-          // The check is of the file itself, so it has to be here first.
-          if (made != null) checking = true else jobs.fetch(job, print) { checking = true }
-          // The printer app takes a while to be ready for a file, and the check takes the person a while.
-          jobs.prepareToSend()
-        },
+        "Send", openConnect,
         Modifier.semantics { contentDescription = "Send $name" }, kind = ButtonKind.Primary, enabled = jobs.sending == null && jobs.fetching == null,
       )
+      // Its machine has begun it, so there is nothing to send again.
+      print.status == PrintStatus.SENT && print.sentOverLan -> Unit
       // Once handed over it is not checked again (D90).
       jobs.hasFile(print) && print.status == PrintStatus.SENT -> Button("Send again", { jobs.send(job, print) }, Modifier.semantics { contentDescription = "Send $name again" }, enabled = jobs.sending == null && jobs.fetching == null)
       (lost && print.status == PrintStatus.READY) || (print.status == PrintStatus.SLICING && jobs.slicingHere(print) == SlicingHere.Elsewhere) ->
@@ -309,7 +325,7 @@ internal fun PrintMachine(services: Services, job: PrintJob, print: JobPrint, mo
   val target = Target(print.printerId, print.machineId)
   val name = print.machineName ?: print.printerName
   val open = print.status == PrintStatus.SLICING || print.status == PrintStatus.READY || print.status == PrintStatus.FAILED
-  if (change && open) MachinePick(services.watch, "Machine for ${job.nameOf(print)}", target, { if (it != target) services.jobs.move(job, print, it) }, modifier, fallback = name)
+  if (change && open && !services.jobs.isServerSending(print)) MachinePick(services.watch, "Machine for ${job.nameOf(print)}", target, { if (it != target) services.jobs.move(job, print, it) }, modifier, fallback = name)
   else MachineName(services.watch, target, name, modifier, words = open)
 }
 
