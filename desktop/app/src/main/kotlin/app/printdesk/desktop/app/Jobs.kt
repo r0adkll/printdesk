@@ -14,6 +14,7 @@ import app.printdesk.desktop.ServerRefusal
 import app.printdesk.engine.SliceChanged
 import app.printdesk.desktop.SliceUsage
 import app.printdesk.engine.SlicedJob
+import app.printdesk.engine.requireEveryFilament
 import app.printdesk.engine.requireIntact
 import app.printdesk.desktop.sliceInputs
 import app.printdesk.model.Adjustment
@@ -402,6 +403,7 @@ class Jobs(private val services: Services) {
         val made = fetched(session, job, print)
         withContext(services.io) {
           made.requireIntact()
+          made.requireEveryFilament()
           try {
             services.driver.send(made)
           } catch (e: SliceChanged) {

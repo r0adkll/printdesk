@@ -24,7 +24,7 @@ class PresetFiles(val machine: File, val process: File, val filaments: List<File
  * arrange, and how it tells of an error.
  */
 abstract class CommandLineSlicer(protected val install: SlicerInstall, private val runner: ProcessRunner) : SlicerEngine {
-  /** What [identity] begins with, and what it ends with: that changes when what is handed to the slicer does, so that slices made the old way are not reused. */
+  /** What [identity] begins with, and what it ends with: that changes when what is handed to the slicer does, so that slices made the old way are not reused. Last for D123: before it, parts could be sliced in the wrong filament. */
   protected abstract val program: String
   protected abstract val handoff: String
   protected abstract val arranging: Arranging
@@ -86,7 +86,7 @@ abstract class CommandLineSlicer(protected val install: SlicerInstall, private v
     if (error != null && !rearranged) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: $error")
 
     val made = SliceOutput.read(output, job.plateIndex) ?: throw SliceFailed("${job.jobName} was sliced but the slicer's result could not be read")
-    requireWhole(job, made, SliceOutput.expectedObjects(input, job.plateIndex))
+    requireWhole(job, made, SliceOutput.expectedObjects(input, job.plateIndex), SliceOutput.expectedFilaments(input, job.plateIndex))
     val said = disagreement(made, SliceReport.read(workDir))
     return SlicedJob(
       if (said == null) job else job.copy(warnings = job.warnings + said),

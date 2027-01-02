@@ -26,7 +26,7 @@ data class SlicedJob(
     job.filaments.mapIndexed { index, filament -> filament to grams.getOrElse(index) { 0.0 } }.sortedBy { it.first.position }
 }
 
-/** The sliced file is no longer what was sliced: something wrote over it since. The message says what to do. */
+/** The sliced file is not, or no longer, what the plate should be printed from: something wrote over it, or it was sliced wrongly. The message says what to do. */
 class SliceChanged(message: String) : Exception(message)
 
 /** [name] with only what every program along the way takes in a file's name. */

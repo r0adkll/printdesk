@@ -29,7 +29,7 @@ link [D27], server-side printer status and direct LAN dispatch [D20, D23, D25].
   machine where that is switched on [D116]. It uploads through `PrinterFiles`
   and starts the print over `MachineWatch`'s own connection
   (`MachineWatch.link`), which takes a `StartCommand` and nothing else. Tested
-  against `SimulatedPrinter`; no real printer has been sent anything yet.
+  against `SimulatedPrinter`; of real printers, one P2S has been sent to [D122].
 - **Printer status** [D23, D95]: `observe(printer) -> state, loaded filaments`.
   Optional; nothing in version 1 may require it. It informs the pre-print
   check and never ticks or blocks it. On the server, `MachineWatch` stays

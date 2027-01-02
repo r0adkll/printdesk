@@ -73,7 +73,8 @@ object JobFile {
   }
 
   /**
-   * Assigns parts to filament slots. Returns the new archive and the references that matched no
+   * Assigns parts to filament slots. An object gets the slot of its first part too: of an object with
+   * one part, Bambu Studio and OrcaSlicer go by the object's and drop the part's (D123). Returns the new archive and the references that matched no
    * part, so a caller can refuse to slice a job whose mapping silently did nothing.
    */
   fun withPartSlots(archive: ThreeMfArchive, slots: Map<PartRef, Int>): Pair<ThreeMfArchive, Set<PartRef>> {
@@ -84,22 +85,25 @@ object JobFile {
 
     for (obj in root.elements("object")) {
       val objectId = obj.attributes["id"] ?: continue
-      for (part in obj.elements("part")) {
+      for ((at, part) in obj.elements("part").withIndex()) {
         val ref = PartRef(objectId, part.attributes["id"] ?: continue)
         val slot = slots[ref] ?: continue
-        val existing = part.elements("metadata").firstOrNull { it.attributes["key"] == "extruder" }
-        if (existing != null) {
-          existing.attributes["value"] = slot.toString()
-        } else {
-          part.children.add(
-            0,
-            XmlElement("metadata", linkedMapOf("key" to "extruder", "value" to slot.toString())),
-          )
-        }
+        setSlot(part, slot)
+        if (at == 0) setSlot(obj, slot)
         unmatched -= ref
       }
     }
     return archive.with(ThreeMfArchive.MODEL_SETTINGS, Xml.write(root).encodeToByteArray()) to unmatched
+  }
+
+  /** Of an object or a part. */
+  private fun setSlot(holder: XmlElement, slot: Int) {
+    val existing = holder.elements("metadata").firstOrNull { it.attributes["key"] == "extruder" }
+    if (existing != null) {
+      existing.attributes["value"] = slot.toString()
+    } else {
+      holder.children.add(0, XmlElement("metadata", linkedMapOf("key" to "extruder", "value" to slot.toString())))
+    }
   }
 
   /**

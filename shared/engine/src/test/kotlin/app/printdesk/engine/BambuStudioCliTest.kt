@@ -1,5 +1,6 @@
 package app.printdesk.engine
 
+import app.printdesk.model.JobPackage
 import app.printdesk.model.PlatePart
 import app.printdesk.model.PlateParts
 import app.printdesk.threemf.JobFile
@@ -43,6 +44,22 @@ class BambuStudioCliTest {
   }
 
   @Test
+  fun `a slice that prints a part in the filament of another fails, and a hole needs no filament`() {
+    fun part(id: Int, filament: Int, kind: String = "normal_part") = """<part id="$id" subtype="$kind"><metadata key="extruder" value="$filament"/></part>"""
+    fun file(vararg parts: String) = zip(
+      "Metadata/model_settings.config" to """<config><object id="2"><metadata key="name" value="Cube"/>${parts.joinToString("")}</object>""" +
+        """<plate><metadata key="plater_id" value="2"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate></config>""",
+      "3D/3dmodel.model" to """<model><build><item objectid="2" printable="1"/></build></model>""",
+    )
+    val job = insertPlate.copy(filaments = listOf("Body", "Lid").mapIndexed { at, slot -> insertPlate.filaments.single().copy(position = at + 1, slot = slot) })
+    fun slice(file: ByteArray) = engine(slicing(sliceInfo(listOf("Cube")))).slice(job, FakeSource(file = file), work)
+
+    val failure = assertFailsWith<SliceFailed> { slice(file(part(1, 1), part(2, 2))) }
+    assertEquals("Inserts was sliced for P2S without using Lid (Red), so parts of it would come out in the wrong color.", failure.message)
+    assertEquals(listOf(104.88, 0.0), slice(file(part(1, 1), part(2, 2, "negative_part"))).grams)
+  }
+
+  @Test
   fun `objects named otherwise in the sliced file are counted, not missed`() {
     slice(slicing(sliceInfo(listOf("a", "b", "c"))))
     val failure = assertFailsWith<SliceFailed> { slice(slicing(sliceInfo(listOf("a", "b")))) }
@@ -61,8 +78,8 @@ class BambuStudioCliTest {
   }
 
   @Test
-  fun `the engine's identity is as it was before it moved, so that slices made then are still good`() {
-    assertEquals("bambu-studio 0 0 handoff-2", engine(slicing("")).identity)
+  fun `slices made before parts kept their own filament are not used again`() {
+    assertEquals("bambu-studio 0 0 handoff-3", engine(slicing("")).identity)
   }
 
   @Test
@@ -86,5 +103,22 @@ class BambuStudioCliTest {
     val all = listOf(insertPlate, of("Lid insert"), of("Lid insert", "Tray"))
     assertEquals(3, all.map { it.weighing() }.toSet().size)
     assertEquals(3, all.map { it.sliceKey(slicer) }.toSet().size)
+  }
+
+  @Test
+  fun `of a plate printed in part, only the filaments of the chosen parts have to be used`() {
+    fun thing(id: Int, name: String, filament: Int) = """<object id="$id"><metadata key="name" value="$name"/><part id="${id * 10}" subtype="normal_part"><metadata key="extruder" value="$filament"/></part></object>"""
+    val whole = zip(
+      "Metadata/model_settings.config" to "<config>${thing(1, "Body", 2)}${thing(2, "Lid", 1)}" + """<plate><metadata key="plater_id" value="2"/>""" +
+        listOf(1, 2).joinToString("") { """<model_instance><metadata key="object_id" value="$it"/><metadata key="instance_id" value="0"/></model_instance>""" } + "</plate></config>",
+      "3D/3dmodel.model" to """<model><build><item objectid="1" printable="1"/><item objectid="2" printable="1"/></build></model>""",
+    )
+    fun without(id: String) = ZipIo.write(JobFile.withoutObjects(ZipIo.read(whole), 2, setOf(id)))
+    fun only(name: String, other: String) = insertPlate.copy(parts = PlateParts(listOf(PlatePart(name)), listOf(PlatePart(other))))
+    fun slice(job: JobPackage, file: ByteArray) = engine(slicing(sliceInfo(listOf(job.parts!!.printed.single().name)))).slice(job, FakeSource(file = file), work)
+
+    // The slice uses filament 1, which is the lid's. That the body's goes unused is as it should be.
+    assertEquals(listOf(104.88), slice(only("Lid", "Body"), without("1")).grams)
+    assertEquals("Inserts was sliced for P2S without using filament 2, so parts of it would come out in the wrong color.", assertFailsWith<SliceFailed> { slice(only("Body", "Lid"), without("2")) }.message)
   }
 }

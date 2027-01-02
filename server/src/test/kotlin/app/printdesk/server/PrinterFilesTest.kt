@@ -1,6 +1,7 @@
 package app.printdesk.server
 
 import app.printdesk.server.PrinterFilesException.Kind
+import app.printdesk.server.PrinterFilesException.Step
 import java.io.File
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -71,6 +72,40 @@ class PrinterFilesTest {
       assertEquals(Kind.STORAGE, failure(printer.target()).kind)
       assertEquals(emptySet(), printer.files.keys.toSet())
     }
+  }
+
+  @Test
+  fun `each cause has its own words, with the printer's answer and the step it came at`() = FakeFtps().use { printer ->
+    fun fails(step: Step, code: Int?, vararg words: String) = failure(printer.target()).let { failure ->
+      assertEquals(step to code, failure.step to failure.code)
+      for (word in words) assertTrue(word in failure.message, failure.message)
+      assertFalse(failure.leftBehind)
+    }
+    printer.storage = FakeFtps.Storage.MISSING
+    fails(Step.STORE, 553, "could not write the file (553 \"Could not create file.\")")
+    printer.cannotWrite = "550 Permission denied."
+    fails(Step.STORE, 550, "could not write the file (550 \"Permission denied.\")")
+    printer.cannotWrite = "421 There are too many connections from your internet address."
+    fails(Step.STORE, 421, "no more connections")
+    printer.cannotWrite = "425 Failed to establish connection."
+    fails(Step.STORE, 425, "saw no connection for the file", "firewall")
+    printer.cannotWrite = "504 No."
+    fails(Step.STORE, 504, "refused at STOR: 504 \"No.\"")
+    printer.storage = FakeFtps.Storage.FULL
+    assertEquals(Kind.STORAGE to 452, failure(printer.target()).let { it.kind to it.code })
+    printer.storage = FakeFtps.Storage.FINE
+    printer.hidesDataPort = true
+    fails(Step.DATA_CONNECT, null, "second connection", "firewall")
+    printer.hidesDataPort = false
+    printer.refusesSessions = true
+    assertTrue("same TLS session (522" in failure(printer.target()).message)
+  }
+
+  @Test
+  fun `what the printer says is passed on without where and which it is`() = FakeFtps().use { printer ->
+    printer.storage = FakeFtps.Storage.MISSING
+    printer.cannotWrite = "553 $TEST_SERIAL at 192.0.2.7 (192,0,2,7,4,1) or fe80::1 with $TEST_CODE: no, at 12:30."
+    assertEquals("… at … (…) or … with …: no, at 12:30.", failure(printer.target()).reply)
   }
 
   @Test

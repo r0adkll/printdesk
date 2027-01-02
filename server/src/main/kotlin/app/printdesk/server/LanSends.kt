@@ -150,6 +150,12 @@ class LanSends(
       problems += "The server does not have the sliced file of print ${print.code}. Slice it again on the server."
     } else if (content == null) {
       problems += "The sliced file cannot be sent this way: it does not hold exactly one sliced plate, or does not say what it is for."
+    } else {
+      // The slice has a weight for each filament the plate is to be printed with, also for one that went unused (D123).
+      val wanted = print.slice?.filamentGrams?.size ?: 0
+      if (content.used.size < wanted) {
+        problems += "This slice uses ${content.used.size} ${if (content.used.size == 1) "filament" else "filaments"}, but the plate has parts in $wanted, so some would come out in the wrong color. Slice it again before sending it."
+      }
     }
 
     val link = row?.let { watch.link(it.id) }
@@ -207,8 +213,14 @@ class LanSends(
       null -> warnings += "${row.name} does not say whether Developer Mode is on. Without it, the machine will not take the print."
       true -> Unit
     }
-    // Others have storage built in, and say the same when nothing is plugged in beside it.
-    if (link.last.control.hasStorage == false && content?.let { MODELS[it.printerModel.lowercase()]?.needsCard } == true) problems += "There is no SD card in ${row.name}."
+    if (link.last.control.hasStorage == false) {
+      when (content?.let { MODELS[it.printerModel.lowercase()] }?.storage) {
+        Storage.SD_CARD -> problems += "There is no SD card in ${row.name}."
+        // No more than a warning, as it is not known to say this rightly (D122). The file is refused if it does.
+        Storage.USB_DRIVE -> warnings += "${row.name} says that no USB drive is plugged in. It needs one to receive files over the network."
+        null -> Unit
+      }
+    }
     val nozzles = state.nozzles.mapNotNull { it.diameterMm }
     val nozzle = content?.nozzle
     if (nozzle != null && nozzles.isNotEmpty() && nozzles.none { abs(it - nozzle) < 0.01 }) {
@@ -291,7 +303,9 @@ class LanSends(
       val md5 = try {
         files.upload(target, name, file, progress(sending, file.length()))
       } catch (e: PrinterFilesException) {
-        throw NotSent(e.message + if (e.leftBehind) " Part of the file may be left on the machine." else "", e.kind.logged())
+        e.log(sending.code, before.row.name, before.link?.last?.control?.hasStorage)
+        val why = if (e.cannotWrite) MODELS.getValue(before.content!!.printerModel.lowercase()).storage.refused(before.row.name, PrinterFilesException.answered(e.code, e.reply)) else e.message
+        throw NotSent(why + if (e.leftBehind) " Part of the file may be left on the machine." else "", e.kind.logged())
       }
       isThere = true
       log.info("the file of print {} is on machine '{}'", sending.code, before.row.name)
@@ -305,6 +319,7 @@ class LanSends(
         levelBed = request.levelBed, timelapse = request.timelapse, calibratesVibration = MODELS.getValue(now.content.printerModel.lowercase()).calibratesVibration,
       )
       commit(sending, machineId, print)
+      command.log(sending.code, now.row.name)
       sending.progress = LanSendProgress(LanSendStage.STARTING, 100)
       moved(sending.jobId, sending.projectId)
 
@@ -455,7 +470,22 @@ class LanSends(
     }
   }
 
-  private class Model(val serialPrefix: String, val needsCard: Boolean, val calibratesVibration: Boolean)
+  private class Model(val serialPrefix: String, val storage: Storage, val calibratesVibration: Boolean)
+
+  /** Where a model keeps what its file service is given. Nothing else in it can be written to that way. */
+  private enum class Storage {
+    SD_CARD {
+      override fun refused(machine: String, answer: String?) =
+        "$machine could not write the file ($answer). Check that its SD card is in, is formatted as FAT32 or exFAT, and is not full or write-protected."
+    },
+    USB_DRIVE {
+      override fun refused(machine: String, answer: String?) =
+        "$machine could not write the file ($answer). It needs a USB drive plugged in to receive files over the network, as its built-in storage cannot be reached this way. " +
+          "If there is one, check that it is formatted as FAT32 or exFAT, and is not full or write-protected."
+    };
+
+    abstract fun refused(machine: String, answer: String?): String
+  }
 
   private companion object {
     const val NOT_IN_DEVELOPER_MODE =
@@ -465,8 +495,8 @@ class LanSends(
 
     /** Those whose ways are known well enough from public sources. */
     val MODELS = mapOf(
-      "bambu lab p1s" to Model("01P", needsCard = true, calibratesVibration = true),
-      "bambu lab p2s" to Model("22E", needsCard = false, calibratesVibration = false),
+      "bambu lab p1s" to Model("01P", storage = Storage.SD_CARD, calibratesVibration = true),
+      "bambu lab p2s" to Model("22E", storage = Storage.USB_DRIVE, calibratesVibration = false),
     )
 
     /** Those that end a start, with what they mean where [PrinterError] does not know it. */

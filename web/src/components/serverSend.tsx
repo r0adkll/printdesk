@@ -115,6 +115,7 @@ function SwitchOn({ machine, sending, onConfirm, onClose }: { machine: Machine; 
     >
       <p>The server then puts a print's file on this printer over your network and starts it, without Bambu Connect. Every print is still started by a person, after a check.</p>
       <Part title="The printer needs Developer Mode">In the printer's own settings, switch on LAN Only Mode and then Developer Mode. Without it the printer refuses prints from Printdesk.</Part>
+      <Part title="It also needs a place for the files">A USB drive plugged into a P2S, or the SD card in a P1S. A P2S's built-in storage cannot be reached this way.</Part>
       <Part title="What that turns off for this printer">
         <ul className="list-disc pl-4">
           <li>The Handy app, and watching or controlling the printer from away.</li>
@@ -125,7 +126,7 @@ function SwitchOn({ machine, sending, onConfirm, onClose }: { machine: Machine; 
       <p className="text-warn">Anyone on your network who has the printer's access code can then control it.</p>
       <Part title="What the server does">Uploads the file, starts the print, and deletes the file again if the print did not start. Files of prints that began stay on the printer.</Part>
       <Part title="What it never does">Pause or stop a print, change the printer's settings, update it, or use Bambu's cloud. To stop a print, use the printer's own screen.</Part>
-      <p className="text-muted">This has only been tried with a simulated printer so far. Stand at the printer for the first print.</p>
+      <p className="text-muted">It has worked on one P2S so far, and no P1S has been tried yet. Stand at the printer for the first print.</p>
       <Part title={`${machine.name} now`}><Readiness sending={sending} /></Part>
     </Panel>
   );
