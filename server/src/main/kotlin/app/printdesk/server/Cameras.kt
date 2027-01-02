@@ -43,6 +43,8 @@ class CameraTiming(
   val retryAtMost: Duration = 1.minutes,
   /** The pause once the printer turned the camera's connection away, as it does when another program watches. */
   val retryBusy: Duration = 30.seconds,
+  /** How long to wait for the machine's status to tell whether the access code is fine. */
+  val codeKnownWithin: Duration = 10.seconds,
   /** How old a still can be before another is taken for someone who asks. */
   val stillFresh: Duration = 2.minutes,
   /** How long no still is tried for after one could not be taken. */
@@ -191,6 +193,8 @@ class Cameras(
     @Volatile private var insists = false
     /** What only a person can put right, until one asks to try again. */
     @Volatile private var stuck: CameraProblem? = null
+    /** Whether [stuck] is only what is most likely, and is over once the machine's status shows that the code is fine. */
+    @Volatile private var isGuess = false
     @Volatile private var stillFailed: TimeSource.Monotonic.ValueTimeMark? = null
     private val hurry = Channel<Unit>(Channel.CONFLATED)
     /** Goes up each time it is known how a try went. */
@@ -274,7 +278,7 @@ class Cameras(
     suspend fun still(): Still? {
       val had = synchronized(this@Cameras) { still }
       val isFresh = had != null && clock() - had.takenAt < timing.stillFresh.inWholeMilliseconds
-      val isHopeless = stuck != null || watch.problem(row.id) != null || stillFailed?.let { it.elapsedNow() < timing.stillRetry } == true
+      val isHopeless = (stuck != null && !isGuess) || watch.problem(row.id) != null || stillFailed?.let { it.elapsedNow() < timing.stillRetry } == true
       if (isFresh || isHopeless) return had
       val before = stills.value
       val couldTry = whileWatching {
@@ -326,6 +330,7 @@ class Cameras(
       var failures = 0
       while (true) {
         hurry.tryReceive()
+        if (isGuess && stuck != null && watch.hasTakenCode(row.id)) stuck = null
         val before = stuck ?: reasonNotToTry(insists)
         insists = false
         val started = TimeSource.Monotonic.markNow()
@@ -342,8 +347,14 @@ class Cameras(
           lastLogged = CameraState.CONNECTING
           log.info("the connection to the camera of machine '{}' broke, connecting again", row.name)
         } else settle(problem.state(), problem.message, isOutcome = true)
-        if (stuck != null) hurry.receive() else withTimeoutOrNull(pause(failures, problem)) { hurry.receive() }
+        if (stuck != null) untilWorthTrying() else withTimeoutOrNull(pause(failures, problem)) { hurry.receive() }
       }
+    }
+
+    private suspend fun untilWorthTrying() = coroutineScope {
+      val proven = if (isGuess) launch { watch.untilCodeIsTaken(row.id); hurry.trySend(Unit) } else null
+      hurry.receive()
+      proven?.cancel()
     }
 
     private suspend fun connect(seen: (CameraPart) -> Unit): CameraProblem {
@@ -363,9 +374,13 @@ class Cameras(
           synchronized(this@Cameras) { forgetVideo() }
         }
       }
+      isGuess = false
       if (problem.kind != CameraProblem.Kind.TURNED_AWAY) return problem
-      // The status is read with the same access code. While that works, the code is not what is wrong.
-      return if (watch.link(row.id) != null) CameraProblem(
+      // The status is read with the same access code. Where that works, the code is not what is wrong. Its connection
+      // can be down for a moment, which says nothing about the code, so that is waited for.
+      val takesCode = watch.takesCode(row.id, timing.codeKnownWithin)
+      isGuess = takesCode == null
+      return if (takesCode == true) CameraProblem(
         CameraProblem.Kind.TURNED_AWAY,
         "The printer ended the camera's connection. Another program may be watching, such as Bambu Studio: many printers show their camera to one at a time.",
       ) else CameraProblem(

@@ -108,6 +108,21 @@ class MachineWatch(
   /** Why a machine cannot be read right now, or null when it can or has not been tried. */
   fun problem(machineId: String): StatusProblem? = watched[machineId]?.problem
 
+  /**
+   * Whether a machine takes the access code there is for it, going by its last sign-in. While that is being
+   * found out, as at the start and after a break, this connects at once and waits up to [within] for it.
+   * Null when it cannot be told.
+   */
+  suspend fun takesCode(machineId: String, within: Duration): Boolean? = watched[machineId]?.takesCode(within)
+
+  /** The same as far as it is known now. */
+  fun hasTakenCode(machineId: String): Boolean = watched[machineId]?.standing?.value == CodeStanding.TAKEN
+
+  /** Returns once a machine has taken the access code there is for it, which may be never. */
+  suspend fun untilCodeIsTaken(machineId: String) {
+    watched[machineId]?.standing?.first { it == CodeStanding.TAKEN } ?: awaitCancellation()
+  }
+
   /** What a machine said last beside its state; null before its full state is in. */
   fun control(machineId: String): PrinterControl? = watched[machineId]?.control
 
@@ -147,6 +162,7 @@ class MachineWatch(
     private val hurry = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var lastTried = TimeSource.Monotonic.markNow()
     private var lastLogged = ""
+    val standing = MutableStateFlow(CodeStanding.BEING_TRIED)
     private var couldFollowUp = true
     private var lastHeard: Long? = null
 
@@ -163,6 +179,15 @@ class MachineWatch(
     val control get() = lastReport?.control
 
     fun link(): MachineLink? = MachineLink(lastReport ?: return null, starter ?: return null, heardNow)
+
+    suspend fun takesCode(within: Duration): Boolean? {
+      if (standing.value == CodeStanding.BEING_TRIED) hurry.trySend(Unit)
+      return when (withTimeoutOrNull(within) { standing.first { it != CodeStanding.BEING_TRIED } }) {
+        CodeStanding.TAKEN -> true
+        CodeStanding.REFUSED -> false
+        else -> null
+      }
+    }
 
     fun renamed(row: Row) {
       this.row = row
@@ -205,11 +230,15 @@ class MachineWatch(
         askedToStepAside.first { it == 0 }
         val code = codeOrNull()
         // Only a person can change that, and then this is replaced.
-        if (code == null) awaitCancellation()
+        if (code == null) {
+          standing.value = CodeStanding.REFUSED
+          awaitCancellation()
+        }
 
         val started = TimeSource.Monotonic.markNow()
         lastTried = started
         var hasState = false
+        var hasSignedIn = false
         val ended = connectedUnlessAskedAside(PrinterTarget(row.host, row.serial, code, pinnedSha256 = row.fingerprint)) { heard ->
           when (heard) {
             is Heard.State -> {
@@ -220,7 +249,11 @@ class MachineWatch(
               report(heard)
             }
             is Heard.Silence -> if (!hasState) know(null, heard.problem)
-            is Heard.Connected -> starter = heard.starter
+            is Heard.Connected -> {
+              starter = heard.starter
+              hasSignedIn = true
+              standing.value = CodeStanding.TAKEN
+            }
             is Heard.Answered -> Unit
           }
           heardNow.emit(heard)
@@ -228,6 +261,11 @@ class MachineWatch(
         isConnected = false
         starter = null
         lastReport = null
+        standing.value = when {
+          ended == null || hasSignedIn -> CodeStanding.BEING_TRIED
+          ended.kind == Kind.NOT_AUTHORIZED -> CodeStanding.REFUSED
+          else -> CodeStanding.NOT_KNOWN
+        }
         if (ended == null) continue // stepped aside, and nothing is wrong
         // After a break the last state stands until connecting again has failed, as most breaks are short.
         if (hasState) broke(ended) else know(null, ended)
@@ -316,6 +354,9 @@ class MachineWatch(
       }
     }
   }
+
+  /** What is known of the access code a machine is connected to with. */
+  private enum class CodeStanding { BEING_TRIED, TAKEN, REFUSED, NOT_KNOWN }
 
   /** See [link]. */
   class MachineLink(val last: Heard.State, val starter: PrintStarter, val heard: SharedFlow<Heard>)

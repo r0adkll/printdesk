@@ -250,6 +250,54 @@ class CamerasTest {
     }
   }
 
+  /** The states a viewer is told of until [last]. */
+  private suspend fun DefaultClientWebSocketSession.statesUntil(last: CameraState): List<CameraState> = withTimeout(15.seconds) {
+    buildList {
+      while (lastOrNull() != last) ((incoming.receive() as? Frame.Text)?.let { CameraMessage.decode(it.readText()) } as? CameraMessage.State)?.let { add(it.camera.state) }
+    }
+  }
+
+  @Test
+  fun `a camera that turns away while the status connects again is not taken for a refused code`() = LogOf(MachineWatch::class.java).use { log ->
+    FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
+      FakeFrameCamera().use { camera ->
+        camera.isTaken = true
+        val slowly = WatchTiming(fullWithin = 700.milliseconds, retryFirst = 3.seconds)
+        withServer(secrets = key, printers = FakeNetwork(HOST to printer), watch = slowly, cameras = camera.source(), cameraTiming = HURRIED) {
+          val machine = machine()
+          graph.machines.startWatching()
+          eventually { true.takeIf { printer.listenerCount == 1 && log.lines.any { "being read" in it } } }
+          printer.hangUp()
+          eventually { true.takeIf { log.lines.any { "broke" in it } } }
+          listening.webSocket(path(machine.id, "/live")) { assertTrue(CameraState.REFUSED !in statesUntil(CameraState.BUSY)) }
+        }
+      }
+    }
+  }
+
+  @Test
+  fun `a code that only seemed to be refused is tried again once the status shows that it is fine`() {
+    FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
+      FakeFrameCamera().use { camera ->
+        camera.isTaken = true
+        val network = FakeNetwork()
+        withServer(secrets = key, printers = network, watch = QUICK, cameras = camera.source(), cameraTiming = HURRIED) {
+          val machine = machine()
+          graph.machines.startWatching()
+          eventually { graph.machines.status(machine.id)?.problem }
+          listening.webSocket(path(machine.id, "/live")) {
+            until(CameraState.REFUSED)
+            delay(300.milliseconds)
+            assertEquals(1, camera.signIns.size, "it is not sent again on a guess")
+            camera.isTaken = false
+            network.move(printer, HOST)
+            until(CameraState.LIVE)
+          }
+        }
+      }
+    }
+  }
+
   @Test
   fun `a code the status was refused with is not tried on the camera`() {
     FakePrinter(onRequest = listOf(FULL_REPORT)).use { printer ->
