@@ -5905,6 +5905,9 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/CameraMessageState"
+          },
+          {
+            "$ref": "#/components/schemas/CameraMessageVideo"
           }
         ]
       },
@@ -5922,6 +5925,32 @@
         "required": [
           "type",
           "camera"
+        ]
+      },
+      "CameraMessageVideo": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "video"
+          },
+          "codec": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "type",
+          "codec",
+          "width",
+          "height"
         ]
       },
       "CameraState": {

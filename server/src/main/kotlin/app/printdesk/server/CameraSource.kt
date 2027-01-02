@@ -43,6 +43,15 @@ sealed interface CameraPart {
 
   /** A whole picture, as JPEG. */
   class Picture(override val bytes: ByteArray) : CameraPart
+
+  /** What a player needs before any [VideoPicture]. It comes again when the video changes. */
+  class VideoStart(override val bytes: ByteArray, val codec: String, val width: Int, val height: Int) : CameraPart
+
+  /** One picture of a video, which most often builds on those before it. */
+  class VideoPicture(override val bytes: ByteArray, val isKey: Boolean, private val sample: ByteArray, private val duration: Int) : CameraPart {
+    /** A file that shows this picture and nothing else, which has to be a key one. */
+    fun alone(start: VideoStart): ByteArray = start.bytes + Mp4.fragment(1, 0, duration, sample, true)
+  }
 }
 
 /** Why a camera shows nothing. [message] is plain enough to show, and holds no address, serial or access code. */
@@ -74,12 +83,13 @@ class PrinterCameras(
   private val patience: CameraPatience = CameraPatience(),
   private val authorities: PrinterAuthorities = PrinterAuthorities.bundled,
   private val framesPort: Int = FRAMES_PORT,
+  private val videoPort: Int = VIDEO_PORT,
 ) : CameraSource {
   private val threads = Dispatchers.IO.limitedParallelism(MAX_CONNECTIONS, "cameras")
 
   override suspend fun watch(target: PrinterTarget, kind: CameraKind, seen: (CameraPart) -> Unit): CameraProblem = when (kind) {
     CameraKind.FRAMES -> CameraConnection(target.at(framesPort), authorities, patience).run(threads) { it.pictures(seen) }
-    CameraKind.VIDEO -> CameraProblem(CameraProblem.Kind.NOT_SUPPORTED, "This model sends video, which this version of Printdesk cannot show yet.")
+    CameraKind.VIDEO -> CameraConnection(target.at(videoPort), authorities, patience).run(threads) { it.video(seen) }
   }
 
   private fun PrinterTarget.at(port: Int) = PrinterTarget(host, serial, accessCode, port, pinnedSha256)

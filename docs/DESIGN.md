@@ -1960,8 +1960,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     intended. This settles D103's "not printed yet".
 - **D121. A machine's camera can be watched through the server** (2027-01-02).
   The owner asked for real video where a printer has it, and for the pictures
-  the others send. This is the first half: the relay, the pictures, and where
-  the apps show them.
+  the others send.
   - **Apps never talk to a printer.** The server connects to the camera and
     passes on what it gets. There is one connection for each machine however
     many watch, it exists only while someone does and five seconds longer, and
@@ -1971,8 +1970,10 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     on port 6000, about one a second, after a sign-in of 80 bytes. The format is
     from OpenBambuAPI's `video.md`; how printers behave is from it, ha-bambulab
     and Bambuddy. No code was taken from them, and nothing of Bambu Lab's own
-    network plugin was used. The other models send video over RTSP on port 322,
-    which comes next.
+    network plugin was used. The other models send H.264 over RTSP on port 322,
+    within TLS. The server also reads from the status whether that is switched on
+    (`ipcam.rtsp_url`), and does not connect while it says no, unless a person
+    asks.
   - **The same certificate as for the status.** The camera's port must show what
     the machine was added with (D101), before the access code is sent. Whether
     real printers use one certificate for both is to be seen; if not, the camera
@@ -1984,8 +1985,26 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     again every half minute, and otherwise the code is taken to be refused and
     waits for a person. Where the status itself was refused, the camera is not
     tried at all.
+  - **Video is passed on as it is, never decoded or encoded.** The server takes
+    the H.264 out of RTP and puts each picture in a piece of fragmented MP4, which
+    browsers play through Media Source Extensions, and the iPhone through its own
+    kind of that. This costs the server next to nothing. Times go by when pictures
+    arrive, as a P2S's clock is reported to stand still and to jump. Who joins
+    begins with the last picture that stands on its own.
+  - **No other program for it.** The RTSP client and the MP4 writer are about 600
+    lines of the server's own. FFmpeg or MediaMTX would do it too, but would be one
+    more program in the image to start, watch and update, and would not check the
+    printer's certificate as the server does.
+  - **WebRTC and HLS were the other ways to browsers.** WebRTC is a little faster,
+    but needs UDP ports, a stack of its own and more from a proxy. HLS is seconds
+    behind, and its pieces are at addresses that can be cached and passed on.
+  - **The desktop app plays the same video** with the Mac's own decoder,
+    `VideoToolbox`, called as notifications are (D110). It uses the graphics chip
+    and adds nothing to the app, where FFmpeg's libraries would add some 20 MB and
+    their licence. A desktop app for another system needs a decoder of its own.
+  - **H.264 only.** Another kind of video is said to be not supported, and which.
   - **Delivery is a WebSocket**, `/machines/{id}/camera/live`, with the pictures
-    as binary frames and the state between them as JSON. It has the sign-in and
+    or the video as binary frames and the state between them as JSON. It has the sign-in and
     the origin check of the live connection (D108), an address that is of no use
     without them, and nothing a cache or a browser's history could keep. It is
     apart from the live connection, so that pictures never hold up news. A
@@ -2005,7 +2024,8 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - **Limits.** 8 people for a machine, 6 cameras at once, 4 MB for a picture,
     20 seconds without one before a connection is given up, an hour before a
     live view asks whether someone is still there. A slow viewer is given the
-    newest picture and nothing waits for it, so memory does not grow. Cameras
+    newest picture, or of video at most 8 MB and then the next picture that stands
+    on its own. Nothing waits for it. Cameras
     have threads of their own, so a stuck one cannot hold up a status, a slice
     or a file being sent.
   - Only simulated cameras have been watched. `docs/CAMERAS.md` has what to

@@ -13,8 +13,9 @@ export default defineConfig({
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: `http://localhost:${port}`,
-    // Locally, use the Chrome that is already installed instead of downloading a browser.
-    channel: process.env.CI ? undefined : "chrome",
+    // The Chrome that is installed, here and on CI's machines. Playwright's own Chromium cannot play H.264,
+    // which cameras send (D121).
+    channel: "chrome",
     trace: "retain-on-failure",
   },
   // The second server signs people in through a stand-in provider, for the live connection's tests.

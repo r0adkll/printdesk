@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Query, QueryClient } from "@tanstack/react-query";
 import { ApiFailure, api } from "@/lib/api";
+import { rereadWhere } from "@/lib/fresh";
 import type { Me } from "@/lib/api";
 import type { components } from "@/lib/api.gen";
 
@@ -25,44 +26,37 @@ const LONGEST_WAIT_MS = 60_000;
 /** A tab hidden for longer than this stops trying to connect until it is looked at. */
 const LONG_HIDDEN_MS = 5 * 60_000;
 
-/** Has the queries that pass [which] read again. */
-async function reread(client: QueryClient, which: (query: Query) => boolean) {
-  // A first reading still on its way may be from before the change, and would otherwise be taken as the answer.
-  await client.cancelQueries({ predicate: (query) => query.state.data === undefined && which(query) });
-  await client.invalidateQueries({ predicate: which });
-}
-
 const under = (...prefix: string[]) => (query: Query) => prefix.every((part, at) => query.queryKey[at] === part);
 const startingWith = (words: string[]) => (query: Query) => words.includes(query.queryKey[0] as string);
 
 function apply(client: QueryClient, message: LiveMessage) {
   switch (message.type) {
     case "hello":
-      void reread(client, startingWith(LIVE_KEYS));
+      void rereadWhere(client, startingWith(LIVE_KEYS));
       break;
     case "machineStatus":
       // A reading still on its way does not lay an older status over this one: see the query in Machines.
       client.setQueryData(["machine-status", message.status.machineId], message.status);
       break;
     case "jobChanged":
-      void reread(client, (query) => under("jobs", "list")(query) || under("jobs", "detail", message.jobId)(query));
+      void rereadWhere(client, (query) => under("jobs", "list")(query) || under("jobs", "detail", message.jobId)(query));
       break;
     case "projectsChanged":
       // A deleted project takes its jobs along without a word about each.
-      void reread(client, (query) => under("jobs")(query) ||
+      void rereadWhere(client, (query) => under("jobs")(query) ||
         // While an order is being saved the list on show is ahead of the server's.
         (under("projects")(query) && !client.isMutating({ mutationKey: ["project-order"] })));
       break;
     case "projectChanged":
-      void reread(client, under("project", message.projectId));
+      void rereadWhere(client, under("project", message.projectId));
       break;
     case "machinesChanged":
       // A status nothing shows is forgotten, as its machine may be gone.
       client.removeQueries({ predicate: (query) => under("machine-status")(query) && query.getObserversCount() === 0 });
-      void reread(client, startingWith(["machines", "machine-status", "lan-sending", "camera", "camera-still", "jobs"]));
+      void rereadWhere(client, startingWith(["machines", "machine-status", "lan-sending", "camera", "camera-still", "jobs"]));
       break;
     case "settingsChanged":
-      void reread(client, startingWith(SETTINGS_KEYS));
+      void rereadWhere(client, startingWith(SETTINGS_KEYS));
       break;
     // Notifications are the desktop app's to show, and a type not known here is passed over.
   }

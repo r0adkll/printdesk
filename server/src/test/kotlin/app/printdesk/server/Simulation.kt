@@ -15,7 +15,7 @@ import java.net.ServerSocket
 import kotlinx.coroutines.runBlocking
 
 /** A machine of the simulation: a made-up address, a printer that says how it is, and a camera. */
-private class SimulatedMachine(val name: String, val printerId: String, number: Int, report: String, val camera: FakeFrameCamera?, val cameraOn: Boolean) {
+private class SimulatedMachine(val name: String, val printerId: String, number: Int, report: String, val cameraOn: Boolean, val frames: FakeFrameCamera? = null, val video: FakeVideoCamera? = null) {
   val host = "192.0.2.${10 + number}"
   val serial = "01P00A00000000$number"
   val printer = FakePrinter(serial, onRequest = listOf(report))
@@ -37,8 +37,10 @@ fun main() {
     private fun PrinterTarget.here() = PrinterTarget("127.0.0.1", serial, accessCode, machines.single { it.host == host }.printer.port, pinnedSha256, acceptedSha256)
   }
   val cameras = object : CameraSource {
-    override suspend fun watch(target: PrinterTarget, kind: CameraKind, seen: (CameraPart) -> Unit) =
-      HereOnly(PrinterCameras(authorities = TestCertificates.authorities, framesPort = machines.single { it.host == target.host }.camera?.port ?: closedPort())).watch(target, kind, seen)
+    override suspend fun watch(target: PrinterTarget, kind: CameraKind, seen: (CameraPart) -> Unit): CameraProblem {
+      val machine = machines.single { it.host == target.host }
+      return HereOnly(PrinterCameras(authorities = TestCertificates.authorities, framesPort = machine.frames?.port ?: closedPort(), videoPort = machine.video?.port ?: closedPort())).watch(target, kind, seen)
+    }
   }
   val graph = ServerGraph(config, printerStatus = printers, printerFiles = NoPrinterFiles, cameraSource = cameras, cameraTiming = CameraTiming(retryBusy = kotlin.time.Duration.parse("2s")))
   Runtime.getRuntime().addShutdownHook(Thread(graph::close))
@@ -51,10 +53,12 @@ fun main() {
     val printing = FULL_REPORT.replace("\"Pocket Case\"", "\"Pocket Case ${job.prints.first().code}\"")
     val idle = FULL_REPORT.replace("\"RUNNING\"", "\"IDLE\"").replace("\"Pocket Case\"", "\"\"")
 
-    machines += SimulatedMachine("Heron", p1s.id, 1, printing, FakeFrameCamera("01P00A000000001", every = 250), cameraOn = false)
-    machines += SimulatedMachine("Wren", p1s.id, 2, idle, FakeFrameCamera("01P00A000000002", every = 250).also { it.isTaken = true }, cameraOn = true)
-    machines += SimulatedMachine("Finch", p1s.id, 3, idle, camera = null, cameraOn = true)
-    machines += SimulatedMachine("Robin", p2s.id, 4, idle, camera = null, cameraOn = false)
+    machines += SimulatedMachine("Heron", p1s.id, 1, printing, cameraOn = false, FakeFrameCamera("01P00A000000001", every = 250))
+    machines += SimulatedMachine("Wren", p1s.id, 2, idle, cameraOn = true, FakeFrameCamera("01P00A000000002", every = 250).also { it.isTaken = true })
+    machines += SimulatedMachine("Finch", p1s.id, 3, idle, cameraOn = true)
+    // As an X1 is said to do, it ends each connection after a while.
+    machines += SimulatedMachine("Robin", p2s.id, 4, idle, cameraOn = false, video = FakeVideoCamera("01P00A000000004").also { it.endsAfter = 20 * DrawnVideo.PER_SECOND })
+    machines += SimulatedMachine("Plover", p2s.id, 5, idle.withLiveviewOff(), cameraOn = true)
     for (each in machines) {
       val saved = graph.machines.save(null, SaveMachine(each.name, each.printerId, each.host, each.serial, TEST_CODE))!!
       if (each.cameraOn) graph.cameras.switch(saved.id, true)
