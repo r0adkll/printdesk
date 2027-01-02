@@ -6,16 +6,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Check, CircleDashed, TriangleAlert, X } from "lucide-react";
 import { api } from "@/lib/api";
-import type { FilamentTray, JobPrint, LanSending, Machine, PlannedFilament, PrintJob, SendOverLan, TrayOption } from "@/lib/api";
+import type { JobPrint, LanSending, Machine, PrintJob, SendOverLan, TrayOption } from "@/lib/api";
+import { Button, Notice } from "@/components/ui";
 import { keep, reread } from "@/lib/fresh";
-import { Button, Notice, Swatch } from "@/components/ui";
 import { StandPill } from "@/components/machineCards";
+import { chosenOf, nameOf, same, TrayMatching } from "@/components/trayMatching";
 import { grams, partsLine, plateWords } from "@/lib/jobs";
 import { useLive } from "@/lib/live";
 import { problemWords, standOf, useMachineStatuses } from "@/lib/machines";
 import { duration, timeOf } from "@/lib/times";
 
-export function Panel({ title, onClose, children, buttons, wide }: { title: string; onClose: () => void; children: ReactNode; buttons: ReactNode; wide?: boolean }) {
+export function Panel({ title, onClose, children, buttons, foot, wide }: { title: string; onClose: () => void; children: ReactNode; buttons: ReactNode; foot?: ReactNode; wide?: boolean | "some" }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };
     document.addEventListener("keydown", onKey);
@@ -24,13 +25,14 @@ export function Panel({ title, onClose, children, buttons, wide }: { title: stri
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/50" />
-      <div role="dialog" aria-modal aria-label={title} className={clsx("fixed inset-x-0 top-6 z-50 mx-auto flex max-h-[calc(100dvh-3rem)] flex-col rounded-2xl border border-border bg-bg shadow-2xl sm:top-12 sm:max-h-[calc(100dvh-6rem)]", wide ? "w-[min(960px,94vw)]" : "w-[min(620px,94vw)]")}>
+      <div role="dialog" aria-modal aria-label={title} className={clsx("fixed inset-x-0 top-6 z-50 mx-auto flex max-h-[calc(100dvh-3rem)] flex-col rounded-2xl border border-border bg-bg shadow-2xl sm:top-12 sm:max-h-[calc(100dvh-6rem)]", wide === "some" ? "w-[min(840px,94vw)]" : wide ? "w-[min(960px,94vw)]" : "w-[min(620px,94vw)]")}>
         <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
           <h2 className="min-w-0 flex-1 font-display font-semibold">{title}</h2>
           <button type="button" autoFocus onClick={onClose} aria-label="Close" className="rounded-md border border-border p-1 text-muted hover:text-fg"><X className="size-4" /></button>
         </div>
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-4 text-sm">{children}</div>
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">{buttons}</div>
+        {/* What has to be seen before pressing a button does not scroll away. */}
+        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-3 border-t border-border px-5 py-3">{foot && <div className="w-full text-sm">{foot}</div>}{buttons}</div>
       </div>
     </>
   );
@@ -148,59 +150,7 @@ export function SendingNote({ print }: { print: JobPrint }) {
   );
 }
 
-type Picked = Record<number, FilamentTray>;
-const same = (option: TrayOption, tray: PlannedFilament["tray"]) => !!tray && option.tray.unit === tray.unit && option.tray.position === tray.position;
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const holds = (option: TrayOption) => (option.isEmpty ? "Empty" : option.material ?? "Not known what it holds");
-
-function TrayLine({ option }: { option: TrayOption }) {
-  return (
-    <>
-      {option.isEmpty ? <span aria-hidden className="size-4 shrink-0 rounded-full border border-dashed border-subtle" /> : <Swatch colour={option.colorHex} />}
-      <span className="font-medium whitespace-nowrap">{capital(option.name)}</span>
-      <span className="min-w-0 truncate text-muted">{holds(option)}</span>
-    </>
-  );
-}
-
-/** A filament, and the tray it is taken from. The trays are listed when there is one to choose, or someone wants another. */
-function Needed({ job, filament, disabled, onPick }: { job: PrintJob; filament: PlannedFilament; disabled: boolean; onPick: (tray: TrayOption["tray"]) => void }) {
-  const [changing, setChanging] = useState(false);
-  // The sliced file knows a shade only by its number. The job has the name.
-  const name = job.slots.find((slot) => slot.hex.toLowerCase() === filament.colorHex.toLowerCase())?.colorName ?? filament.colorHex;
-  const chosen = filament.options.find((option) => same(option, filament.tray));
-  const open = changing || !chosen;
-  return (
-    <li aria-label={name} className="flex flex-col gap-2 rounded-lg border border-border px-3 py-2.5">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <span className="flex min-w-0 flex-1 basis-48 items-center gap-2"><Swatch colour={filament.colorHex} /><span>{name}</span><span className="truncate text-muted">{filament.materialType} · filament {filament.number}</span></span>
-        {chosen && (
-          <span className="flex min-w-0 flex-1 basis-48 items-center gap-2">
-            <span className="text-muted">from</span><TrayLine option={chosen} />
-            <Button className="ml-auto h-7 px-2.5" disabled={disabled} aria-expanded={open} aria-label={`Change the tray for ${name}`} onClick={() => setChanging(!changing)}>Change</Button>
-          </span>
-        )}
-        {!chosen && <span className="text-warn">{filament.options.length === 0 ? "No trays known" : "Choose a tray"}</span>}
-      </div>
-      {chosen?.warning && <p className="text-warn">{chosen.warning}</p>}
-      {open && filament.options.length > 0 && (
-        <fieldset disabled={disabled} className="grid gap-1.5 sm:grid-cols-2">
-          <legend className="sr-only">Tray for {name}</legend>
-          {filament.options.map((option) => (
-            <label
-              key={option.name}
-              className={clsx("flex min-w-0 items-center gap-2 rounded-md border px-2.5 py-1.5 has-focus-visible:outline-2 has-focus-visible:outline-accent", same(option, filament.tray) ? "border-accent/60 bg-accent/10" : "border-border", option.canUse ? "cursor-pointer hover:bg-hover" : "opacity-45")}
-            >
-              <input type="radio" name={`tray-${filament.number}`} disabled={!option.canUse} checked={same(option, filament.tray)} onChange={() => { setChanging(false); onPick(option.tray); }} className="sr-only" />
-              <TrayLine option={option} />
-              {option.warning && option.material && <span className="ml-auto text-xs whitespace-nowrap text-warn">another color</span>}
-            </label>
-          ))}
-        </fieldset>
-      )}
-    </li>
-  );
-}
+type Picked = Record<number, TrayOption["tray"]>;
 
 /**
  * The check before the server sends a print: what the server would do, with a tray for each filament
@@ -217,7 +167,9 @@ export function ServerSendDialog({ job, print, name, asking, refusal, onSend, on
   const [levelBed, setLevelBed] = useState(true);
   const [timelapse, setTimelapse] = useState(false);
   const [clear, setClear] = useState(false);
-  const trays = Object.values(picked);
+  // Said when a tray someone picked went away under their hands.
+  const [lost, setLost] = useState<string | null>(null);
+  const trays = Object.entries(picked).map(([filament, tray]) => ({ filament: Number(filament), ...tray }));
   // Asked again when what is loaded or what the machine is doing changes, and not for its temperatures.
   const seen = JSON.stringify([status.data?.problem?.kind, state?.activity, state?.amsUnits.map((unit) => unit.trays), state?.externalSpools]);
   const check = useQuery({
@@ -226,14 +178,25 @@ export function ServerSendDialog({ job, print, name, asking, refusal, onSend, on
     placeholderData: (before) => before, gcTime: 0, staleTime: 0, retry: false,
   });
   const plan = check.error ? undefined : check.data;
+  // Only an answer about what is picked now says that one of those is gone. With no trays at all the machine is only away for now.
+  const answered = check.isPlaceholderData ? undefined : plan;
+  useEffect(() => {
+    const gone = answered?.filaments.filter((each) => picked[each.number] && each.options.length > 0 && !each.options.some((option) => option.canUse && same(option.tray, picked[each.number]))) ?? [];
+    if (!gone.length) return;
+    setLost(gone.map((each) => `${each.options.find((option) => same(option.tray, picked[each.number]))?.reason ?? "The tray you chose is gone."} ${nameOf(each)} was matched automatically again.`).join(" "));
+    setPicked(Object.fromEntries(Object.entries(picked).filter(([number]) => !gone.some((each) => each.number === Number(number)))));
+  }, [answered, picked]);
   const ready = !!plan?.canSend && !check.isPlaceholderData && clear && !asking;
   const option = (label: string, on: boolean, set: (on: boolean) => void) => (
     <label className="flex items-start gap-2.5"><input type="checkbox" checked={on} disabled={asking} onChange={(e) => set(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-accent" />{label}</label>
   );
-  const shownWarnings = plan?.warnings.filter((said) => !plan.filaments.some((filament) => filament.options.find((each) => same(each, filament.tray))?.warning === said)) ?? [];
+  // Those about one filament are said with it.
+  const problems = plan?.problems.filter((said) => !plan.filaments.some((filament) => filament.problem === said)) ?? [];
+  const shownWarnings = plan?.warnings.filter((said) => !plan.filaments.some((filament) => chosenOf(filament)?.warning === said)) ?? [];
   return (
     <Panel
-      title={`Before you send ${name}`} onClose={onClose}
+      title={`Before you send ${name}`} onClose={onClose} wide="some"
+      foot={option(`The plate on ${machine} is clear. Printing starts as soon as the file is there.`, clear, setClear)}
       buttons={(
         <>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
@@ -253,24 +216,19 @@ export function ServerSendDialog({ job, print, name, asking, refusal, onSend, on
       {/* Most often the plan says the same by now. */}
       {refusal && refusal !== plan?.problems.join(" ") && <Notice tone="danger">{refusal}</Notice>}
       {check.error && <Notice tone="danger">The server could not check this print: {check.error.message}</Notice>}
-      {plan && plan.problems.length > 0 && <Notice tone="warn">{plan.problems.map((problem) => <p key={problem}>{problem}</p>)}</Notice>}
+      {problems.length > 0 && <Notice tone="warn">{problems.map((problem) => <p key={problem}>{problem}</p>)}</Notice>}
+      {shownWarnings.map((warning) => <p key={warning} className="text-warn">{warning}</p>)}
       {check.isPending && <p className="text-muted">Asking the server which trays it would use…</p>}
       {plan && plan.filaments.length > 0 && (
-        <ul aria-label="Filaments and their trays" className="flex flex-col gap-2">
-          {plan.filaments.map((filament) => (
-            <Needed
-              key={filament.number} job={job} filament={filament} disabled={asking}
-              onPick={(tray) => setPicked({ ...picked, [filament.number]: { filament: filament.number, ...tray } })}
-            />
-          ))}
-        </ul>
+        <TrayMatching
+          plan={plan} machine={machine} byHand={Object.keys(picked).map(Number)} lost={lost} disabled={asking}
+          onPick={(trays) => { setLost(null); setPicked({ ...picked, ...trays }); }} onReset={() => { setLost(null); setPicked({}); }}
+        />
       )}
-      {shownWarnings.map((warning) => <p key={warning} className="text-warn">{warning}</p>)}
       <div className="flex flex-col gap-2">
         {option("Level the bed first", levelBed, setLevelBed)}
         {option("Record a timelapse", timelapse, setTimelapse)}
       </div>
-      <div className="border-t border-border pt-4">{option(`The plate on ${machine} is clear. Printing starts as soon as the file is there.`, clear, setClear)}</div>
     </Panel>
   );
 }

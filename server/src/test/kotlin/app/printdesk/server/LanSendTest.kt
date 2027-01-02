@@ -13,6 +13,7 @@ import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintSlice
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.ReportSlice
+import app.printdesk.model.SaveColor
 import app.printdesk.model.SavePrintMachine
 import app.printdesk.model.SavePrintStatus
 import app.printdesk.model.SavePrinter
@@ -210,7 +211,17 @@ class LanSendTest {
     assertEquals(listOf(2 to "A1"), plan.filaments.map { it.number to it.trayName })
     assertEquals(slicedFile().size.toLong(), plan.sizeBytes)
     assertEquals(listOf("A1" to true, "A2" to false), plan.filaments.single().options.map { it.name to it.canUse }.take(2))
+    // What a picture of it takes, with what the job calls its colors.
+    assertEquals(12.5, plan.filaments.single().grams)
+    val units = plan.loaded.associate { it.name to it.slots.map { slot -> slot.name } }
+    assertEquals(listOf("A1", "A2"), units.getValue("AMS 1").take(2))
+    assertEquals("A2 holds PETG, not PLA.", plan.filaments.single().options[1].reason)
+    assertEquals("Black", plan.filaments.single().colorName)
+    assertEquals(listOf("Black", null), plan.loaded.first().slots.take(2).map { it.colorName })
+    graph.options.saveColor(null, SaveColor("Chalk", "#FFFFFF"))
+    assertEquals("Chalk", job.check().loaded.first().slots[1].colorName)
     val other = job.check(SendOverLan(listOf(FilamentTray(2, 0, 1))))
+    assertEquals(other.problems, other.filaments.map { it.problem })
     assertEquals(listOf("Filament 2 (PLA #101010) is to come from A2, which holds PETG."), other.problems)
     assertEquals(listOf("A tray was chosen for filament 1, which the print does not use."), job.check(SendOverLan(listOf(FilamentTray(1, 0, 0)))).problems)
     printerSays { trays = listOf(SimulatedPrinter.tray(0, "PLA", "FF0000FF", "GFA00")) }

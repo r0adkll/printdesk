@@ -7192,6 +7192,12 @@
             "items": {
               "$ref": "#/components/schemas/PlannedFilament"
             }
+          },
+          "loaded": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoadedUnit"
+            }
           }
         },
         "required": [
@@ -7200,7 +7206,8 @@
           "warnings",
           "fileName",
           "sizeBytes",
-          "filaments"
+          "filaments",
+          "loaded"
         ]
       },
       "LanSendProgress": {
@@ -7483,6 +7490,100 @@
         },
         "required": [
           "type"
+        ]
+      },
+      "LoadedSlot": {
+        "type": "object",
+        "properties": {
+          "tray": {
+            "$ref": "#/components/schemas/TrayPlace"
+          },
+          "name": {
+            "type": "string"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorHex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remainingPercent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isEmpty": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tray",
+          "name",
+          "material",
+          "colorHex",
+          "colorName",
+          "remainingPercent",
+          "isEmpty"
+        ]
+      },
+      "LoadedUnit": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoadedSlot"
+            }
+          }
+        },
+        "required": [
+          "unit",
+          "name",
+          "slots"
         ]
       },
       "Machine": {
@@ -8017,6 +8118,39 @@
             "items": {
               "$ref": "#/components/schemas/TrayOption"
             }
+          },
+          "colorName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grams": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needsLoading": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -8025,7 +8159,11 @@
           "colorHex",
           "tray",
           "trayName",
-          "options"
+          "options",
+          "colorName",
+          "grams",
+          "problem",
+          "needsLoading"
         ]
       },
       "PlateCopies": {
@@ -10112,6 +10250,27 @@
                 "type": "null"
               }
             ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "swapWith": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -10121,7 +10280,9 @@
           "colorHex",
           "isEmpty",
           "canUse",
-          "warning"
+          "warning",
+          "reason",
+          "swapWith"
         ]
       },
       "TrayPlace": {

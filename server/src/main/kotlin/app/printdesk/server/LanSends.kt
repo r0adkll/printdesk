@@ -14,16 +14,15 @@ import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.status.LanReadiness
 import app.printdesk.status.LanSendPlan
 import app.printdesk.status.LanSending
-import app.printdesk.status.PlannedFilament
 import app.printdesk.status.PrinterActivity
 import app.printdesk.status.PrinterError
 import app.printdesk.status.SendOverLan
 import app.printdesk.status.TrayChoice
 import app.printdesk.status.TrayPlace
 import app.printdesk.status.chooseTrays
-import app.printdesk.status.label
+import app.printdesk.status.loadedUnits
 import app.printdesk.status.place
-import app.printdesk.status.trayOptions
+import app.printdesk.status.planFilaments
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -170,12 +169,19 @@ class LanSends(
     val places = choices.map { (it as? TrayChoice.Chosen)?.tray?.place }
     val trays = content?.let { MutableList<TrayPlace?>(it.filamentCount) { null } }.orEmpty().toMutableList()
     content?.used?.zip(places)?.forEach { (filament, place) -> trays[filament.number - 1] = place }
-    val filaments = content?.used.orEmpty().mapIndexed { at, filament ->
-      val place = places.getOrNull(at)
-      PlannedFilament(filament.number, filament.needs.materialType, filament.needs.colorHex, place, place?.label, link?.let { trayOptions(filament, content!!.used.size, it.last.state) }.orEmpty())
-    }
-    val plan = LanSendPlan(problems.isEmpty(), problems, warnings, remoteName(job, print), file?.length(), filaments)
+    val state = link?.last?.state
+    val nameOf = colorNames(job)
+    val plan = LanSendPlan(
+      problems.isEmpty(), problems, warnings, remoteName(job, print), file?.length(),
+      planFilaments(content?.used.orEmpty(), choices, state, nameOf), state?.let { loadedUnits(it, nameOf) }.orEmpty(),
+    )
     return Checked(plan, row, file, content, trays, link)
+  }
+
+  /** What a color is called: in the job, or failing that in the color list when it has one name there. */
+  private fun colorNames(job: PrintJob): (String) -> String? {
+    val listed by lazy { db.optionsQueries.colors().executeAsList().groupBy({ it.hex.uppercase() }, { it.name }) }
+    return { hex -> job.slots.firstOrNull { it.hex.equals(hex, ignoreCase = true) }?.colorName ?: listed[hex.uppercase()]?.distinct()?.singleOrNull() }
   }
 
   private fun byHand(request: SendOverLan, content: SendableFile, problems: MutableList<String>): Map<Int, TrayPlace> {

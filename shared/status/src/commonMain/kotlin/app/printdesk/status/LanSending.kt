@@ -62,6 +62,33 @@ data class LanSendPlan(
   val fileName: String,
   val sizeBytes: Long?,
   val filaments: List<PlannedFilament>,
+  /** What the machine has loaded, as it stands in it. Empty when it is not connected. */
+  val loaded: List<LoadedUnit> = emptyList(),
+)
+
+/** An AMS unit and its slots in order, or the external spools. */
+@Serializable
+data class LoadedUnit(
+  /** As in [Tray]: null for external spools. */
+  val unit: Int?,
+  /** Such as `AMS 1`. */
+  val name: String,
+  val slots: List<LoadedSlot>,
+)
+
+@Serializable
+data class LoadedSlot(
+  val tray: TrayPlace,
+  /** Such as `A1`. */
+  val name: String,
+  /** As in [TrayOption]. */
+  val material: String?,
+  val colorHex: String?,
+  /** What the job or the color list calls that very color, when one of them has it. */
+  val colorName: String?,
+  /** When the machine says how much is left. */
+  val remainingPercent: Int?,
+  val isEmpty: Boolean,
 )
 
 /** A filament the print uses, and the tray it would come from. */
@@ -76,6 +103,14 @@ data class PlannedFilament(
   val trayName: String?,
   /** Every tray the machine has, and what choosing it by hand would mean. */
   val options: List<TrayOption> = emptyList(),
+  /** What the job calls the color. The sliced file knows it only by its number. */
+  val colorName: String? = null,
+  /** How much the print takes of it, when the sliced file says. */
+  val grams: Double? = null,
+  /** Why it has no tray: the one of the plan's problems that is about it. */
+  val problem: String? = null,
+  /** No tray is left that it could come from, however the others are chosen. One has to be loaded for it. */
+  val needsLoading: Boolean = false,
 )
 
 /** A tray as a choice for one filament. */
@@ -88,8 +123,12 @@ data class TrayOption(
   val material: String?,
   val colorHex: String?,
   val isEmpty: Boolean,
-  /** False for an empty tray and for a plastic that is known to be another. */
+  /** False for an empty tray, for a plastic that is known to be another, and for a tray another filament of the print has. */
   val canUse: Boolean,
   /** What a person should know before choosing it. */
   val warning: String?,
+  /** Why it cannot be used, in a sentence. */
+  val reason: String? = null,
+  /** The filament that has this tray and could take this one's in exchange. To swap, both are chosen by hand. */
+  val swapWith: Int? = null,
 )

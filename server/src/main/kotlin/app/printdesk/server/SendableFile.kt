@@ -47,7 +47,7 @@ class SendableFile(
       val used = plate.elements("filament").map { filament ->
         val number = filament.attributes["id"]?.toIntOrNull()?.takeIf { it > 0 } ?: return null
         val needs = NeededFilament(filament.attributes["type"] ?: return null, filament.attributes["color"] ?: return null, filament.attributes["tray_info_idx"]?.ifBlank { null })
-        PrintFilament(number, needs)
+        PrintFilament(number, needs, filament.attributes["used_g"]?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 })
       }
       if (used.isEmpty() || used.distinctBy { it.number }.size != used.size) return null
       val listed = (settings["filament_colour"] as? JsonArray)?.size ?: 0
