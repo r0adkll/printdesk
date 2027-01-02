@@ -182,6 +182,13 @@ class Cameras(
     private var trouble: Pair<CameraState, String>? = null
     private var lastTried: Long? = null
     private var still: Still? = null
+    /** The way that worked, for a model that is not known. */
+    private var found: CameraKind? = null
+    private var videoStart: CameraPart.VideoStart? = null
+    /** The video since the last picture that stands on its own, for who joins in between. */
+    private val sinceKey = mutableListOf<CameraPart.VideoPicture>()
+    /** Set for the next try, when a person asks for it whatever the printer says. */
+    @Volatile private var insists = false
     /** What only a person can put right, until one asks to try again. */
     @Volatile private var stuck: CameraProblem? = null
     @Volatile private var stillFailed: TimeSource.Monotonic.ValueTimeMark? = null
@@ -199,7 +206,7 @@ class Cameras(
       row.sealed_code == other.sealed_code && row.printer_id == other.printer_id && kinds == kindsOf(other)
 
     fun camera(): Camera = synchronized(this@Cameras) {
-      Camera(row.id, enabled = true, kinds.singleOrNull(), state, message, needsOf(kinds), lastTried, still?.takenAt)
+      Camera(row.id, enabled = true, kinds.singleOrNull() ?: found, state, message, needsOf(kinds), lastTried, still?.takenAt)
     }
 
     /** True once it is among the viewers; false when it is one too many, which it has then been told. */
@@ -221,7 +228,14 @@ class Cameras(
         job = scope.launch { run() }
       }
       viewer.tell(camera())
-      if (state == CameraState.LIVE) still?.let { viewer.offer(CameraPart.Picture(it.bytes)) }
+      if (state == CameraState.LIVE) {
+        val start = videoStart
+        if (start == null) still?.let { viewer.offer(CameraPart.Picture(it.bytes)) }
+        else {
+          viewer.offer(start)
+          sinceKey.forEach(viewer::offer)
+        }
+      }
       return true
     }
 
@@ -241,12 +255,14 @@ class Cameras(
       viewers.clear()
       count.value = 0
       still = null
+      forgetVideo()
       return job.also { job = null; it?.cancel() }
     }
 
     suspend fun tryNow() {
       stuck = null
       stillFailed = null
+      insists = true
       val before = outcomes.value
       whileWatching {
         if (camera().state == CameraState.LIVE) return@whileWatching
@@ -310,7 +326,8 @@ class Cameras(
       var failures = 0
       while (true) {
         hurry.tryReceive()
-        val before = stuck ?: reasonNotToTry()
+        val before = stuck ?: reasonNotToTry(insists)
+        insists = false
         val started = TimeSource.Monotonic.markNow()
         var hasShown = false
         val problem = before ?: connect { part ->
@@ -332,13 +349,15 @@ class Cameras(
         settle(CameraState.CONNECTING, CONNECTING, isOutcome = false)
         synchronized(this@Cameras) { lastTried = clock() }
         try {
-          source.watch(PrinterTarget(row.host, row.serial, code, pinnedSha256 = row.fingerprint), kinds.last(), seen)
+          watchEitherWay(PrinterTarget(row.host, row.serial, code, pinnedSha256 = row.fingerprint), seen)
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
           // The type alone, as a message can hold anything.
           log.error("the camera of machine '{}' went wrong: {}", row.name, e.javaClass.name)
           CameraProblem(CameraProblem.Kind.DROPPED, "The camera could not be shown, for a reason the server did not expect.")
+        } finally {
+          synchronized(this@Cameras) { forgetVideo() }
         }
       }
       if (problem.kind != CameraProblem.Kind.TURNED_AWAY) return problem
@@ -352,25 +371,63 @@ class Cameras(
       )
     }
 
+    /** Goes on to the next way only where the first is not there at all, before the access code is sent. */
+    private suspend fun watchEitherWay(target: PrinterTarget, seen: (CameraPart) -> Unit): CameraProblem {
+      val ways = found?.let(::listOf) ?: kinds
+      for (kind in ways) {
+        val problem = source.watch(target, kind) { part ->
+          if (found != kind) synchronized(this@Cameras) { found = kind }
+          seen(part)
+        }
+        if (problem.kind != CameraProblem.Kind.UNREACHABLE) return problem
+        if (ways.size == 1) return if (kind != CameraKind.VIDEO) problem else CameraProblem(problem.kind, problem.message + " LAN Mode Liveview may also be off on the printer.")
+      }
+      return CameraProblem(CameraProblem.Kind.UNREACHABLE, "The printer offers its camera neither on port ${PrinterCameras.VIDEO_PORT} nor on ${PrinterCameras.FRAMES_PORT}.")
+    }
+
     /** What the machine's status says already, so that the camera need not be asked. */
-    private fun reasonNotToTry(): CameraProblem? = when (watch.problem(row.id)?.kind) {
+    private fun reasonNotToTry(insists: Boolean): CameraProblem? = when (watch.problem(row.id)?.kind) {
       StatusProblem.Kind.NOT_AUTHORIZED, StatusProblem.Kind.CODE_NEEDED ->
         CameraProblem(CameraProblem.Kind.REFUSED, "The printer does not take the access code Printdesk has, so the camera was not tried. Enter it again under Setup.")
       StatusProblem.Kind.WRONG_PRINTER, StatusProblem.Kind.CERTIFICATE_CHANGED ->
         CameraProblem(CameraProblem.Kind.NOT_TRUSTED, "Another device than the printer that was added answers at its address, so the camera was not tried.")
-      else -> null
+      else -> if (insists || kinds != listOf(CameraKind.VIDEO) || watch.control(row.id)?.offersVideo != false) null
+      else CameraProblem(CameraProblem.Kind.OFF_ON_PRINTER, "The printer says that its LAN Mode Liveview is off. Switch it on under Settings on the printer's screen.")
     }
 
     private fun show(part: CameraPart) {
       synchronized(this@Cameras) {
         // Of a connection that is on its way out.
         if (relays[row.id] !== this) return
-        still = Still(part.bytes, "image/jpeg", clock())
-        if (state != CameraState.LIVE) settle(CameraState.LIVE, LIVE_FRAMES, isOutcome = true)
+        when (part) {
+          is CameraPart.Picture -> still = Still(part.bytes, "image/jpeg", clock())
+          is CameraPart.VideoStart -> {
+            videoStart = part
+            sinceKey.clear()
+          }
+          is CameraPart.VideoPicture -> keep(part)
+        }
+        if (part !is CameraPart.VideoStart && state != CameraState.LIVE) settle(CameraState.LIVE, if (part is CameraPart.Picture) LIVE_FRAMES else LIVE_VIDEO, isOutcome = true)
         viewers.forEach { it.offer(part) }
       }
+      if (part is CameraPart.VideoStart || part is CameraPart.VideoPicture && !part.isKey) return
       stillFailed = null
       stills.update { it + 1 }
+    }
+
+    private fun keep(picture: CameraPart.VideoPicture) {
+      if (picture.isKey) {
+        sinceKey.clear()
+        videoStart?.let { still = Still(picture.alone(it), "video/mp4", clock()) }
+      } else if (sinceKey.isEmpty()) return
+      sinceKey += picture
+      // Who joins then waits for the next one that stands on its own.
+      if (sinceKey.sumOf { it.bytes.size } > MAX_WAITING) sinceKey.clear()
+    }
+
+    private fun forgetVideo() {
+      videoStart = null
+      sinceKey.clear()
     }
 
     private fun settle(state: CameraState, message: String, isOutcome: Boolean) {
@@ -400,11 +457,15 @@ class Cameras(
 
   /**
    * Someone watching. What they are to be told waits here, and never grows: a slow one misses
-   * pictures, and gets the newest.
+   * pictures, and gets the newest. Of a video it gets every picture, or after a gap goes on with
+   * the next that stands on its own.
    */
   internal class Viewer(val tokenId: String?, val isPerson: Boolean = true) {
     private var camera: Camera? = null
-    private var part: CameraPart? = null
+    private val parts = ArrayDeque<CameraPart>()
+    private var waiting = 0
+    private var start: CameraPart.VideoStart? = null
+    private var needsKey = true
     private var isOver = false
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -423,15 +484,45 @@ class Cameras(
     @Synchronized
     fun offer(part: CameraPart) {
       if (isOver) return
-      this.part = part
+      when (part) {
+        is CameraPart.Picture -> drop()
+        is CameraPart.VideoStart -> {
+          drop()
+          start = part
+          needsKey = true
+          return
+        }
+        is CameraPart.VideoPicture -> {
+          if (!needsKey && waiting + part.bytes.size > MAX_WAITING) {
+            drop()
+            needsKey = true
+          }
+          if (needsKey) {
+            if (!part.isKey) return
+            needsKey = false
+            add(start ?: return)
+          }
+        }
+      }
+      add(part)
       wake.trySend(Unit)
+    }
+
+    private fun add(part: CameraPart) {
+      parts += part
+      waiting += part.bytes.size
+    }
+
+    private fun drop() {
+      parts.clear()
+      waiting = 0
     }
 
     /** Ends it, once [last] has been said. */
     @Synchronized
     fun end(last: Camera?) {
       if (last != null) tell(last)
-      part = null
+      drop()
       isOver = true
       wake.trySend(Unit)
     }
@@ -441,7 +532,7 @@ class Cameras(
       while (true) {
         synchronized(this) {
           camera?.let { camera = null; return Next.State(it) }
-          part?.let { part = null; return Next.Part(it) }
+          parts.removeFirstOrNull()?.let { waiting -= it.bytes.size; return Next.Part(it) }
           if (isOver) return null
         }
         wake.receive()
@@ -454,6 +545,10 @@ class Cameras(
     const val CONNECTING = "Connecting to the camera…"
     const val LIVE_FRAMES = "Slow feed: this model sends about one picture a second."
 
+    const val LIVE_VIDEO = "Live video."
+
+    /** Of video, in bytes: half a minute of what a printer's camera is likely to send. */
+    const val MAX_WAITING = 8 * 1024 * 1024
     const val MAX_DOUBLINGS = 10
     val RUNNING = setOf(CameraState.LIVE, CameraState.CONNECTING)
     val SLOW = setOf(

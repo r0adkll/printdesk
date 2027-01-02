@@ -327,6 +327,11 @@ private class ClientHello(val versions: List<Int>, val namesServer: Boolean) {
   }
 }
 
+/** The same from a printer that gives its camera's video to nobody on the local network. */
+val LIVEVIEW_OFF_REPORT get() = FULL_REPORT.withLiveviewOff()
+
+fun String.withLiveviewOff() = replace(Regex(""""rtsp_url":"[^"]*""""), """"rtsp_url":"disable"""")
+
 /** Made up in the shape a P1-series printer sends first. */
 const val FULL_REPORT =
   """{"print":{"command":"push_status","gcode_state":"RUNNING","mc_percent":42,"mc_remaining_time":75,"layer_num":100,""" +

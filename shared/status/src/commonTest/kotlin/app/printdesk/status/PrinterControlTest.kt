@@ -39,6 +39,13 @@ class PrinterControlTest {
   }
 
   @Test
+  fun whetherTheCameraIsGivenToTheLocalNetworkIsRead() {
+    assertEquals(true, control(""""ipcam":{"rtsp_url":"rtsps://192.0.2.10:322/streaming/live/1"}""").offersVideo)
+    assertEquals(false, control(""""ipcam":{"rtsp_url":"disable"}""").offersVideo)
+    assertNull(control(""""ipcam":{"ipcam_dev":"1"}""").offersVideo)
+  }
+
+  @Test
   fun anAnswerToACommandIsKeptApartFromTheState() {
     merger.accept("""{"print":{"command":"project_file","sequence_id":"5","result":"FAIL","reason":"mqtt message verify failed"}}""", 0)
     assertEquals(CommandAnswer("project_file", "5", false, "mqtt message verify failed"), merger.answer)

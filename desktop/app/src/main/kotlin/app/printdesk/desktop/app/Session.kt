@@ -21,6 +21,7 @@ import app.printdesk.model.Material
 import app.printdesk.model.Project
 import app.printdesk.model.SlicerId
 import app.printdesk.live.CameraEvent
+import app.printdesk.live.CameraVideo
 import app.printdesk.live.LiveEvent
 import java.io.File
 import kotlin.coroutines.CoroutineContext
@@ -73,6 +74,8 @@ class Services(
   notifier: () -> Notifier? = { null },
   /** What a machine's camera shows, through the server, for as long as it is collected. */
   val cameraFor: (Connection, machineId: String) -> Flow<CameraEvent> = { _, _ -> emptyFlow() },
+  /** Null where this computer cannot decode a camera's video. */
+  val videoDecoder: (CameraVideo.Start) -> VideoDecoder? = MacVideoDecoder::create,
   settingsFile: File = File(workRoot, "settings.json"),
 ) {
   val computer: String by lazy(computerName)
