@@ -7,6 +7,8 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { api, signedIn, slicerFile, token } from "./support";
 
 test.describe.configure({ mode: "serial" });
+// A request still on its way through a stand-in when the browser closes would fail a test that had passed.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
 type Print = { status: string; id: string; code: string; printerId: string; machineId: string | null; machineName: string | null; plateName: string; copy: number };
 type Job = { id: string; code: string; name: string; prints: Print[] };
