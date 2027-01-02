@@ -1931,3 +1931,10 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     the job is set to, with what that depends on. `13.sqm` (schema 14) fills in
     older prints from the slices the server still has; of others it is not known.
     The desktop leaves the field out for a server that refuses it.
+  - **A plate the server cannot slice is news** (`SLICE_FAILED`), as nobody is
+    looking at it then. It comes once for a plate and printer, however many
+    copies waited for that slice, and again only if it fails again. It is on
+    until switched off behind the bell. A desktop's own failure raises none, and
+    neither does a restart, after which the plate is still waiting. The web app
+    shows no notifications of any kind, so not this one. Desktop apps from
+    before it pass over a kind they do not know; a test now holds that.

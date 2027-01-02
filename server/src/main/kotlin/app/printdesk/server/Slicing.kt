@@ -165,7 +165,7 @@ class Slicing(
     }
     try {
       // The other copies would only fail alike.
-      for (copy in printJobs.forServer().filter { it.isCopyOf(what) }) printJobs.failedHere(copy, why?.replaceFirstChar { it.uppercase() } ?: "It could not be sliced.", tooLight)
+      printJobs.failedHere(what, why?.replaceFirstChar { it.uppercase() } ?: "It could not be sliced.", tooLight)
     } catch (e: Exception) {
       // It is still waiting, and is tried again. Not at once, as whatever this is may take a while to pass.
       log.error("the failure of print {} could not be saved", what.printId, e)

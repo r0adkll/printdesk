@@ -7236,7 +7236,8 @@
         "enum": [
           "PRINT_FINISHED",
           "PRINT_NEEDS_ATTENTION",
-          "JOB_FINISHED"
+          "JOB_FINISHED",
+          "SLICE_FAILED"
         ]
       },
       "Nozzle": {

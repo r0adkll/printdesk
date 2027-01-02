@@ -227,8 +227,18 @@ class PrintJobs(
     change(what.jobId, what.printId) { print -> slice()?.let { print.sliced(what.printerId, it, SliceOn.SERVER) } }
   }
 
-  fun failedHere(what: ServerSlice, reason: String, tooLight: Boolean = false): PrintJob? =
-    unlessTaken { change(what.jobId, what.printId) { it.sliceFailed(what.printerId, reason, SliceOn.SERVER, tooLight) } }
+  /** Every copy that waits for the same slice fails with it, as one change, so that it is told of once. */
+  fun failedHere(what: ServerSlice, reason: String, tooLight: Boolean = false): PrintJob? {
+    val (before, after) = saving {
+      val before = get(what.jobId) ?: return@saving null
+      val failing = before.prints.filter { it.status == PrintStatus.SLICING && it.sliceOn == SliceOn.SERVER && it.plateId == what.plateId && it.printerId == what.printerId }
+      if (failing.isEmpty()) return@saving null
+      for (each in failing) changeUntold(before.id, each.id) { it.sliceFailed(what.printerId, reason, SliceOn.SERVER, tooLight) }
+      before to get(before.id)!!
+    } ?: return null
+    changed(before, after)
+    return after
+  }
 
   private fun unlessTaken(change: () -> PrintJob?): PrintJob? = try {
     change()

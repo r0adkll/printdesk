@@ -4130,8 +4130,16 @@ class AppTest {
     }
     // A job of one copy has no need to say which.
     assertEquals(listOf("n4" to "Case and lid on Left P1S: Stopped on the printer at 61%"), notifier.shown.drop(2).map { it.id to it.body })
+    // On for someone who switched another off before there was such news. About several copies, it names none.
+    hear(live) { say(LiveMessage.Notification("n5", NotificationKind.SLICE_FAILED, "job1", "Pocket Case · Black, Gold", "p1", null, "Case and lid", null, null, "Could not be sliced for P1S: It does not fit", 0)) }
+    assertEquals("Case and lid: Could not be sliced for P1S: It does not fit", notifier.shown.last().body)
+    press("Notifications")
+    onNodeWithText("The server could not slice a plate").performClick()
+    onNodeWithText("Close").performClick()
+    hear(live) { say(news("n6", NotificationKind.SLICE_FAILED, "Could not be sliced for P1S")) }
+    assertEquals("n5", notifier.shown.last().id)
     // The choice is there at the next launch.
-    assertEquals(setOf(NotificationKind.PRINT_FINISHED), services(server).notifications.off)
+    assertEquals(setOf(NotificationKind.PRINT_FINISHED, NotificationKind.SLICE_FAILED), services(server).notifications.off)
 
     notifier.press("job1")
     waitForIdle()

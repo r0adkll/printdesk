@@ -5,6 +5,9 @@ import app.printdesk.engine.SliceSource
 import app.printdesk.engine.SlicedJob
 import app.printdesk.engine.SlicerEngine
 import app.printdesk.engine.SlicerEngines
+import app.printdesk.live.LiveMessage
+import app.printdesk.live.NotificationKind
+import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
@@ -203,6 +206,43 @@ class SlicingTest {
     job.reslice().job()
     eventually { job.now().prints[0].takeIf { it.status == PrintStatus.READY } }
     assertEquals(PrintStatus.FAILED, job.now().prints[1].status)
+  }
+
+  @Test
+  fun `a plate the server could not slice is told of once, and a desktop's failure or a restart not at all`() = scene {
+    val listener = graph.live.join(null) {}
+    fun told() = generateSequence { listener.queue.tryReceive().getOrNull() }.map { LiveMessage.decode(it)!! }.toList().filterIsInstance<LiveMessage.Notification>()
+    suspend fun failed(copies: Int): Pair<PrintJob, LiveMessage.Notification> {
+      val job = create(copies).once(PrintStatus.FAILED)
+      return job to eventually { told().takeIf { it.isNotEmpty() } }.single()
+    }
+    engine.fail = "it does not fit"
+    val (two, both) = failed(copies = 2)
+    assertEquals(NotificationKind.SLICE_FAILED, both.kind)
+    assertEquals(listOf(two.id, "Case", null, null, null), listOf(both.jobId, both.plateName, both.printId, both.copy, both.machineName))
+    assertEquals("Could not be sliced for P1S: It does not fit", both.message)
+    val (one, its) = failed(copies = 1)
+    assertEquals(listOf(one.prints.single().id, 1), listOf(its.printId, its.copy))
+
+    // Asked again and failed again is another failure.
+    one.reslice()
+    assertEquals(NotificationKind.SLICE_FAILED, eventually { told().takeIf { it.isNotEmpty() } }.single().kind)
+
+    // Where a desktop slices, it says so itself.
+    val desk = create(on = SliceOn.DESKTOP)
+    graph.printJobs.reportSliceFailure(desk.id, desk.prints.single().id, ReportSliceFailure(p1s.id, "does not fit"))
+    one.set(PrintStatus.READY)
+    one.set(PrintStatus.FAILED)
+    assertEquals(emptyList(), told())
+
+    // What was being sliced as the server stopped waits for it, and has not failed.
+    engine.fail = null
+    engine.hold = CountDownLatch(1)
+    val waiting = create()
+    eventually { engine.folders.lastOrNull()?.takeIf { it.exists() } }
+    graph.slicing.stop()
+    assertEquals(PrintStatus.SLICING, waiting.now().status)
+    assertEquals(emptyList(), told())
   }
 
   @Test
