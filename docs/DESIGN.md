@@ -2088,3 +2088,40 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     What the printer is told of trays is now in the server's log.
   - The smoke test of the image slices two one-part objects in two colors, with each
     slicer.
+- **D124. Filaments are matched to trays on a drawing of the AMS** (2027-01-02).
+  Changes how D118's check shows the trays; D116's rules for choosing one stand.
+  The owner asked for what Bambu Studio and Bambu Connect have when sending.
+  Nothing of their artwork or code was used. The same in the web and desktop app.
+  - **A card for each filament**: its color, number, name, plastic and grams, and
+    below it the tray it comes from, with what that holds and how much is left.
+    The server proposes first, and the card says "Matched automatically" until a
+    person picks. "Reset to automatic" drops all that were picked.
+  - **The AMS is drawn once**, every unit with its slots in a row and the external
+    spool, with the number of each filament on the tray it comes from. Pressing a
+    card turns the drawing into the picker for that filament. If a filament has no
+    tray but could have one, that is open from the start. On a phone the picker is
+    a list with the same swatches.
+  - **What cannot be used is dimmed and says why in text**, not only on hover:
+    another plastic, empty, taken, or the external spool for several filaments.
+    Another color can be picked, and both colors are then shown side by side.
+  - **A tray another filament has is offered as a swap** when each can use the
+    other's. Otherwise it is dimmed. Without this, two filaments in two trays
+    could never be exchanged, as no tray is free to begin with.
+  - **Too few trays**: the server works out for which filaments no tray is left
+    however the others are moved (`needsLoading`), and the check says what to
+    load.
+  - **The rules stay on the server.** The plan now also has what is loaded
+    (`loaded`), and for each filament its color's name, grams and own problem, and
+    for each option the `reason` it cannot be used and `swapWith`. A tray's color
+    has a name when the job, or exactly one entry of the color list, has that very
+    color.
+  - Where a tray picked by hand is also what another filament would get by
+    itself, only the other is refused now. Before, both were, and the pick seemed
+    lost. The print is held back either way.
+  - **Something put in or taken out while the check is open** asks the server
+    again. A pick stays as long as it can be used; otherwise it is dropped, said
+    so, and matched automatically.
+  - The tick for the clear plate moved beside the buttons, so that it is always
+    in sight.
+  - The check before Bambu Connect (D90, D97) has the same drawing, to look at
+    only: Bambu Connect asks for the trays itself, and is told nothing.

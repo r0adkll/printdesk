@@ -52,6 +52,8 @@ import app.printdesk.desktop.isBusy
 import app.printdesk.status.FilamentFit
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.Tray
+import app.printdesk.status.loadedUnits
+import app.printdesk.status.place
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -93,7 +95,7 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
 
   Dialog(onDismissRequest = onClose) {
     val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.width(560.dp).heightIn(max = 560.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
+    Column(Modifier.width(560.dp).heightIn(max = 660.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
       Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
         Text("Before you send ${job.job.jobName}", Modifier.weight(1f), style = Type.heading, maxLines = 1)
         Button("Close", onClose)
@@ -103,6 +105,10 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
       Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         Text("Sliced for ${job.job.printer.name} · ${duration(job.printSeconds)} · ${grams(job.grams.sum())}")
         MachineArea(job.job.printer.name, printer, shown.orEmpty(), machine, reading, live, onChoose = { chosen = it }, onRefresh = { asked++ })
+        machine?.status?.state?.let(::loadedUnits)?.ifEmpty { null }?.let { units ->
+          val fits = machine.fits.mapNotNull { (position, fit) -> (fit as? FilamentFit.Match)?.let { it.tray.place to position } }
+          AmsPicture(units, usedBy = { place -> fits.filter { it.first == place }.map { it.second } })
+        }
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
           Text("TICK EACH FILAMENT ONCE IT IS LOADED", style = Type.label)
           for ((filament, weight) in filaments) {
@@ -132,6 +138,7 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
         val warnings = job.job.warnings + if (job.rearranged) listOf("Parts were placed again to fit this printer.") else emptyList()
         for (warning in warnings) Text(warning, style = Type.body.copy(color = Ink.warn))
         Text(if (machineName != null) "This print is for $machineName. Choose it in $driverName." else "Which printer it goes to is chosen in $driverName.", style = Type.muted)
+        Text("$driverName also asks which tray each filament comes from.", style = Type.muted)
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.border))
       Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {

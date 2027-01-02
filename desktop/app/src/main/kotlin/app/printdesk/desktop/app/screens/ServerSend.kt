@@ -39,9 +39,7 @@ import app.printdesk.desktop.app.ui.ButtonKind
 import app.printdesk.desktop.app.ui.Icons
 import app.printdesk.desktop.app.ui.Ink
 import app.printdesk.desktop.app.ui.Notice
-import app.printdesk.desktop.app.ui.PickBox
 import app.printdesk.desktop.app.ui.Space
-import app.printdesk.desktop.app.ui.Swatch
 import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Tick
 import app.printdesk.desktop.app.ui.Tone
@@ -56,8 +54,8 @@ import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
 import app.printdesk.status.PlannedFilament
 import app.printdesk.status.SendOverLan
-import app.printdesk.status.TrayOption
 import app.printdesk.status.TrayPlace
+import app.printdesk.status.loadedUnits
 import kotlinx.coroutines.CancellationException
 
 // Sending a print from the server (D118): switching it on for a machine, the check before, and how far it is.
@@ -115,7 +113,7 @@ private fun Readiness(sending: LanSending) {
 }
 
 @Composable
-internal fun Panel(title: String, width: Int, onClose: () -> Unit, tallest: Int = 600, buttons: @Composable RowScope.() -> Unit, content: @Composable () -> Unit) {
+internal fun Panel(title: String, width: Int, onClose: () -> Unit, tallest: Int = 600, foot: (@Composable () -> Unit)? = null, buttons: @Composable RowScope.() -> Unit, content: @Composable () -> Unit) {
   // By itself a dialog is never wider than 580.
   Dialog(onDismissRequest = onClose, DialogProperties(usePlatformDefaultWidth = width <= 620)) {
     val shape = RoundedCornerShape(14.dp)
@@ -124,6 +122,8 @@ internal fun Panel(title: String, width: Int, onClose: () -> Unit, tallest: Int 
       Divider()
       Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) { content() }
       Divider()
+      // What has to be seen before pressing a button does not scroll away.
+      if (foot != null) Box(Modifier.padding(start = Space.l, end = Space.l, top = Space.m)) { foot() }
       Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) { buttons() }
     }
   }
@@ -204,13 +204,21 @@ internal fun ServerSendDialog(services: Services, job: PrintJob, print: JobPrint
   var answer by remember { mutableStateOf<Pair<Map<Int, TrayPlace>, LanSendPlan>?>(null) }
   var problem by remember { mutableStateOf<String?>(null) }
   var reading by remember { mutableStateOf(true) }
+  // Said when a tray someone picked went away under their hands.
+  var lost by remember { mutableStateOf<String?>(null) }
   val refusal = jobs.notBegun(print)
   // Asked again when what is loaded or what the machine is doing changes, and not for its temperatures.
   LaunchedEffect(picked, asked, refusal, status == null, status?.problem?.kind, state?.activity, state?.amsUnits?.map { it.trays }, state?.externalSpools) {
     reading = true
     try {
-      answer = picked to jobs.checkSend(job, print, SendOverLan(picked.trays()))
+      val found = jobs.checkSend(job, print, SendOverLan(picked.trays()))
+      answer = picked to found
       problem = null
+      val gone = found.filaments.filter { it.number in picked && it.hasLost(picked.getValue(it.number)) }
+      if (gone.isNotEmpty()) {
+        lost = gone.joinToString(" ") { each -> "${each.options.firstOrNull { it.tray == picked[each.number] }?.reason ?: "The tray you chose is gone."} ${each.name} was matched automatically again." }
+        picked = picked - gone.map { it.number }.toSet()
+      }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -219,11 +227,13 @@ internal fun ServerSendDialog(services: Services, job: PrintJob, print: JobPrint
     }
     reading = false
   }
-  val plan = answer?.second
+  // A server from before it listed what is loaded still has the machine's state.
+  val plan = answer?.second?.let { if (it.loaded.isEmpty() && state != null) it.copy(loaded = loadedUnits(state)) else it }
   val asking = jobs.askingToSend == print.id
   val ready = plan?.canSend == true && answer?.first == picked && clear && !asking
   Panel(
-    "Before you send ${job.nameOf(print)}", 620, onClose,
+    "Before you send ${job.nameOf(print)}", 800, onClose, tallest = 860,
+    foot = { Choice("The plate on $machine is clear. Printing starts as soon as the file is there.", clear, !asking) { clear = it } },
     buttons = {
       Button("Use ${services.driver.name} instead", onConnect, enabled = !asking)
       Box(Modifier.weight(1f))
@@ -242,30 +252,24 @@ internal fun ServerSendDialog(services: Services, job: PrintJob, print: JobPrint
     // Most often the plan says the same by now.
     refusal?.takeIf { it != plan?.problems?.joinToString(" ") }?.let { Notice(listOf(it), Tone.Bad) }
     problem?.let { Notice(listOf(it), Tone.Bad) }
-    plan?.problems?.ifEmpty { null }?.let { Notice(it, Tone.Warning) }
-    if (plan == null && problem == null) Text("Asking the server which trays it would use…", style = Type.muted)
-    if (plan != null && plan.filaments.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-      Row {
-        Text("THE PRINT NEEDS", Modifier.weight(1f), style = Type.label)
-        Text("TAKEN FROM", Modifier.width(TRAY_WIDTH), style = Type.label)
-      }
-      for (filament in plan.filaments) NeededRow(job, filament, enabled = !asking) { picked = picked + (filament.number to it) }
-    }
+    // Those about one filament are said with it.
+    plan?.problems?.filter { said -> plan.filaments.none { it.problem == said } }?.ifEmpty { null }?.let { Notice(it, Tone.Warning) }
     plan?.warnings?.filter { said -> plan.filaments.none { it.chosen?.warning == said } }?.forEach { Text(it, style = Type.body.copy(color = Ink.warn)) }
+    if (plan == null && problem == null) Text("Asking the server which trays it would use…", style = Type.muted)
+    if (plan != null && plan.filaments.isNotEmpty()) {
+      TrayMatching(plan, machine, picked.keys, lost, enabled = !asking, onPick = { picked = picked + it; lost = null }, onReset = { picked = emptyMap(); lost = null })
+    }
     Column {
       Choice("Level the bed first", levelBed, !asking) { levelBed = it }
       Choice("Record a timelapse", timelapse, !asking) { timelapse = it }
     }
-    Divider()
-    Choice("The plate on $machine is clear. Printing starts as soon as the file is there.", clear, !asking) { clear = it }
   }
 }
 
-private val TRAY_WIDTH = 270.dp
-
 private fun Map<Int, TrayPlace>.trays() = map { (filament, tray) -> FilamentTray(filament, tray.unit, tray.position) }
 
-private val PlannedFilament.chosen: TrayOption? get() = options.firstOrNull { it.tray == tray }
+/** Whether a tray picked for it can no longer be used. With no trays at all the machine is only away for now. */
+private fun PlannedFilament.hasLost(tray: TrayPlace) = options.isNotEmpty() && options.none { it.tray == tray && it.canUse }
 
 @Composable
 private fun Choice(label: String, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) = Row(
@@ -275,31 +279,3 @@ private fun Choice(label: String, on: Boolean, enabled: Boolean, onChange: (Bool
   Tick(on)
   Text(label)
 }
-
-/** A filament, and the tray it is taken from. */
-@Composable
-private fun NeededRow(job: PrintJob, filament: PlannedFilament, enabled: Boolean, onPick: (TrayPlace) -> Unit) {
-  // The sliced file knows a shade only by its number. The job has the name.
-  val name = job.slots.firstOrNull { it.hex.equals(filament.colorHex, ignoreCase = true) }?.colorName ?: filament.colorHex
-  Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-      Swatch(filament.colorHex)
-      Text(name, maxLines = 1)
-      Text("${filament.materialType} · filament ${filament.number}", Modifier.weight(1f), style = Type.muted, maxLines = 1)
-      PickBox(
-        "Tray for $name", filament.options, filament.chosen, { onPick(it.tray) }, Modifier.width(TRAY_WIDTH), enabled = enabled && filament.options.isNotEmpty(),
-        allowed = { it.canUse }, item = { TrayLine(it, full = true) },
-      ) { filament.chosen?.let { TrayLine(it, full = false) } ?: Text(if (filament.options.isEmpty()) "No trays known" else "Choose a tray", style = Type.body.copy(color = Ink.warn), maxLines = 1) }
-    }
-    filament.chosen?.warning?.let { Text(it, style = Type.body.copy(color = Ink.warn)) }
-  }
-}
-
-@Composable
-private fun TrayLine(option: TrayOption, full: Boolean) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-  if (option.isEmpty) Ring(Ink.subtle) else Swatch(option.colorHex.orEmpty())
-  Text(option.name.replaceFirstChar(Char::uppercase), maxLines = 1)
-  Text(option.says() + if (full && option.warning != null && option.material != null) " · another color" else "", Modifier.weight(1f), style = Type.muted, maxLines = 1)
-}
-
-private fun TrayOption.says() = if (isEmpty) "Empty" else material ?: "Not known what it holds"
