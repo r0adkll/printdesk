@@ -188,6 +188,8 @@ Milestone 3 progress:
 - Slicing adjustments, set per job: the first routes layer starts around walls
   (D112). Not printed yet. Next, when wanted: defaults per recipe and for the
   whole server.
+- A job can print only some parts of a plate (D125). Sliced with both slicers;
+  not printed yet.
 - The server keeps a copy of the Open Filament Database to browse and
   add colors from (D72).
 - A slot is printed in materials and offers their colors (D76); the web's

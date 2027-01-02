@@ -238,6 +238,7 @@ internal fun ServerSendDialog(services: Services, job: PrintJob, print: JobPrint
       Button(if (reading) "Checking…" else "Check again", { asked++ }, enabled = !reading && !asking)
     }
     Text(listOfNotNull(print.plateName, "sliced for ${print.printerName}", print.slice?.let { duration(it.seconds) }, print.slice?.let { grams(it.grams) }).joinToString(" · "))
+    print.parts?.let { Text(it.about) }
     // Most often the plan says the same by now.
     refusal?.takeIf { it != plan?.problems?.joinToString(" ") }?.let { Notice(listOf(it), Tone.Bad) }
     problem?.let { Notice(listOf(it), Tone.Bad) }

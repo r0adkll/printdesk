@@ -20,12 +20,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.printdesk.desktop.app.ui.Button
 import app.printdesk.desktop.app.ui.Ink
@@ -39,6 +42,8 @@ import app.printdesk.model.JobSeam
 import app.printdesk.model.ObjectShape
 import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SeamCorner
+import app.printdesk.model.asPart
+import app.printdesk.model.title
 import kotlin.math.hypot
 
 private val WIDE = 168.dp
@@ -73,7 +78,7 @@ internal fun SeamSection(job: Job, seams: List<JobSeam>, onSave: (SaveJobSeam) -
 }
 
 /** The object's name, with its number when another of the job has the same. */
-private fun title(obj: JobObject, job: Job) = if (job.objects.count { it.name == obj.name } > 1) "${obj.name} (${obj.occurrence})" else obj.name
+private fun title(obj: JobObject, job: Job) = title(obj.asPart, job.objects.map { it.asPart })
 
 @Composable
 private fun ObjectSeam(obj: JobObject, title: String, chosen: SeamCorner?, onPick: (SeamCorner?) -> Unit) {
@@ -103,34 +108,48 @@ private fun ObjectSeam(obj: JobObject, title: String, chosen: SeamCorner?, onPic
   }
 }
 
+/** An object's outline as it sits on the plate, to fit a picture of this size, or to take up a [share] of it. */
+internal class DrawnOutline private constructor(private val edge: List<List<Double>>, private val wide: Dp, private val tall: Dp, margin: Float, share: Float) {
+  private val left = edge.minOf { it[0] }
+  private val right = edge.maxOf { it[0] }
+  private val front = edge.minOf { it[1] }
+  private val back = edge.maxOf { it[1] }
+  private val scale = minOf((wide.value - 2 * margin) / (right - left).coerceAtLeast(0.1), (tall.value - 2 * margin) / (back - front).coerceAtLeast(0.1)).toFloat() * share
+
+  // In dp from the picture's top left. The plate's y goes up the picture.
+  fun across(x: Double) = wide.value / 2 + (x - (left + right) / 2).toFloat() * scale
+  fun down(y: Double) = tall.value / 2 - (y - (front + back) / 2).toFloat() * scale
+
+  fun DrawScope.draw(fill: Color, line: Color) {
+    val path = Path()
+    edge.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(across(x) * density, down(y) * density) else path.lineTo(across(x) * density, down(y) * density) }
+    path.close()
+    drawPath(path, fill)
+    drawPath(path, line, style = Stroke(1.5f * density))
+  }
+
+  companion object {
+    /** Null when it has none. */
+    operator fun invoke(shape: ObjectShape, wide: Dp, tall: Dp, margin: Float, share: Float = 1f): DrawnOutline? =
+      shape.outline.map { shape.onPlate(it.x, it.y, shape.low[2]) }.ifEmpty { null }?.let { DrawnOutline(it, wide, tall, margin, share) }
+  }
+}
+
 /** The outline with its four dots. Everything is placed by where it is on the plate; only the scale is the picture's. */
 @Composable
 private fun Corners(shape: ObjectShape, title: String, chosen: SeamCorner?, onPick: (SeamCorner) -> Unit) {
-  val edge = shape.outline.map { shape.onPlate(it.x, it.y, shape.low[2]) }
-  if (edge.isEmpty()) return
-  val left = edge.minOf { it[0] }; val right = edge.maxOf { it[0] }
-  val front = edge.minOf { it[1] }; val back = edge.maxOf { it[1] }
-  val scale = minOf((WIDE.value - 2 * MARGIN) / (right - left).coerceAtLeast(0.1), (TALL.value - 2 * MARGIN) / (back - front).coerceAtLeast(0.1)).toFloat()
-  // In dp from the picture's top left. The plate's y goes up the picture.
-  fun across(x: Double) = WIDE.value / 2 + (x - (left + right) / 2).toFloat() * scale
-  fun down(y: Double) = TALL.value / 2 - (y - (front + back) / 2).toFloat() * scale
+  val drawn = DrawnOutline(shape, WIDE, TALL, MARGIN) ?: return
 
   Box(Modifier.size(WIDE, TALL)) {
-    Canvas(Modifier.matchParentSize()) {
-      val path = Path()
-      edge.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(across(x) * density, down(y) * density) else path.lineTo(across(x) * density, down(y) * density) }
-      path.close()
-      drawPath(path, Ink.hover)
-      drawPath(path, Ink.muted, style = Stroke(1.5f * density))
-    }
+    Canvas(Modifier.matchParentSize()) { with(drawn) { draw(Ink.hover, Ink.muted) } }
     for ((corner, at) in shape.corners) {
       val on = corner == chosen
       val tip = shape.onPlate(at.x, at.y, shape.low[2])
       val beyond = shape.onPlate(at.x + corner.x, at.y + corner.y, shape.low[2])
       val dx = beyond[0] - tip[0]; val dy = beyond[1] - tip[1]
       val length = hypot(dx, dy).coerceAtLeast(1e-6)
-      val x = across(tip[0]) + (dx / length).toFloat() * OUT
-      val y = down(tip[1]) - (dy / length).toFloat() * OUT
+      val x = drawn.across(tip[0]) + (dx / length).toFloat() * OUT
+      val y = drawn.down(tip[1]) - (dy / length).toFloat() * OUT
       Box(
         Modifier.offset(x.dp - PRESS / 2, y.dp - PRESS / 2).size(PRESS).clip(CircleShape)
           .clickable(role = Role.RadioButton) { if (!on) onPick(corner) }

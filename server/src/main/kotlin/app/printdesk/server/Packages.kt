@@ -9,12 +9,17 @@ import app.printdesk.model.JobPrint
 import app.printdesk.model.PackageFilament
 import app.printdesk.model.PresetRef
 import app.printdesk.model.PrintJob
+import app.printdesk.model.PlatePart
+import app.printdesk.model.PlateParts
 import app.printdesk.model.Project
 import app.printdesk.model.ProjectVersion
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
+import app.printdesk.model.asPart
 import app.printdesk.model.machineSettings
+import app.printdesk.model.only
 import app.printdesk.server.db.PrintdeskDb
+import app.printdesk.threemf.JobFile
 import app.printdesk.threemf.PartRef
 import app.printdesk.threemf.ZipIo
 import kotlinx.serialization.json.Json
@@ -39,15 +44,18 @@ class Packages(
   /** Null when the project's latest version has no job with that id. Refused when the job is not ready. Adjustments are at their defaults. */
   fun build(project: Project, jobId: String, request: ResolveRequest): JobPackage? = draft(project, jobId, request)?.finish(files::put)
 
-  /** As [build], with the adjustments as [chosen], and its file still to be made. */
-  fun draft(project: Project, jobId: String, request: ResolveRequest, chosen: Map<String, AdjustmentValue> = emptyMap()): Draft? {
+  /** As [build], with the adjustments as [chosen], only the parts [asked] for, and its file still to be made. */
+  fun draft(project: Project, jobId: String, request: ResolveRequest, chosen: Map<String, AdjustmentValue> = emptyMap(), asked: List<PlatePart>? = null): Draft? {
     val version = project.versions.last()
-    val job = version.jobs.firstOrNull { it.id == jobId } ?: return null
+    val whole = version.jobs.firstOrNull { it.id == jobId } ?: return null
+    val parts = whole.choose(asked)
+    val job = whole.only(parts)
+    val used = job.parts.map { it.slotId }.toSet()
     val resolution = options.resolve(project, request)
-    val resolved = resolution.jobs.firstOrNull { it.jobId == jobId }
+    val resolved = resolution.jobs.firstOrNull { it.jobId == jobId }?.let { found -> found.copy(filaments = found.filaments.filter { it.slotId in used }) }
       ?: throw InvalidException("these choices leave plate '${job.name}' out")
     val colors = resolution.slots.mapNotNull { slot -> slot.color?.let { slot.slotId to it } }.toMap()
-    return draft(project, version, job, resolved, colors, resolution.problems + resolution.settingsProblems, chosen)
+    return draft(project, version, job, resolved, colors, resolution.problems + resolution.settingsProblems, chosen, parts)
   }
 
   /**
@@ -58,7 +66,8 @@ class Packages(
    */
   fun build(project: Project, made: PrintJob, print: JobPrint): JobPackage {
     val version = project.versions.firstOrNull { it.id == made.versionId } ?: throw InvalidException("the version of the project that job ${made.code} was made from no longer exists")
-    val plate = version.jobs.firstOrNull { it.id == print.plateId } ?: throw InvalidException("plate '${print.plateName}' no longer exists in version ${made.versionNumber}")
+    val whole = version.jobs.firstOrNull { it.id == print.plateId } ?: throw InvalidException("plate '${print.plateName}' no longer exists in version ${made.versionNumber}")
+    val plate = whole.only(print.parts)
     if (settings.printer(print.printerId) == null) throw InvalidException("printer '${print.printerName}' no longer exists: choose another machine for ${print.code}")
     val known = options.colors().associateBy { it.id }
     val used = plate.parts.map { it.slotId }.toSet()
@@ -70,10 +79,11 @@ class Packages(
     }
     val problems = mutableListOf<String>()
     val resolved = settings.resolveJob(project.id, plate, version.slots, colors, print.printerId, print.engine, problems)
-    return draft(project, version, plate, resolved, colors, problems, made.adjustments).finish(files::put)
+    return draft(project, version, plate, resolved, colors, problems, made.adjustments, print.parts).finish(files::put)
   }
 
-  private fun draft(project: Project, version: ProjectVersion, job: Job, resolved: ResolvedJob, colors: Map<String, Color>, problems: List<String>, chosen: Map<String, AdjustmentValue>): Draft {
+  /** [job] is the plate with no more than [parts] has printed. */
+  private fun draft(project: Project, version: ProjectVersion, job: Job, resolved: ResolvedJob, colors: Map<String, Color>, problems: List<String>, chosen: Map<String, AdjustmentValue>, parts: PlateParts?): Draft {
     val printer = resolved.printer
     val machine = resolved.machine
     val process = resolved.process
@@ -99,14 +109,14 @@ class Packages(
     val machineSettings = flattened(machine)
     val engine = resolved.engine
     val adjustments = Adjustments.settle(processSettings, machineSettings, engine, chosen)
-    val about = JobPackage(job.id, job.name, "", job.plateIndex, printer, machine, process, filaments, emptyList(), adjustments, engine)
+    val about = JobPackage(job.id, job.name, "", job.plateIndex, printer, machine, process, filaments, emptyList(), adjustments, engine, parts)
     return Draft(about) {
       val layout = Json.parseToJsonElement(db.projectQueries.versionById(version.id).executeAsOne().layout_json).jsonObject
       val template = ZipIo.read(files.get(version.templateFile) ?: error("template ${version.templateFile} is missing from the file store"))
       val builder = JobFileBuilder.of(engine) ?: throw InvalidException("this server cannot make a file for ${engine.label}")
       val (withSlots, unmatched) = builder.build(
         JobFileParts(
-          template, layout,
+          JobFile.withoutObjects(template, job.plateIndex, parts?.leftOut.orEmpty().mapNotNull { it.objectId }.toSet()), layout,
           machine = JsonObject(machineSettings + adjustments.machineSettings),
           process = processSettings,
           filaments = filaments.map { flattened(it.preset) },
@@ -125,3 +135,20 @@ class Packages(
   private fun flattened(ref: PresetRef): JsonObject =
     settings.presetVersion(ref.presetId, ref.version)?.flattened ?: error("preset ${ref.name} v${ref.version} is missing")
 }
+
+/**
+ * What [asked] for comes to on this plate (D125), or null when that is all of it. Refused when there is
+ * none, or when the plate does not have one.
+ */
+internal fun Job.choose(asked: List<PlatePart>?): PlateParts? {
+  if (asked == null) return null
+  if (asked.isEmpty()) throw InvalidException("choose at least one part of plate '$name' to print, or leave the plate out")
+  val all = objects.map { it.asPart }
+  for (part in asked) if (all.none { it.isSameAs(part) }) {
+    throw InvalidException("plate '$name' has no part${if (part.occurrence == 1) "" else " number ${part.occurrence}"} named '${part.name}'")
+  }
+  val (printed, leftOut) = all.partition { part -> asked.any { it.isSameAs(part) } }
+  return if (leftOut.isEmpty()) null else PlateParts(printed, leftOut)
+}
+
+private fun PlatePart.isSameAs(other: PlatePart) = name == other.name && occurrence == other.occurrence

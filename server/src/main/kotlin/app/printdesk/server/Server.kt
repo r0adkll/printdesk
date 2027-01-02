@@ -41,6 +41,7 @@ import app.printdesk.model.ServerSlicer
 import app.printdesk.model.SliceOn
 import app.printdesk.model.SliceRecord
 import app.printdesk.model.SlicerId
+import app.printdesk.model.plateForFile
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.status.LanSending
 import app.printdesk.status.MachineNotRead
@@ -713,7 +714,7 @@ fun Application.printdesk(graph: ServerGraph) {
         // A job's geometry with the slot of each part, for a client that draws it in three dimensions (D84).
         get("/projects/{id}/jobs/{job}/mesh") {
           val project = call.project(graph) ?: return@get
-          val pack = graph.previews.mesh(project, call.parameters["job"].orEmpty())
+          val pack = graph.previews.mesh(project, call.parameters["job"].orEmpty(), call.request.queryParameters["only"]?.split(',')?.toSet())
             ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("there is no geometry for that plate"))
           call.respondBytes(pack, ContentType.Application.OctetStream)
         }
@@ -774,7 +775,7 @@ fun Application.printdesk(graph: ServerGraph) {
             val (job, print) = call.print(graph) ?: return@get
             val file = print.slice?.let { graph.slicedFiles.find(it.fingerprint) }
               ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("the server has no sliced file of print ${print.code}"))
-            val name = printFileName(job.projectName, print.plateName, print.code)
+            val name = printFileName(job.projectName, print.plateForFile(), print.code)
             call.response.header(HttpHeaders.ContentDisposition, ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, name).toString())
             call.respond(LocalFileContent(file, ContentType.Application.OctetStream))
           }

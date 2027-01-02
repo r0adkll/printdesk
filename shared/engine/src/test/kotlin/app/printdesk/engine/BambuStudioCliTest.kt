@@ -1,5 +1,9 @@
 package app.printdesk.engine
 
+import app.printdesk.model.PlatePart
+import app.printdesk.model.PlateParts
+import app.printdesk.threemf.JobFile
+import app.printdesk.threemf.ZipIo
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -59,5 +63,28 @@ class BambuStudioCliTest {
   @Test
   fun `the engine's identity is as it was before it moved, so that slices made then are still good`() {
     assertEquals("bambu-studio 0 0 handoff-2", engine(slicing("")).identity)
+  }
+
+  @Test
+  fun `of a plate printed in part, exactly the chosen parts have to be there`() {
+    val parts = PlateParts(listOf(PlatePart("Lid insert", 1, "6")), listOf(PlatePart("Tray & clip", 1, "4")))
+    // As the server leaves the tray out: off, and not on the plate's list.
+    val file = jobFile().let { bytes ->
+      JobFile.withoutObjects(ZipIo.read(bytes), 2, setOf("4")).let(ZipIo::write)
+    }
+    fun slice(objects: List<String>) = engine(slicing(sliceInfo(objects))).slice(insertPlate.copy(parts = parts), FakeSource(file = file), work)
+
+    assertEquals(listOf(104.88), slice(listOf("Lid insert")).grams)
+    val failure = assertFailsWith<SliceFailed> { slice(allObjects) }
+    assertEquals("Inserts was sliced for P2S with 3 parts, where only 1 was to be printed.", failure.message)
+  }
+
+  @Test
+  fun `another choice of parts is another slice and another weight, and the whole plate is what it always was`() {
+    fun of(vararg printed: String) = insertPlate.copy(parts = PlateParts(printed.map { PlatePart(it) }, listOf(PlatePart("Clip"))))
+    val slicer = engine(slicing(sliceInfo(allObjects)))
+    val all = listOf(insertPlate, of("Lid insert"), of("Lid insert", "Tray"))
+    assertEquals(3, all.map { it.weighing() }.toSet().size)
+    assertEquals(3, all.map { it.sliceKey(slicer) }.toSet().size)
   }
 }

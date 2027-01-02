@@ -78,6 +78,7 @@ Printer 1─* Machine (address, serial, pinned certificate, whether its issuer w
 PrintJob (project version, every option choice, colors as they were, quantity, code) 1─* JobPrint
 JobPrint ─ plate (a Job of the version), copy, code, printer, machine, status, slice numbers [D105]
 PrintJob ─ slicer of each plate, as it was [D114]
+PrintJob ─ which objects of each plate it prints, where not all [D125]
 PrintJob ─ adjustments it sets, by id; the list of them is in code (`Adjustments`) [D112]
 Preset: slicer flavor, system base version, document, version history [D4, D29]
 ```
@@ -115,8 +116,8 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
 3. The server's worker makes each print's package, or the desktop's asks for it
    when the print is a desktop's to slice [D115]: the job file built for
    the job's version and colors (template + colors + slot mapping + seam
-   corners [D103]), the presets to load, and what adjustments set over them
-   [D112]. It reuses an earlier slice of
+   corners [D103], without the objects the job leaves out [D125]), the presets
+   to load, and what adjustments set over them [D112]. It reuses an earlier slice of
    exactly the same [D70] or runs the slicer engine, gives the print its own
    named file, and reports the numbers. The server keeps the file until 30 days
    after the job is over; a desktop sends it the ones it sliced.

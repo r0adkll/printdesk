@@ -45,6 +45,10 @@ import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintJobSlot
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.SliceOn
+import app.printdesk.model.PlateParts
+import app.printdesk.model.nameOf
+import app.printdesk.model.only
+import app.printdesk.model.plateWords
 import app.printdesk.status.FilamentFit
 import app.printdesk.status.MachineStatus
 import java.util.Locale
@@ -125,8 +129,8 @@ internal val PrintJob.progress: Int? get() =
 
 internal fun PrintJob.count(status: PrintStatus): Int = prints.count { it.status == status }
 
-/** The print's plate, and which copy it is when there are several. */
-internal fun PrintJob.nameOf(print: JobPrint): String = if (quantity == 1) print.plateName else "${print.plateName} ${print.copy} of $quantity"
+/** The print's plate, which copy it is when there are several, and what is printed of the plate when that is not all. */
+internal fun PrintJob.nameOf(print: JobPrint): String = print.nameOf(quantity)
 
 /** The line under a job's status: what there is to do, or how far it is. */
 internal fun PrintJob.statusLine(): String {
@@ -168,7 +172,7 @@ internal fun PrintJob.summary(): String {
 /** The order the job is for and the note on it, in one line. */
 internal fun PrintJob.orderLine(): String = listOfNotNull(orderRef?.let { "Order $it" }, note).joinToString(" · ").ifEmpty { "No order" }
 
-internal fun PrintJob.plates(): List<String> = prints.map { it.plateName }.distinct()
+internal fun PrintJob.plates(): List<String> = prints.map { it.plateWords }.distinct()
 internal fun PrintJob.platesLine(): String = plates().joinToString(", ") + if (quantity > 1) " × $quantity" else ""
 internal fun PrintJob.machinesLine(): String = prints.map { it.machineName ?: it.printerName }.distinct().joinToString(", ")
 
@@ -189,9 +193,12 @@ internal fun Swatches(slots: List<PrintJobSlot>, modifier: Modifier = Modifier) 
 /** The colors a plate of a job prints with, in the printer's order; null when the project is not there to say. */
 internal fun Services.slotsOf(job: PrintJob, plateId: String): List<PrintJobSlot>? {
   val version = recent.firstOrNull { it.id == job.projectId }?.versions?.firstOrNull { it.id == job.versionId } ?: return null
-  val used = version.jobs.firstOrNull { it.id == plateId }?.parts?.map { it.slotId }?.toSet() ?: return null
+  val used = version.jobs.firstOrNull { it.id == plateId }?.only(job.partsOf(plateId))?.parts?.map { it.slotId }?.toSet() ?: return null
   return version.slots.filter { it.id in used }.sortedBy { it.filamentSlot }.mapNotNull { slot -> job.slots.firstOrNull { it.slot == slot.name } }
 }
+
+/** What is printed of a plate, the same for every copy. Null when it is all of it. */
+internal fun PrintJob.partsOf(plateId: String): PlateParts? = prints.firstOrNull { it.plateId == plateId }?.parts
 
 /** A color to load, and how a machine has it; null while that is not known. */
 internal class ToLoad(val hex: String, val name: String, val fit: FilamentFit?)

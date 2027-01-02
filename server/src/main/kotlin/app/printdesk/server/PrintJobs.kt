@@ -8,6 +8,7 @@ import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPrint
 import app.printdesk.model.LanSendProgress
 import app.printdesk.model.MachinePrint
+import app.printdesk.model.PlateParts
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintJobSlot
 import app.printdesk.model.PrintSlice
@@ -22,6 +23,7 @@ import app.printdesk.model.SliceOn
 import app.printdesk.model.SlicedFile
 import app.printdesk.model.SlicerId
 import app.printdesk.model.StatusSource
+import app.printdesk.model.only
 import app.printdesk.server.db.PrintJobById
 import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.server.db.PrintsOf
@@ -58,6 +60,7 @@ class PrintJobs(
   private val outcomeList = ListSerializer(PackageAdjustment.serializer())
   private val adjustmentMap = MapSerializer(String.serializer(), AdjustmentValue.serializer())
   private val engineMap = MapSerializer(String.serializer(), SlicerId.serializer())
+  private val partsMap = MapSerializer(String.serializer(), PlateParts.serializer())
   private val slotList = ListSerializer(PrintJobSlot.serializer())
   private val gramsList = ListSerializer(Double.serializer())
 
@@ -88,7 +91,9 @@ class PrintJobs(
       checkPlates(request, version.jobs.map { it.name }.toSet(), included)
 
       val plates = version.jobs.mapNotNull { plate -> request.plates.firstOrNull { it.plate == plate.name }?.let { plate to it } }
-      val usedSlots = plates.flatMap { (plate, _) -> plate.parts.map { it.slotId } }.toSet()
+      val parts = plates.mapNotNull { (plate, wanted) -> plate.choose(wanted.parts)?.let { plate.id to it } }.toMap()
+      // A slot that only parts left out print with needs no color.
+      val usedSlots = plates.flatMap { (plate, _) -> plate.only(parts[plate.id]).parts.map { it.slotId } }.toSet()
       val slots = resolution.slots.filter { it.slotId in usedSlots }.map { slot ->
         val color = slot.color ?: throw InvalidException("slot '${slot.name}' has no color: choose the material it is printed in")
         PrintJobSlot(slot.name, color.id, color.name, color.materialId?.let(settings::material)?.name, color.hex)
@@ -116,6 +121,7 @@ class PrintJobs(
         adjustments_json = Json.encodeToString(adjustmentMap, request.adjustments),
         // Kept for every plate, chosen or the recipe's, so that the job goes on meaning the same.
         engines_json = Json.encodeToString(engineMap, plates.associate { (plate, _) -> plate.id to resolution.jobs.first { it.jobId == plate.id }.engine }),
+        parts_json = Json.encodeToString(partsMap, parts),
       )
       var number = 1L
       for ((plate, wanted) in plates) {
@@ -152,7 +158,7 @@ class PrintJobs(
   private fun checkPlates(request: CreatePrintJob, all: Set<String>, included: Set<String>) {
     if (request.plates.isEmpty()) throw InvalidException("choose at least one plate to print")
     val seen = mutableSetOf<String>()
-    for ((plate, copies) in request.plates) {
+    for ((plate, copies) in request.plates.map { it.plate to it.copies }) {
       if (plate !in all) throw InvalidException("this project has no plate named '$plate'")
       if (plate !in included) throw InvalidException("these choices leave plate '$plate' out")
       if (!seen.add(plate)) throw InvalidException("plate '$plate' is listed more than once")
@@ -357,13 +363,16 @@ class PrintJobs(
     colorwayName = row.colorway_name,
     choices = Json.decodeFromString(stringMap, row.choices_json),
     slots = Json.decodeFromString(slotList, row.slots_json),
-    prints = Json.decodeFromString(engineMap, row.engines_json).let { engines -> q.printsOf(row.id).executeAsList().map { print(it, engines[it.plate_id] ?: SlicerId.BAMBU) } },
+    prints = Json.decodeFromString(engineMap, row.engines_json).let { engines ->
+      val parts = Json.decodeFromString(partsMap, row.parts_json)
+      q.printsOf(row.id).executeAsList().map { print(it, engines[it.plate_id] ?: SlicerId.BAMBU, parts[it.plate_id]) }
+    },
     createdAtEpochMillis = row.created_at,
     updatedAtEpochMillis = row.updated_at,
     adjustments = Json.decodeFromString(adjustmentMap, row.adjustments_json),
   )
 
-  private fun print(row: PrintsOf, engine: SlicerId) = JobPrint(
+  private fun print(row: PrintsOf, engine: SlicerId, parts: PlateParts?) = JobPrint(
     id = row.id,
     code = row.code,
     plateId = row.plate_id,
@@ -388,6 +397,7 @@ class PrintJobs(
     tooLight = row.too_light != 0L,
     sentOverLan = row.sent_over_lan != 0L,
     lanSend = sending(row.id),
+    parts = parts,
   )
 
   companion object {

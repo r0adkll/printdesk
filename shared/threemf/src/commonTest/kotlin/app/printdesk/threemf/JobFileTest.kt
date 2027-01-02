@@ -143,4 +143,52 @@ class JobFileTest {
       JobFile.withPurge(Fixtures.archive(), listOf(listOf(0, 1, 2), listOf(1, 0)), 1.0)
     }
   }
+
+  /** Plate 1 has object 2 and object 11 twice, and plate 2 has object 20 and object 11 a third time. */
+  private val shared = Fixtures.archive()
+    .with(
+      ThreeMfArchive.MODEL_SETTINGS,
+      Fixtures.modelSettings
+        .replaceFirst("</model_instance>\n  </plate>", "</model_instance>${instance(1)}</plate>")
+        .replaceFirst("<metadata key=\"object_id\" value=\"20\"/>\n    </model_instance>", "<metadata key=\"object_id\" value=\"20\"/></model_instance>${instance(2)}").encodeToByteArray(),
+    )
+    .with(
+      "3D/3dmodel.model",
+      """<model><resources><item/></resources><build p:UUID="x"><item objectid="2" transform="1 0 0 0 1 0 0 0 1 10 10 0" printable="1"/><item objectid="11" transform="a" printable="1"/>
+        <item objectid="11" transform="b"/><item transform="c" objectid="11" printable="1"/><item objectid="20" transform="d" printable="1"/></build></model>""".encodeToByteArray(),
+    )
+  private fun instance(number: Int) = """<model_instance><metadata key="object_id" value="11"/><metadata key="instance_id" value="$number"/></model_instance>"""
+  private fun ThreeMfArchive.items() = Regex("<item [^>]*>").findAll(text("3D/3dmodel.model")!!).map { it.value }.toList()
+  private fun ThreeMfArchive.onPlates() = Xml.parse(text(ThreeMfArchive.MODEL_SETTINGS)!!).elements("plate").map { plate ->
+    plate.elements("model_instance").map { each -> each.elements("metadata").first { it.attributes["key"] == "object_id" }.attributes["value"] }
+  }
+
+  @Test
+  fun `an object left out of a plate is switched off there, and is as it was on another`() {
+    assertEquals(listOf(listOf("2", "11", "11"), listOf("20", "11")), shared.onPlates())
+    val job = JobFile.withoutObjects(shared, 1, setOf("11"))
+
+    assertEquals(listOf(listOf("2"), listOf("20", "11")), job.onPlates())
+    val before = shared.items()
+    val after = job.items()
+    assertEquals("""<item printable="0" objectid="11" transform="a"/>""", after[1])
+    assertEquals("""<item printable="0" objectid="11" transform="b"/>""", after[2])
+    assertEquals(listOf(before[0], before[3], before[4]), listOf(after[0], after[3], after[4]))
+    // The object itself stays, as what is set for it by number would otherwise go to another.
+    assertEquals(listOf("2", "11", "20"), ThreeMfReader.read(job).objects.map { it.id })
+    for ((path, content) in shared.entries) if (path != ThreeMfArchive.MODEL_SETTINGS && path != "3D/3dmodel.model") assertContentEquals(content, job[path], path)
+
+    val other = JobFile.withoutObjects(shared, 2, setOf("11"))
+    assertEquals(listOf(listOf("2", "11", "11"), listOf("20")), other.onPlates())
+    assertEquals(listOf(3), other.items().withIndex().filter { "printable=\"0\"" in it.value }.map { it.index })
+  }
+
+  @Test
+  fun `nothing left out changes nothing, and what the plate does not have is refused`() {
+    assertEquals(shared, JobFile.withoutObjects(shared, 1, emptySet()))
+    assertFailsWith<IllegalArgumentException> { JobFile.withoutObjects(shared, 1, setOf("20")) }
+    assertFailsWith<IllegalArgumentException> { JobFile.withoutObjects(shared, 3, setOf("11")) }
+    // A model that does not place it would print it all the same.
+    assertFailsWith<IllegalArgumentException> { JobFile.withoutObjects(Fixtures.archive(), 1, setOf("11")) }
+  }
 }

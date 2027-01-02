@@ -511,3 +511,33 @@ test("machines: what each is at, what comes next and what it did last, and the s
   await fits(page);
   await shot(page, "job-page-timing-phone");
 });
+
+test("jobs: only some parts of a plate, said wherever the print is named", async ({ page, request }) => {
+  const draft = await (await request.post("/api/v1/imports?name=Parts_Case.3mf", { data: slicerFile("11", true), headers: { ...auth(), "Content-Type": "application/octet-stream" } })).json();
+  const project = await send(request, "post", `/imports/${draft.id}/confirm`, {
+    projectName: "Parts Case",
+    slots: [{ filamentSlot: 1, name: "Body" }, { filamentSlot: 2, name: "Logo" }, { filamentSlot: 3, name: "Insert" }],
+    jobs: [{ plateIndex: 2, name: "Inserts" }],
+  });
+  const orange = (await (await api(request).get("/colors")).json()).find((color: { name: string }) => color.name === "Orange").id;
+  const option = (slot: string) => ({ name: `${slot} color`, kind: "COLOR", slot, allowedColors: [orange], defaultColor: orange });
+  await send(request, "put", `/projects/${project.id}/options`, { options: ["Body", "Logo", "Insert"].map(option) });
+  const make = (name: string, quantity: number) => send(request, "post", "/jobs", { projectId: project.id, name, quantity, plates: [{ plate: "Inserts", copies: [{ count: quantity, printerId }], parts: [{ name: "Lid insert" }] }] });
+  const job = await make("A lid insert", 2);
+  // Only the slot that the lid insert is in, and not that of the insert left out.
+  expect(job.slots.map((slot: { slot: string }) => slot.slot)).toEqual(["Body"]);
+  const refused = await api(request).post("/jobs", { projectId: project.id, name: "None", quantity: 1, plates: [{ plate: "Inserts", copies: [{ count: 1, printerId }], parts: [] }] });
+  expect(refused.status()).toBe(422);
+
+  await page.setViewportSize(desktop);
+  await signedIn(page, "/jobs");
+  await expect(page.getByRole("listitem", { name: "A lid insert" })).toContainText("Inserts · Lid insert only × 2");
+  await page.goto(`/jobs/${job.id}`);
+  await expect(page.getByRole("heading", { name: "Inserts · Lid insert only" })).toBeVisible();
+  await expect(page.getByText("Prints Lid insert. Leaves out Insert.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Copies of Inserts" }).getByRole("listitem")).toHaveCount(2);
+  await shot(page, "job-parts-desktop");
+  await page.setViewportSize(phone);
+  await fits(page);
+  await shot(page, "job-parts-phone");
+});

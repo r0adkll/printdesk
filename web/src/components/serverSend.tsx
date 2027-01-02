@@ -10,7 +10,7 @@ import type { FilamentTray, JobPrint, LanSending, Machine, PlannedFilament, Prin
 import { keep, reread } from "@/lib/fresh";
 import { Button, Notice, Swatch } from "@/components/ui";
 import { StandPill } from "@/components/machineCards";
-import { grams } from "@/lib/jobs";
+import { grams, partsLine, plateWords } from "@/lib/jobs";
 import { useLive } from "@/lib/live";
 import { problemWords, standOf, useMachineStatuses } from "@/lib/machines";
 import { duration, timeOf } from "@/lib/times";
@@ -247,7 +247,8 @@ export function ServerSendDialog({ job, print, name, asking, refusal, onSend, on
         <Button className="ml-auto h-8" disabled={check.isFetching || asking} onClick={() => { void status.refetch(); void check.refetch(); }}>{check.isFetching ? "Checking…" : "Check again"}</Button>
       </div>
       {status.data?.problem && <p className="text-muted">{problemWords[status.data.problem.kind]}</p>}
-      <p>{[print.plateName, `sliced for ${print.printerName}`, print.slice && duration(print.slice.seconds), print.slice && grams(print.slice.grams)].filter(Boolean).join(" · ")}</p>
+      <p>{[plateWords(print), `sliced for ${print.printerName}`, print.slice && duration(print.slice.seconds), print.slice && grams(print.slice.grams)].filter(Boolean).join(" · ")}</p>
+      {print.parts && <p>{partsLine(print)}</p>}
       {/* Most often the plan says the same by now. */}
       {refusal && refusal !== plan?.problems.join(" ") && <Notice tone="danger">{refusal}</Notice>}
       {check.error && <Notice tone="danger">The server could not check this print: {check.error.message}</Notice>}

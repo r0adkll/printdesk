@@ -52,6 +52,7 @@ import app.printdesk.desktop.isBusy
 import app.printdesk.status.FilamentFit
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.Tray
+import app.printdesk.model.plateWords
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -95,13 +96,14 @@ internal fun PreflightDialog(job: SlicedJob, driverName: String, look: suspend (
     val shape = RoundedCornerShape(14.dp)
     Column(Modifier.width(560.dp).heightIn(max = 560.dp).clip(shape).background(Ink.ground).border(1.dp, Ink.border, shape)) {
       Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalAlignment = Alignment.CenterVertically) {
-        Text("Before you send ${job.job.jobName}", Modifier.weight(1f), style = Type.heading, maxLines = 1)
+        Text("Before you send ${plateWords(job.job.jobName, job.job.parts)}", Modifier.weight(1f), style = Type.heading, maxLines = 1)
         Button("Close", onClose)
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.border))
       // Many filaments or long warnings scroll; the buttons below stay in reach.
       Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         Text("Sliced for ${job.job.printer.name} · ${duration(job.printSeconds)} · ${grams(job.grams.sum())}")
+        job.job.parts?.let { Text(it.about) }
         MachineArea(job.job.printer.name, printer, shown.orEmpty(), machine, reading, live, onChoose = { chosen = it }, onRefresh = { asked++ })
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
           Text("TICK EACH FILAMENT ONCE IT IS LOADED", style = Type.label)

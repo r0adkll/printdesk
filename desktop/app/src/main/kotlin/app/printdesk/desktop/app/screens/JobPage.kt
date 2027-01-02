@@ -51,6 +51,7 @@ import app.printdesk.model.PrintStatus
 import app.printdesk.model.SliceOn
 import app.printdesk.model.became
 import app.printdesk.model.isActive
+import app.printdesk.model.plateWords
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -185,7 +186,7 @@ private fun PlateCard(services: Services, job: PrintJob, copies: List<JobPrint>,
   val plate = copies.first()
   Card(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-      Text(plate.plateName, style = Type.heading, maxLines = 1)
+      Text(plate.plateWords, style = Type.heading, maxLines = 1)
       val printers = copies.map { it.printerName }.distinct().joinToString(", ")
       Text("${if (copies.size == 1) "1 copy" else "${copies.size} copies"} · ${if (copies.all { it.slice != null }) "sliced for" else "for"} $printers · ${copies.map { it.engine.label }.distinct().joinToString(" and ")}", Modifier.weight(1f), style = Type.muted, maxLines = 1)
       // Copies for different printers are sliced apart, and then one set of numbers is not true of all.
@@ -201,6 +202,7 @@ private fun PlateCard(services: Services, job: PrintJob, copies: List<JobPrint>,
         Text("${duration(slice.seconds)} · ${grams(slice.grams)}" + if (copies.size > 1) " each" else "", style = Type.mono, maxLines = 1)
       }
     }
+    plate.parts?.let { Text(it.about, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), style = Type.muted) }
     for (print in copies) {
       Divider()
       CopyLine(services, job, print, copies.size, wide)
@@ -270,7 +272,7 @@ private fun Rail(state: JobScreen.State, job: PrintJob) {
     val shown = plates.firstOrNull { it.plateId == looking } ?: plates.first()
     // The model knows its slots by id, and the job by name.
     val names = services.recent.firstOrNull { it.id == job.projectId }?.versions?.firstOrNull { it.id == job.versionId }?.slots.orEmpty().associate { it.id to it.name }
-    PlateModel(services, job.projectId, shown.plateId, shown.plateName, { id -> job.slots.firstOrNull { it.slot == names[id] }?.hex }, Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(Space.radius)))
+    PlateModel(services, job.projectId, shown.plateId, shown.plateName, { id -> job.slots.firstOrNull { it.slot == names[id] }?.hex }, Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(Space.radius)), shown.parts)
     if (plates.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) { for (plate in plates) Chip(plate.plateName, plate == shown) { looking = plate.plateId } }
 
     var editing by remember(job.id) { mutableStateOf(false) }

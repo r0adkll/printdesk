@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.printdesk.desktop.InputFilament
+import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.SliceNumbers
 import app.printdesk.desktop.earlierSlices
 import app.printdesk.desktop.fitOf
@@ -18,11 +19,15 @@ import app.printdesk.model.Color
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.EstimateRequest
+import app.printdesk.model.Job
 import app.printdesk.model.Material
+import app.printdesk.model.ObjectShape
 import app.printdesk.model.OptionKind
 import app.printdesk.model.PlateCopies
 import app.printdesk.model.PlateEstimate
 import app.printdesk.model.PlateOnPrinter
+import app.printdesk.model.PlatePart
+import app.printdesk.model.PlateParts
 import app.printdesk.model.PresetRef
 import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
@@ -32,9 +37,12 @@ import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
 import app.printdesk.model.ResolvedJob
 import app.printdesk.model.SlicerId
+import app.printdesk.model.asPart
 import app.printdesk.model.idle
 import app.printdesk.model.machineSettings
 import app.printdesk.model.offered
+import app.printdesk.model.only
+import app.printdesk.model.title
 import app.printdesk.status.FilamentFit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -90,6 +98,11 @@ class NewJobForm(private val services: Services, private val session: Session, p
     private set
   /** The plates that are not to be printed, by name. */
   private var leftOut by mutableStateOf(emptySet<String>())
+  /** The parts of a plate that are not to be printed, by the plate's name (D125). */
+  private val partsOff = mutableStateMapOf<String, Set<PlatePart>>()
+  /** What could not be carried over from the parts chosen in the job this one is a duplicate of. */
+  var notCarried: List<String> by mutableStateOf(emptyList())
+    private set
   /** What adjustments were set to, by id. One the person left alone is not here, and goes by its default. */
   var adjusted: Map<String, AdjustmentValue> by mutableStateOf(seed.from?.adjustments.orEmpty())
     private set
@@ -143,6 +156,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
       recipes = ask { session.editor.recipes() }
     }
     // A job that is made again keeps its slicers, also where the recipe has another one by now.
+    if (seed.from != null && !loaded) carryParts(seed.from)
     if (seed.from != null && !loaded) engines = seed.from.prints.associate { it.plateName to it.engine }.filter { (plate, engine) -> engine != recipeEngine(plate) }
     if (colorway != null && project.colorways.none { it.id == colorway }) colorway = null
     // An answer the project no longer takes is dropped: an option that went, or a color no longer offered.
@@ -162,6 +176,32 @@ class NewJobForm(private val services: Services, private val session: Session, p
     } catch (e: Exception) {
       error = "$what: ${e.message ?: "the server did not answer"}"
     }
+  }
+
+  /**
+   * Chooses the parts that [from] was made for. In another version they are known by name, and what
+   * is not there any more, or is new, is said: nobody looked at it when the parts were chosen.
+   */
+  private fun carryParts(from: PrintJob) {
+    val said = mutableListOf<String>()
+    for ((plate, before) in from.prints.mapNotNull { print -> print.parts?.let { print.plateName to it } }.distinct()) {
+      val now = partsOn(plate).ifEmpty { continue }
+      fun List<PlatePart>.has(part: PlatePart) = any { it.name == part.name && it.occurrence == part.occurrence }
+      val (kept, off) = now.partition { before.printed.has(it) }
+      if (from.versionId != project.versions.last().id) {
+        if (kept.isEmpty()) {
+          said += "None of the parts this job printed of $plate are in the project's newest version, so all of it is ticked."
+          continue
+        }
+        before.printed.filterNot(now::has).let { gone -> if (gone.isNotEmpty()) said += "$plate no longer has ${gone.joinToString(", ") { before.title(it) }}, which this job printed." }
+        off.filterNot(before.leftOut::has).let { new -> if (new.isNotEmpty()) said += "$plate has ${new.joinToString(", ") { title(it, now) }} now, which this job did not know. It is left out." }
+        val numbers = { parts: List<PlatePart> -> parts.groupingBy { it.name }.eachCount() }
+        val had = numbers(before.printed + before.leftOut)
+        numbers(now).filter { (name, count) -> had[name] != null && had[name] != count }.keys.let { names -> if (names.isNotEmpty()) said += "$plate has another number of parts named ${names.joinToString(", ")} now. Check which are ticked." }
+      }
+      if (off.isNotEmpty()) partsOff[plate] = off.toSet()
+    }
+    notCarried = said
   }
 
   /** What has to be asked of the server again when it changes. */
@@ -190,7 +230,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
   val using: Set<String> get() = slicedFor.map { it.printerId }.toSet()
 
   /** What is sliced: each plate for each printer it goes to, once. */
-  val slicedFor: List<PlateOnPrinter> get() = ticked.flatMap { plate -> rowsOf(plate).mapNotNull { it.target?.printerId }.distinct().map { PlateOnPrinter(plate, it) } }
+  val slicedFor: List<PlateOnPrinter> get() = ticked.flatMap { plate -> rowsOf(plate).mapNotNull { it.target?.printerId }.distinct().map { PlateOnPrinter(plate, it, asked(plate)) } }
 
   /** Asks what each printer in use would slice with, for those not asked about yet. */
   suspend fun checkPrinters(using: Set<String>) {
@@ -207,9 +247,11 @@ class NewJobForm(private val services: Services, private val session: Session, p
     learnEstimates()
   }
 
+  private val estimatedFor: Any get() = Triple(asked, adjusted, partsOff.toMap())
+
   /** Asks the server about the plates this Mac has not sliced like this itself. Only for a line of detail, so nothing is said when it cannot tell. */
   private suspend fun learnEstimates() {
-    val about = asked to adjusted
+    val about = estimatedFor
     val open = slicedFor.filter { (plate, printer) -> on(plate, printer)?.isComplete == true && here(plate, printer) == null }
     val request = EstimateRequest(open, colorway, picks, adjusted, engines)
     val found = if (open.isEmpty()) emptyList() else try { ask { session.jobs.estimates(project.id, request) } } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
@@ -222,7 +264,34 @@ class NewJobForm(private val services: Services, private val session: Session, p
   val plates: List<String> get() = resolution?.jobs.orEmpty().map { it.name }
   val ticked: List<String> get() = plates.filter { it !in leftOut }
   fun isTicked(plate: String) = plate !in leftOut
-  fun tick(plate: String, on: Boolean) { leftOut = if (on) leftOut - plate else leftOut + plate }
+  fun tick(plate: String, on: Boolean) {
+    leftOut = if (on) leftOut - plate else leftOut + plate
+    // A plate to be printed has something to print.
+    if (on && partsOn(plate).all { it in partsOff[plate].orEmpty() }) partsOff -= plate
+  }
+
+  // Parts of a plate (D125)
+
+  private fun plateNow(plate: String): Job? = project.versions.last().jobs.firstOrNull { it.name == plate }
+  /** What can be ticked on a plate. None when the server does not say what is on it. */
+  fun partsOn(plate: String): List<PlatePart> = plateNow(plate)?.objects.orEmpty().map { it.asPart }
+  fun shapeOf(plate: String, part: PlatePart): ObjectShape? = plateNow(plate)?.objects?.firstOrNull { it.objectId == part.objectId }?.shape
+  fun isPrinted(plate: String, part: PlatePart) = part !in partsOff[plate].orEmpty()
+  /** With the last of its parts the plate itself is left out. */
+  fun tickPart(plate: String, part: PlatePart, on: Boolean) {
+    val off = partsOff[plate].orEmpty().let { if (on) it - part else it + part }
+    if (off.isEmpty()) partsOff -= plate else partsOff[plate] = off
+    if (partsOn(plate).all { it in off }) tick(plate, false)
+  }
+  fun tickAllParts(plate: String) { partsOff -= plate }
+  /** What is printed of a plate, or null when that is all of it. */
+  fun partsOf(plate: String): PlateParts? {
+    val (off, on) = partsOn(plate).partition { it in partsOff[plate].orEmpty() }
+    return if (off.isEmpty() || on.isEmpty()) null else PlateParts(on, off)
+  }
+  private fun asked(plate: String): List<PlatePart>? = partsOf(plate)?.printed?.map { it.copy(objectId = null) }
+  /** Whether a slot is printed with at all, as far as that is known. */
+  fun isNeeded(slot: String): Boolean = resolution?.slots?.firstOrNull { it.name == slot }?.let { found -> ticked.any { found.slotId in slotsOf(it) } } != false
 
   /** Where a plate's copies go. One machine takes all there are. */
   fun rowsOf(plate: String): List<CopyRow> {
@@ -297,7 +366,12 @@ class NewJobForm(private val services: Services, private val session: Session, p
   fun answer(option: ProjectOption): String? =
     picks[option.name] ?: project.colorways.firstOrNull { it.id == colorway }?.choices?.get(option.name) ?: option.defaultColor ?: option.defaultChoice
 
-  private fun slotsOf(plate: String): Set<String> = resolution?.jobs?.firstOrNull { it.name == plate }?.filaments.orEmpty().map { it.slotId }.toSet()
+  private fun slotsOf(plate: String): Set<String> = resolution?.jobs?.firstOrNull { it.name == plate }?.withChosen()?.filaments.orEmpty().map { it.slotId }.toSet()
+  /** Without the filaments that only parts left out would print with. */
+  private fun ResolvedJob.withChosen(): ResolvedJob {
+    val used = partsOf(name)?.let { plateNow(name)?.only(it)?.parts?.map { part -> part.slotId }?.toSet() } ?: return this
+    return copy(filaments = filaments.filter { it.slotId in used })
+  }
 
   /** The name the job has until the person gives it one: the project and the colors it is printed in. */
   val autoName: String get() {
@@ -352,7 +426,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
     }
   }
 
-  private fun on(plate: String, printerId: String): ResolvedJob? = onPrinter[printerId]?.jobs?.firstOrNull { it.name == plate }
+  private fun on(plate: String, printerId: String): ResolvedJob? = onPrinter[printerId]?.jobs?.firstOrNull { it.name == plate }?.withChosen()
   private val ResolvedJob.isComplete get() = machine != null && process != null && filaments.all { it.preset != null }
 
   /** Such as "0.4 mm nozzle · 0.20 mm layers", or the recipe's name when the presets do not say. */
@@ -373,7 +447,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
     val engine = if (job.engine in services.slicers.ids) services.slicers[job.engine] else return null
     val settings = settingsOn(plate, printerId) ?: return null
     val settled = Adjustments.settle(settings.process, settings.machine, settings.engine, adjusted, services.jobs.adjustments.orEmpty())
-    return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, engine, settled.machineSettings)
+    return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, engine, settled.machineSettings, partsOf(plate))
   }
 
   /** What a plate came to when this Mac sliced it just like this. */
@@ -384,7 +458,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
 
   /** The time and weight of the whole job, when every plate of it was sliced before just like this, here or on the server. */
   val forecast: Forecast? get() {
-    val there = estimated.takeIf { it.first == asked to adjusted }?.second.orEmpty()
+    val there = estimated.takeIf { it.first == estimatedFor }?.second.orEmpty()
     val each = ticked.flatMap { plate ->
       rowsOf(plate).map { row ->
         val printer = row.target?.printerId ?: return null
@@ -438,7 +512,7 @@ class NewJobForm(private val services: Services, private val session: Session, p
     creating = true
     error = null
     try {
-      val plates = ticked.map { plate -> PlateCopies(plate, rowsOf(plate).map { CopiesOn(it.count, it.target!!.machineId, it.target.printerId.takeIf { _ -> it.target.machineId == null }) }) }
+      val plates = ticked.map { plate -> PlateCopies(plate, rowsOf(plate).map { CopiesOn(it.count, it.target!!.machineId, it.target.printerId.takeIf { _ -> it.target.machineId == null }) }, asked(plate)) }
       // One the server no longer has would be refused, as from a job that is duplicated.
       val known = services.jobs.adjustments?.map { it.id }
       val adjustments = adjusted.filterKeys { known == null || it in known }
@@ -446,7 +520,9 @@ class NewJobForm(private val services: Services, private val session: Session, p
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      error = "The job was not created: ${e.message ?: "the server did not answer"}"
+      // That is how a server from before parts could be chosen takes a request that names some.
+      val old = e is ServerRefusal && e.status == 400 && ticked.any { partsOf(it) != null }
+      error = "The job was not created: " + if (old) "this server cannot print only some parts of a plate yet. Update it, or tick them all." else e.message ?: "the server did not answer"
       return null
     } finally {
       creating = false

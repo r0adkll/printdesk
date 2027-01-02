@@ -3,7 +3,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { JobPrint, MachinePrint, MachineStatus, PrinterState, PrintJob } from "@/lib/api";
-import { useRefreshInterval } from "@/lib/jobs";
+import { printName, useRefreshInterval } from "@/lib/jobs";
 
 type Kind = NonNullable<MachineStatus["problem"]>["kind"];
 
@@ -94,7 +94,7 @@ export function heatWords(state: PrinterState) {
 export type Work = { jobId: string; jobName: string; projectName: string; printName: string; print: JobPrint };
 
 const named = (job: { id: string; name: string; projectName: string; quantity: number }, print: JobPrint): Work =>
-  ({ jobId: job.id, jobName: job.name, projectName: job.projectName, printName: job.quantity === 1 ? print.plateName : `${print.plateName} ${print.copy} of ${job.quantity}`, print });
+  ({ jobId: job.id, jobName: job.name, projectName: job.projectName, printName: printName(print, job.quantity), print });
 
 /** The print a machine is at, those that are to go to it, and the last that ended on it. */
 export function workOf(machineId: string, status: MachineStatus | undefined, active: PrintJob[], ended: MachinePrint[]) {

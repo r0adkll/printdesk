@@ -1,0 +1,2 @@
+-- A job can print some of a plate's parts and leave the others out (D125). All there were print whole plates.
+ALTER TABLE print_job ADD COLUMN parts_json TEXT NOT NULL DEFAULT '{}';

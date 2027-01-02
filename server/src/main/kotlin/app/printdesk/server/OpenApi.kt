@@ -155,7 +155,7 @@ object OpenApi {
     Operation("DELETE", "$P/projects/{id}/colorways/{colorway}", "Delete a colorway", status = 204),
     Operation("GET", "$P/projects/{id}/jobs/{job}/thumbnail", "The slicer's picture of the plate a job prints (PNG)", binaryResponse = true),
     Operation("POST", "$P/projects/{id}/preview", "A picture of the project in the colours of some choices (PNG)", PreviewRequest.serializer(), binaryResponse = true),
-    Operation("GET", "$P/projects/{id}/jobs/{job}/mesh", "The geometry of one job, a part at a time with its slot, packed for drawing in three dimensions", binaryResponse = true),
+    Operation("GET", "$P/projects/{id}/jobs/{job}/mesh", "The geometry of one job, a part at a time with its slot, packed for drawing in three dimensions; with only, just the objects with those ids, separated by commas", binaryResponse = true, optionalQuery = listOf("only")),
     Operation("POST", "$P/projects/{id}/jobs/{job}/preview", "A picture of one job in the colours of some choices (PNG)", PreviewRequest.serializer(), binaryResponse = true),
     Operation("POST", "$P/projects/{id}/estimates", "What plates came to when the server last sliced them exactly as they would be now; those it never did are left out", EstimateRequest.serializer(), list(PlateEstimate.serializer())),
     Operation("POST", "$P/projects/{id}/resolve", "What a set of choices would print, and what is missing", ResolveRequest.serializer(), Resolution.serializer()),

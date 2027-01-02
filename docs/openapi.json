@@ -4278,7 +4278,7 @@
     "/api/v1/projects/{id}/jobs/{job}/mesh": {
       "get": {
         "operationId": "getProjectsByIdJobsByJobMesh",
-        "summary": "The geometry of one job, a part at a time with its slot, packed for drawing in three dimensions",
+        "summary": "The geometry of one job, a part at a time with its slot, packed for drawing in three dimensions; with only, just the objects with those ids, separated by commas",
         "parameters": [
           {
             "name": "id",
@@ -4292,6 +4292,14 @@
             "name": "job",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -6876,6 +6884,16 @@
           },
           "engine": {
             "type": "string"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlateParts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6889,7 +6907,8 @@
           "filaments",
           "warnings",
           "adjustments",
-          "engine"
+          "engine",
+          "parts"
         ]
       },
       "JobPart": {
@@ -7066,6 +7085,16 @@
                 "type": "null"
               }
             ]
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlateParts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7090,7 +7119,8 @@
           "sliceOn",
           "tooLight",
           "sentOverLan",
-          "lanSend"
+          "lanSend",
+          "parts"
         ]
       },
       "JobSeam": {
@@ -8009,11 +8039,25 @@
             "items": {
               "$ref": "#/components/schemas/CopiesOn"
             }
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlatePart"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "plate",
-          "copies"
+          "copies",
+          "parts"
         ]
       },
       "PlateEstimate": {
@@ -8053,11 +8097,73 @@
           },
           "printerId": {
             "type": "string"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlatePart"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "plate",
-          "printerId"
+          "printerId",
+          "parts"
+        ]
+      },
+      "PlatePart": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "occurrence": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "objectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "occurrence",
+          "objectId"
+        ]
+      },
+      "PlateParts": {
+        "type": "object",
+        "properties": {
+          "printed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatePart"
+            }
+          },
+          "leftOut": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatePart"
+            }
+          }
+        },
+        "required": [
+          "printed",
+          "leftOut"
         ]
       },
       "Preset": {

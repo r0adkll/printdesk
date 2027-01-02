@@ -180,4 +180,41 @@ object JobFile {
    * where each plate's prime tower stands and which build plate the file was set up for.
    */
   val LAYOUT_KEYS = setOf("wipe_tower_x", "wipe_tower_y", "curr_bed_type", "flush_multiplier")
+
+  /**
+   * Has [objectIds] not printed with plate [plateIndex], and everything else stay as and where it is (D125).
+   * They are switched off where the plate places them, as a person would in the slicer, and taken off
+   * the plate's list: with only the first OrcaSlicer still names them as printed. They stay in the file, since
+   * layer heights and the like are kept by an object's number in it, and would go to another one.
+   */
+  fun withoutObjects(archive: ThreeMfArchive, plateIndex: Int, objectIds: Set<String>): ThreeMfArchive {
+    if (objectIds.isEmpty()) return archive
+    val root = Xml.parse(archive.text(ThreeMfArchive.MODEL_SETTINGS) ?: throw IllegalArgumentException("the archive has no model settings"))
+    val plate = root.elements("plate").firstOrNull { it.metadata("plater_id") == plateIndex.toString() } ?: throw IllegalArgumentException("the archive has no plate $plateIndex")
+    val gone = plate.elements("model_instance").filter { it.metadata("object_id") in objectIds }
+    // An object can be on other plates too. Its places are numbered in the order the model has them.
+    val places = gone.map { it.metadata("object_id")!! to (it.metadata("instance_id")?.toIntOrNull() ?: 0) }.toMutableSet()
+    require(places.map { it.first }.toSet() == objectIds) { "plate $plateIndex does not have all of the objects $objectIds" }
+    plate.children.removeAll { child -> gone.any { it === child } }
+
+    val model = archive.text(ThreeMfMeshes.ROOT_MODEL) ?: throw IllegalArgumentException("the archive has no model")
+    val build = model.lastIndexOf("<build").coerceAtLeast(0)
+    val seen = HashMap<String, Int>()
+    val switched = ITEM.replace(model.substring(build)) { item ->
+      val id = OBJECT_ID.find(item.value)?.groupValues?.get(1) ?: return@replace item.value
+      val number = seen.getOrElse(id) { 0 }.also { seen[id] = it + 1 }
+      if (!places.remove(id to number)) return@replace item.value
+      item.value.replace(PRINTABLE, "").replaceFirst("<item", "<item printable=\"0\"")
+    }
+    require(places.isEmpty()) { "the model does not place $places" }
+    return archive
+      .with(ThreeMfMeshes.ROOT_MODEL, (model.substring(0, build) + switched).encodeToByteArray())
+      .with(ThreeMfArchive.MODEL_SETTINGS, Xml.write(root).encodeToByteArray())
+  }
+
+  private fun XmlElement.metadata(key: String): String? = elements("metadata").firstOrNull { it.attributes["key"] == key }?.attributes?.get("value")
+
+  private val ITEM = Regex("<item\\s[^>]*>")
+  private val OBJECT_ID = Regex("\\sobjectid=\"([^\"]*)\"")
+  private val PRINTABLE = Regex("\\sprintable=\"[^\"]*\"")
 }

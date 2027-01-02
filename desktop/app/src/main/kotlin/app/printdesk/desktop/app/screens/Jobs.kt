@@ -54,6 +54,7 @@ import app.printdesk.desktop.app.waitsForYou
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
+import app.printdesk.model.nameOf
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
 import com.slack.circuit.runtime.presenter.Presenter
@@ -263,7 +264,12 @@ private fun PrintRow(services: Services, job: PrintJob, print: JobPrint, wide: B
     Modifier.fillMaxWidth().background(Ink.sunken).padding(start = 48.dp, end = Space.m, top = Space.s, bottom = Space.s),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
   ) {
-    Text(job.nameOf(print), Modifier.width(if (job.quantity > 1) 150.dp else 100.dp), style = Type.heading, maxLines = 1)
+    val width = Modifier.width(if (job.quantity > 1 || print.parts != null) 150.dp else 100.dp)
+    if (print.parts == null) Text(job.nameOf(print), width, style = Type.heading, maxLines = 1)
+    else Column(width, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(print.copy(parts = null).nameOf(job.quantity), style = Type.heading, maxLines = 1)
+      Text(print.parts!!.words, style = Type.label, maxLines = 2)
+    }
     PrintMachine(services, job, print, Modifier.width(if (wide) 200.dp else 170.dp), change = false)
     Box(Modifier.width(128.dp)) { StatusPill(print.status, print.progress, print.code, sending = services.jobs.isServerSending(print)) }
     PrintNote(services, job, print, Modifier.weight(1f))

@@ -1,11 +1,13 @@
 package app.printdesk.desktop.app.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -60,11 +63,14 @@ import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Tick
 import app.printdesk.desktop.app.ui.Tone
 import app.printdesk.desktop.app.ui.Type
+import app.printdesk.model.ObjectShape
 import app.printdesk.model.OptionKind
 import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
 import app.printdesk.model.SlicerId
 import app.printdesk.model.offered
+import app.printdesk.model.plateWords
+import app.printdesk.model.title
 import kotlinx.coroutines.launch
 
 /**
@@ -225,7 +231,7 @@ private fun Options(services: Services, form: NewJobForm) = Section("Options") {
   Grid(ways, 2) { it() }
   Grid(project.options.filter { it.kind == OptionKind.COLOR }, 3) { option ->
     val offered = option.offered(form.colors).sortedBy { it.name.lowercase() }
-    Under(option.name) { ColorPick("${option.slot ?: option.name} color", offered, services.materials, form.answer(option), Modifier.fillMaxWidth()) { form.pick(option.name, it) } }
+    Under(option.name + if (option.slot?.let(form::isNeeded) == false) " · not needed" else "") { ColorPick("${option.slot ?: option.name} color", offered, services.materials, form.answer(option), Modifier.fillMaxWidth()) { form.pick(option.name, it) } }
   }
 }
 
@@ -241,6 +247,7 @@ private fun Plates(services: Services, form: NewJobForm) = Section(
 ) {
   val targets = services.watch.targets()
   if (form.gaps.isNotEmpty()) Notice(listOf("Still to set up:") + form.gaps.map { "• $it" } + WHERE_TO_SET_UP, Tone.Warning)
+  if (form.notCarried.isNotEmpty()) Notice(form.notCarried, Tone.Warning)
   for (plate in form.plates) {
     val on = form.isTicked(plate)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -263,10 +270,57 @@ private fun Plates(services: Services, form: NewJobForm) = Section(
               Text("$sum of ${form.quantity} copies placed", style = if (sum == form.quantity) Type.muted else Type.body.copy(color = Ink.warn), maxLines = 1)
             }
           }
+          Parts(form, plate)
         }
       } else {
         Text("Left out", Modifier.padding(vertical = 8.dp), style = Type.muted)
       }
+    }
+  }
+}
+
+/** What is printed of a plate (D125). It is nearly always all of it, so the parts are folded up until asked for. */
+@Composable
+private fun Parts(form: NewJobForm, plate: String) {
+  val all = form.partsOn(plate)
+  if (all.size < 2) return
+  val some = form.partsOf(plate)
+  // One that is not all there is stays in sight, whoever made the choice.
+  var open by remember(form, plate) { mutableStateOf(false) }
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+    Button(if (open) "Hide parts" else "Choose parts", { open = !open }, Modifier.semantics { contentDescription = "${if (open) "Hide" else "Choose"} the parts of $plate" })
+    Text(some?.words ?: "All ${all.size} parts", Modifier.weight(1f, fill = false), style = if (some == null) Type.muted else Type.body.copy(color = Ink.accentText), maxLines = 1)
+    if (some != null) Button("All parts", { form.tickAllParts(plate) }, Modifier.semantics { contentDescription = "Print all parts of $plate" })
+  }
+  if (!open) return
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+    val largest = all.maxOf { form.shapeOf(plate, it).across }.coerceAtLeast(0.1)
+    for (part in all) PartCard(title(part, all), form.shapeOf(plate, part), largest, form.isPrinted(plate, part), "Print ${title(part, all)} of $plate") { form.tickPart(plate, part, it) }
+  }
+  Text("The others stay where they are on the plate. This holds for every copy.", style = Type.label)
+}
+
+private val PART_WIDE = 128.dp
+private val PART_TALL = 64.dp
+
+/** The longer side as it lies on the plate, in mm. */
+private val ObjectShape?.across: Double get() = if (this == null) 0.0 else maxOf(high[0] - low[0], high[1] - low[1])
+
+@Composable
+private fun PartCard(title: String, shape: ObjectShape?, largest: Double, on: Boolean, description: String, onTick: (Boolean) -> Unit) {
+  val card = RoundedCornerShape(8.dp)
+  Column(
+    Modifier.width(PART_WIDE).clip(card).background(Ink.raised).border(1.dp, if (on) Ink.accent else Ink.border, card).clickable(role = Role.Checkbox) { onTick(!on) }
+      .semantics(mergeDescendants = true) { toggleableState = if (on) ToggleableState.On else ToggleableState.Off; contentDescription = description },
+  ) {
+    val outline = remember(shape, largest) {
+      // Small beside what is large, but never too small to know by its shape.
+      shape?.let { DrawnOutline(it, PART_WIDE, PART_TALL, 8f, (it.across / largest).toFloat().coerceIn(0.3f, 1f)) }
+    }
+    if (outline != null) Canvas(Modifier.size(PART_WIDE, PART_TALL).alpha(if (on) 1f else 0.4f)) { with(outline) { draw(Ink.hover, if (on) Ink.accent else Ink.muted) } }
+    Row(Modifier.padding(horizontal = Space.s, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      Tick(on)
+      Text(title, Modifier.alpha(if (on) 1f else 0.6f), maxLines = 2)
     }
   }
 }
@@ -349,7 +403,7 @@ private fun Outcome(services: Services, form: NewJobForm) {
   Box(Modifier.fillMaxWidth().height(230.dp).background(STAGE)) {
     if (shown != null) {
       val shades = form.resolution?.slots.orEmpty().associate { it.slotId to it.color?.hex }
-      PlateModel(services, form.project.id, shown.jobId, shown.name, shades::get, Modifier.fillMaxSize())
+      PlateModel(services, form.project.id, shown.jobId, shown.name, shades::get, Modifier.fillMaxSize(), form.partsOf(shown.name))
     }
     if (plates.size > 1) Row(Modifier.padding(Space.m), horizontalArrangement = Arrangement.spacedBy(Space.s)) { for (plate in plates) Chip(plate.name, plate == shown) { looking = plate.name } }
   }
@@ -358,7 +412,7 @@ private fun Outcome(services: Services, form: NewJobForm) {
       for ((printerId, rows) in form.rowsOf(plate).filter { it.target != null }.groupBy { it.target!!.printerId }) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
           Text(plate, Modifier.widthIn(min = 44.dp, max = 110.dp), style = Type.heading, maxLines = 1)
-          Text(listOfNotNull("for ${watch.printer(printerId)?.name ?: "the printer"}", form.recipe(plate, printerId)).joinToString(" · "), Modifier.weight(1f), style = Type.muted, maxLines = 1)
+          Text(listOfNotNull(form.partsOf(plate)?.words, "for ${watch.printer(printerId)?.name ?: "the printer"}", form.recipe(plate, printerId)).joinToString(" · "), Modifier.weight(1f), style = Type.muted, maxLines = 1)
           val on = rows.joinToString(", ") { row -> (watch.nameOf(row.target!!) ?: "?") + if (form.quantity > 1) " × ${row.count}" else "" }
           Text(on, Modifier.widthIn(max = 170.dp), maxLines = 1)
         }
@@ -393,7 +447,7 @@ private fun LoadCard(services: Services, form: NewJobForm, target: Target, plate
   Card(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
       MachineName(services.watch, target, services.watch.printer(target.printerId)?.name ?: "This printer", Modifier.weight(1f))
-      Text("prints ${plates.joinToString(", ")}", style = Type.muted, maxLines = 1)
+      Text("prints ${plates.joinToString(", ") { plateWords(it, form.partsOf(it)) }}", style = Type.muted, maxLines = 1)
     }
     Divider()
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

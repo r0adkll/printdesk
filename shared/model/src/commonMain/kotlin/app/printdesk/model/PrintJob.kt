@@ -94,6 +94,8 @@ data class JobPrint(
   val sentOverLan: Boolean = false,
   /** Set while the server is sending it to the machine. Its status is still [PrintStatus.READY] then. */
   val lanSend: LanSendProgress? = null,
+  /** What it has of its plate, when the job was made for some of its parts only (D125). Null when it has all of it. */
+  val parts: PlateParts? = null,
 )
 
 @Serializable
@@ -240,7 +242,12 @@ data class EstimateRequest(
 
 /** A plate, by its name, sliced for a printer. */
 @Serializable
-data class PlateOnPrinter(val plate: String, val printerId: String)
+data class PlateOnPrinter(
+  val plate: String,
+  val printerId: String,
+  /** As in [PlateCopies]. */
+  val parts: List<PlatePart>? = null,
+)
 
 /** What one copy of a plate takes, going by an earlier slice. */
 @Serializable
@@ -248,7 +255,12 @@ data class PlateEstimate(val plate: String, val printerId: String, val seconds: 
 
 /** Where the copies of one plate are printed. They add up to the job's quantity. */
 @Serializable
-data class PlateCopies(val plate: String, val copies: List<CopiesOn>)
+data class PlateCopies(
+  val plate: String,
+  val copies: List<CopiesOn>,
+  /** The parts of the plate to print, the same for every copy (D125). Left out, all of them are. */
+  val parts: List<PlatePart>? = null,
+)
 
 /** So many copies on one machine, or for a printer when no machine is chosen. */
 @Serializable
