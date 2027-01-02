@@ -352,12 +352,29 @@ function Details({ job, onSaved }: { job: PrintJob; onSaved: (job: PrintJob) => 
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** What the job has an adjustment set to. Which plates it changes depends on their recipes, so that is said along with it. */
-function adjusted(job: PrintJob, adjustment: Adjustment) {
-  if (!job.prints.some((print) => adjustment.engines.includes(print.engine))) return adjustment.notNeeded;
+/**
+ * What became of an adjustment, one line for each way it went: what was done to a plate that has been
+ * sliced, and otherwise what the job has it set to. As `PrintJob.became` in the shared model, which
+ * the desktop app uses.
+ */
+function became(job: PrintJob, adjustment: Adjustment): string[] {
   const own = job.adjustments[adjustment.id];
   const on = (own ?? adjustment.default) === "ON";
-  return `${on ? "On" : "Off"}${own ? "" : " by default"}${on ? `, for ${adjustment.appliesTo}` : ""}`;
+  const doneTo = (print: JobPrint) => print.slice?.adjustments?.find((each) => each.id === adjustment.id);
+  const fate = (print: JobPrint) => {
+    // A copy that is still to be sliced goes the way of those that have been.
+    const done = doneTo(print) ?? job.prints.filter((each) => each.plateId === print.plateId && each.printerId === print.printerId).map(doneTo).find(Boolean);
+    if (done) return done.outcome === "APPLIED" ? "Applied" : done.outcome === "OFF" ? "Off" : done.reason ?? "Not applicable";
+    if (!on) return own ? "Off" : "Off by default";
+    return `On${own ? "" : " by default"}, for ${adjustment.appliesTo}${adjustment.engines.includes(print.engine) ? "" : ", unless the printer's preset already has it"}`;
+  };
+  const fates = [...new Set(job.prints.map(fate))];
+  if (fates.length < 2) return fates;
+  const isSplit = (plate: string) => new Set(job.prints.filter((print) => print.plateName === plate).map(fate)).size > 1;
+  return fates.map((each) => {
+    const plates = job.prints.filter((print) => fate(print) === each).map((print) => (isSplit(print.plateName) ? `${print.plateName} on ${print.printerName}` : print.plateName));
+    return `${[...new Set(plates)].join(", ")}: ${each}`;
+  });
 }
 
 function Options({ job }: { job: PrintJob }) {
@@ -380,7 +397,7 @@ function Options({ job }: { job: PrintJob }) {
       </ul>
       {adjustments.length > 0 && (
         <dl aria-label="Slicing adjustments" className="mt-1 flex flex-col gap-3 text-sm">
-          {adjustments.map((each) => <Fact key={each.id} term={each.label}><span title={each.explanation}>{adjusted(job, each)}</span></Fact>)}
+          {adjustments.map((each) => <Fact key={each.id} term={each.label}>{became(job, each).map((line) => <span key={line} className="block" title={each.explanation}>{line}</span>)}</Fact>)}
         </dl>
       )}
     </section>

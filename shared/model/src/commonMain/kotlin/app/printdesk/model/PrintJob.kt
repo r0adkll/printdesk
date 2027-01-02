@@ -158,6 +158,8 @@ data class PrintSlice(
   val slicedOn: String,
   /** The file as the server has it (D115). Null when it has none: it was sliced elsewhere, or was deleted some time after its job was done. Passed over in a report. */
   val file: SlicedFile? = null,
+  /** What became of each slicing adjustment when it was sliced (D119). Null where that is not known: it was sliced before this was kept, or by an app that does not say. */
+  val adjustments: List<PackageAdjustment>? = null,
 )
 
 /** A sliced file on the server. */

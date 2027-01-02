@@ -184,7 +184,7 @@ class Slicing(
     val made = sliced.earlier(key, what.since) ?: run(pkg, key, what.anyWeight)
     printJobs.slicedHere(what) {
       // Gone again if the last job that had it was deleted this very moment. Then it is made anew.
-      if (sliced.find(made.fingerprint) == null) null else PrintSlice(made.seconds, made.grams.sum(), made.grams, made.fingerprint, SLICED_ON)
+      if (sliced.find(made.fingerprint) == null) null else PrintSlice(made.seconds, made.grams.sum(), made.grams, made.fingerprint, SLICED_ON, adjustments = pkg.adjustments)
     }
   }
 

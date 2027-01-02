@@ -226,11 +226,24 @@ test("jobs: a job's page says what its slicing adjustments were set to", async (
   await shot(page, "job-page-adjustment-off");
   expect((await request.delete(`/api/v1/jobs/${job.id}`, { headers: auth() })).ok()).toBeTruthy();
 
-  // With every plate in OrcaSlicer there is nothing for it to do.
+  // In OrcaSlicer it depends on the printer's preset, so until a plate is sliced nobody knows.
   const orca = await makeJob(request, "All in OrcaSlicer", { engines: { Case: "orca", Inserts: "orca" } });
   await page.goto(`/jobs/${orca.id}`);
-  await expect(page.getByRole("region", { name: "Options and colors" })).toContainText("Route layer starts around wallsNot needed: Orca's printer presets already do this");
+  const options = page.getByRole("region", { name: "Options and colors" });
+  await expect(options).toContainText("Route layer starts around wallsOn by default, for plates whose recipe avoids crossing walls, unless the printer's preset already has it");
   await expect(page.getByText(/with OrcaSlicer$/)).toHaveCount(2);
+
+  // Then it says what was done to each.
+  const sliced = async (plate: string, outcome: Record<string, unknown>) => {
+    const print = orca.prints.find((each) => each.plateName === plate)!;
+    await send(request, "put", `/jobs/${orca.id}/prints/${print.id}/slice`, { printerId: print.printerId, slice: {
+      seconds: 600, grams: 12, filamentGrams: [12], fingerprint: "b".repeat(64), slicedOn: "Study Mac", adjustments: [{ id: "route-layer-starts", ...outcome }],
+    } });
+  };
+  await sliced("Case", { outcome: "APPLIED", machineSettings: { farthest_point_timelapse: "1" } });
+  await sliced("Inserts", { outcome: "NOT_APPLICABLE", reason: "Not needed: Orca's printer presets already do this" });
+  await page.reload();
+  await expect(options).toContainText("Case: AppliedInserts: Not needed: Orca's printer presets already do this");
   await shot(page, "job-page-orca");
   expect((await request.delete(`/api/v1/jobs/${orca.id}`, { headers: auth() })).ok()).toBeTruthy();
 });

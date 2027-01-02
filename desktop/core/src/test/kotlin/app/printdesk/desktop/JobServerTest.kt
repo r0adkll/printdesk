@@ -1,5 +1,7 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.AdjustmentOutcome
+import app.printdesk.model.PackageAdjustment
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.PlateCopies
@@ -67,6 +69,18 @@ class JobServerTest {
     )
     assertTrue("\"fingerprint\":\"ab\"" in bodies[6] && "\"slicedOn\":\"here\"" in bodies[6])
     assertTrue("\"status\":\"DONE\"" in bodies.last())
+  }
+
+  @Test
+  fun `a server that does not know what was adjusted is told the rest`() {
+    status = 400
+    answer = """{"error":"Encountered an unknown key 'adjustments'"}"""
+    val slice = PrintSlice(1, 2.0, listOf(2.0), "ab", "here", adjustments = listOf(PackageAdjustment("route-layer-starts", AdjustmentOutcome.APPLIED)))
+    assertFailsWith<ServerRefusal> { api.reportSlice("j", "x", ReportSlice("r", slice)) }
+    assertEquals(listOf(true, false), bodies.map { "adjustments" in it })
+    // Without it there is nothing to leave out.
+    assertFailsWith<ServerRefusal> { api.reportSlice("j", "x", ReportSlice("r", slice.copy(adjustments = null))) }
+    assertEquals(3, bodies.size)
   }
 
   @Test

@@ -1373,10 +1373,10 @@ class AppTest {
     waitForIdle()
     assertEquals(emptyMap(), server.asked.single().adjustments)
     press("Open job Pocket Case · Black, Gold")
-    onNode(androidx.compose.ui.test.hasText(routing) and androidx.compose.ui.test.hasText("On by default, for plates whose recipe avoids crossing walls")).performScrollTo()
+    onNode(androidx.compose.ui.test.hasText(routing) and androidx.compose.ui.test.hasText("Avoid crossing walls is off in this recipe")).performScrollTo()
     Thread.sleep(300)
     waitForIdle()
-    shot("46-job-slicing-default")
+    shot("46-job-slicing-not-applicable")
   }
 
   @Test
@@ -1406,7 +1406,9 @@ class AppTest {
 
     press("Open job ${server.made.single().name}")
     assertEquals(2, onAllNodes(androidx.compose.ui.test.hasText("1 copy · sliced for P2S · OrcaSlicer")).fetchSemanticsNodes().size)
-    onNodeWithText("Not needed: Orca's printer presets already do this").assertExists()
+    // What was done, and not what is so with Orca as a rule.
+    onNode(androidx.compose.ui.test.hasText(routing) and androidx.compose.ui.test.hasText("Applied")).performScrollTo()
+    onNodeWithText("Not needed", substring = true).assertDoesNotExist()
     onNodeWithText("On by default", substring = true).assertDoesNotExist()
     Thread.sleep(300)
     waitForIdle()

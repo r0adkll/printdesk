@@ -175,8 +175,15 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun printPackage(jobId: String, printId: String) = get("/jobs/$jobId/prints/$printId/package", JobPackage.serializer())
   override fun savePrintMachine(jobId: String, printId: String, machine: SavePrintMachine) =
     send("/jobs/$jobId/prints/$printId/machine", SavePrintMachine.serializer(), machine, PrintJob.serializer(), put = true)
-  override fun reportSlice(jobId: String, printId: String, report: ReportSlice) =
-    send("/jobs/$jobId/prints/$printId/slice", ReportSlice.serializer(), report, PrintJob.serializer(), put = true)
+  override fun reportSlice(jobId: String, printId: String, report: ReportSlice): PrintJob {
+    fun report(said: ReportSlice) = send("/jobs/$jobId/prints/$printId/slice", ReportSlice.serializer(), said, PrintJob.serializer(), put = true)
+    return try {
+      report(report)
+    } catch (e: ServerRefusal) {
+      // A server from before D119 refuses what it does not know of.
+      if (e.status == 400 && report.slice.adjustments != null) report(report.copy(slice = report.slice.copy(adjustments = null))) else throw e
+    }
+  }
   override fun reportSliceFailure(jobId: String, printId: String, report: ReportSliceFailure) =
     send("/jobs/$jobId/prints/$printId/slice-failure", ReportSliceFailure.serializer(), report, PrintJob.serializer(), put = true)
   // Said only when it is the server, which one too old to slice is never asked to.

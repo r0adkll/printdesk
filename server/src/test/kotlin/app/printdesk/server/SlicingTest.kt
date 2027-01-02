@@ -5,6 +5,7 @@ import app.printdesk.engine.SliceSource
 import app.printdesk.engine.SlicedJob
 import app.printdesk.engine.SlicerEngine
 import app.printdesk.engine.SlicerEngines
+import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.ApiError
 import app.printdesk.model.ConfirmImport
 import app.printdesk.model.CopiesOn
@@ -164,6 +165,8 @@ class SlicingTest {
     val slice = job.prints.map { it.slice }.distinct().single()!!
     assertEquals(listOf(600L, 10.0, "the server"), listOf(slice.seconds, slice.grams, slice.slicedOn))
     assertTrue(job.prints.all { it.sliceOn == SliceOn.SERVER })
+    // This recipe crosses walls. What became of the adjustment is kept with each print.
+    assertEquals(listOf(AdjustmentOutcome.NOT_APPLICABLE), slice.adjustments?.map { it.outcome })
 
     val answer = server.client.get(job.path(1) + "/sliced")
     val bytes = answer.readRawBytes()

@@ -48,6 +48,41 @@ class AdjustmentsTest {
     assertEquals(JsonObject(emptyMap()), settle(avoids, off).machineSettings)
   }
 
+  private fun print(plate: String, engine: SlicerId, done: AdjustmentOutcome? = null, reason: String? = null, printer: String = "P1S") = JobPrint(
+    "$plate-$printer", "PD-7K3F2A-1", plate, plate, 1, printer, printer, null, null, PrintStatus.READY, StatusSource.DESKTOP, null, null,
+    PrintSlice(60, 1.0, listOf(1.0), "a", "desk", adjustments = done?.let { listOf(PackageAdjustment(id, it, reason = reason)) }), null, null, null, engine,
+  )
+
+  private fun became(vararg prints: JobPrint, chosen: Map<String, AdjustmentValue> = emptyMap()) =
+    PrintJob("j", "PD-7K3F2A", "p", "Case", "v", 1, "Job", null, null, 1, null, null, emptyMap(), emptyList(), prints.toList(), 0, 0, adjustments = chosen).became(Adjustments.all.single { it.id == id })
+
+  @Test
+  fun aJobSaysWhatWasDoneToEachPlate() {
+    // Orca's printer presets have it as a rule, and then there is nothing to do. One that has it off gets it.
+    val notNeeded = "Not needed: Orca's printer presets already do this"
+    assertEquals(listOf("Applied"), became(print("Lid", SlicerId.ORCA, AdjustmentOutcome.APPLIED), print("Case", SlicerId.ORCA, AdjustmentOutcome.APPLIED)))
+    assertEquals(listOf(notNeeded), became(print("Lid", SlicerId.ORCA, AdjustmentOutcome.NOT_APPLICABLE, notNeeded)))
+    assertEquals(listOf("Off"), became(print("Lid", SlicerId.BAMBU, AdjustmentOutcome.OFF), chosen = mapOf(id to AdjustmentValue.OFF)))
+    assertEquals(
+      listOf("Lid, Case: Applied", "Inserts: $crossing"),
+      became(print("Lid", SlicerId.BAMBU, AdjustmentOutcome.APPLIED), print("Case", SlicerId.ORCA, AdjustmentOutcome.APPLIED), print("Inserts", SlicerId.ORCA, AdjustmentOutcome.NOT_APPLICABLE, crossing)),
+    )
+    assertEquals(
+      listOf("Lid on P1S: Applied", "Lid on P2S: $notNeeded"),
+      became(print("Lid", SlicerId.ORCA, AdjustmentOutcome.APPLIED), print("Lid", SlicerId.ORCA, AdjustmentOutcome.NOT_APPLICABLE, notNeeded, "P2S")),
+    )
+  }
+
+  @Test
+  fun untilAPlateIsSlicedAJobSaysWhatItIsSetTo() {
+    val bambu = "On by default, for plates whose recipe avoids crossing walls"
+    assertEquals(listOf(bambu), became(print("Lid", SlicerId.BAMBU)))
+    assertEquals(listOf("$bambu, unless the printer's preset already has it"), became(print("Lid", SlicerId.ORCA)))
+    assertEquals(listOf("Off"), became(print("Lid", SlicerId.ORCA), chosen = mapOf(id to AdjustmentValue.OFF)))
+    // Another copy of it has been.
+    assertEquals(listOf("Applied"), became(print("Lid", SlicerId.BAMBU), print("Lid", SlicerId.BAMBU, AdjustmentOutcome.APPLIED)))
+  }
+
   @Test
   fun aJobCanOnlyKeepWhatThereIs() {
     assertNull(Adjustments.problem(mapOf(id to AdjustmentValue.OFF)))

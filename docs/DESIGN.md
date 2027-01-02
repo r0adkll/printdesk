@@ -1922,3 +1922,12 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     printer. Repeated endings are now dropped where reports are read, so the log
     and the Machines page both have the name the file really had. Finding a
     print's code never depended on it.
+  - **A job says what was adjusted, not what it was set to.** With every plate in
+    OrcaSlicer a job's page said "Not needed", which is the rule with Orca's
+    presets and was wrong for a printer whose preset has it off. What became of
+    each adjustment (D112) is now kept with a print's slice, by the server for
+    its own and as a desktop reports it. The page goes by that, for each way it
+    went where plates differ. For a plate that has yet to be sliced it says what
+    the job is set to, with what that depends on. `13.sqm` (schema 14) fills in
+    older prints from the slices the server still has; of others it is not known.
+    The desktop leaves the field out for a server that refuses it.

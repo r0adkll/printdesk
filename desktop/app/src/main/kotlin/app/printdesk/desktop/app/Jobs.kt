@@ -543,7 +543,7 @@ class Jobs(private val services: Services) {
           }
           filesSeen++
           if (why != null) return failed("The sliced file could not be kept: $why")
-          val slice = PrintSlice(sliced.printSeconds, sliced.grams.sum(), sliced.grams, sliced.fingerprint, services.computer)
+          val slice = PrintSlice(sliced.printSeconds, sliced.grams.sum(), sliced.grams, sliced.fingerprint, services.computer, adjustments = sliced.job.adjustments)
           ask { session.jobs.reportSlice(job.id, print.id, ReportSlice(print.printerId, slice)) }
           share(session, job, print)
         }

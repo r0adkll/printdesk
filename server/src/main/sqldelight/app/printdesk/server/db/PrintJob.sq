@@ -60,6 +60,8 @@ CREATE TABLE print_job_print (
   too_light INTEGER NOT NULL DEFAULT 0,
   -- Whether the server sent it to the machine itself (D116).
   sent_over_lan INTEGER NOT NULL DEFAULT 0,
+  -- What became of each slicing adjustment when it was sliced (D119). Null where that is not known.
+  adjustments_json TEXT,
   UNIQUE (print_job_id, number)
 );
 
@@ -161,7 +163,7 @@ updatePrint:
 UPDATE print_job_print SET
   printer_id = ?, printer_name = ?, machine_id = ?, machine_name = ?,
   status = ?, status_source = ?, progress = ?, message = ?,
-  seconds = ?, grams = ?, filament_grams_json = ?, fingerprint = ?, sliced_on = ?,
+  seconds = ?, grams = ?, filament_grams_json = ?, fingerprint = ?, sliced_on = ?, adjustments_json = ?,
   sent_at = ?, started_at = ?, finished_at = ?, slice_on = ?, too_light = ?, sent_over_lan = ?
 WHERE id = ?;
 

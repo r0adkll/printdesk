@@ -2,6 +2,7 @@ package app.printdesk.server
 
 import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.Adjustments
+import app.printdesk.model.PackageAdjustment
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPrint
@@ -54,6 +55,7 @@ class PrintJobs(
 
   private val q get() = db.printJobQueries
   private val stringMap = MapSerializer(String.serializer(), String.serializer())
+  private val outcomeList = ListSerializer(PackageAdjustment.serializer())
   private val adjustmentMap = MapSerializer(String.serializer(), AdjustmentValue.serializer())
   private val engineMap = MapSerializer(String.serializer(), SlicerId.serializer())
   private val slotList = ListSerializer(PrintJobSlot.serializer())
@@ -283,6 +285,7 @@ class PrintJobs(
       filament_grams_json = after.slice?.let { Json.encodeToString(gramsList, it.filamentGrams) },
       fingerprint = after.slice?.fingerprint,
       sliced_on = after.slice?.slicedOn,
+      adjustments_json = after.slice?.adjustments?.let { Json.encodeToString(outcomeList, it) },
       sent_at = after.sentAtEpochMillis,
       started_at = after.startedAtEpochMillis,
       finished_at = after.finishedAtEpochMillis,
@@ -322,7 +325,9 @@ class PrintJobs(
       throw InvalidException("a slice cannot take less than no time or filament")
     }
     val slicedOn = slice.slicedOn.orNull() ?: throw InvalidException("say which computer has the sliced file")
-    return slice.copy(fingerprint = fingerprint, slicedOn = slicedOn)
+    // One this server does not have is an older or a newer app's, and would mean nothing to anyone.
+    val adjustments = slice.adjustments?.filter { each -> Adjustments.all.any { it.id == each.id } }?.distinctBy { it.id }
+    return slice.copy(adjustments = adjustments, fingerprint = fingerprint, slicedOn = slicedOn)
   }
 
   private fun String?.orNull(): String? = this?.trim()?.ifEmpty { null }
@@ -363,7 +368,7 @@ class PrintJobs(
     progress = row.progress?.toInt(),
     message = row.message,
     slice = row.fingerprint?.let {
-      PrintSlice(row.seconds!!, row.grams!!, Json.decodeFromString(gramsList, row.filament_grams_json!!), it, row.sliced_on!!, row.file_md5?.let { md5 -> SlicedFile(row.file_size!!, md5) })
+      PrintSlice(row.seconds!!, row.grams!!, Json.decodeFromString(gramsList, row.filament_grams_json!!), it, row.sliced_on!!, row.file_md5?.let { md5 -> SlicedFile(row.file_size!!, md5) }, row.adjustments_json?.let { of -> Json.decodeFromString(outcomeList, of) })
     },
     sentAtEpochMillis = row.sent_at,
     startedAtEpochMillis = row.started_at,

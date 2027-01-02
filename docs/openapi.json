@@ -7798,6 +7798,19 @@
                 "type": "null"
               }
             ]
+          },
+          "adjustments": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PackageAdjustment"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7806,7 +7819,8 @@
           "filamentGrams",
           "fingerprint",
           "slicedOn",
-          "file"
+          "file",
+          "adjustments"
         ]
       },
       "PrintStatus": {
