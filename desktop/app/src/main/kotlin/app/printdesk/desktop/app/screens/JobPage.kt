@@ -50,6 +50,7 @@ import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
+import app.printdesk.model.SliceOn
 import app.printdesk.model.isActive
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.Navigator
@@ -80,6 +81,7 @@ class JobPresenter(private val screen: JobScreen, private val navigator: Navigat
       services.jobs.refreshJob(screen.jobId)
       looked = true
       services.jobs.learnAdjustments()
+      services.jobs.learnSlicing()
     }
     LaunchedEffect(Unit) {
       services.commands.collect { command -> if (command == Command.Reload) asked++ else navigator.answer(command, services) }
@@ -160,6 +162,9 @@ private fun Actions(state: JobScreen.State, job: PrintJob) {
       Button("Really delete?", { jobs.delete(job) { state.leave() } }, kind = ButtonKind.Danger)
       Button("Keep it", { sure = false })
     } else {
+      // For when the server cannot, which is most often so for all of them alike.
+      val stuck = job.prints.filter { it.status == PrintStatus.FAILED && it.sliceOn == SliceOn.SERVER }
+      if (stuck.size > 1) Button("Slice all here", { jobs.sliceHere(job, stuck) })
       Button("Re-slice", { jobs.reslice(job) }, enabled = job.prints.any { it.status == PrintStatus.READY || it.status == PrintStatus.FAILED })
       Button("Duplicate", { services.newJob = NewJobSeed(job.projectId, from = job) }, enabled = services.recent.any { it.id == job.projectId })
       Button("Mark done", { jobs.markDone(job) }, enabled = job.prints.any { it.status.isActive })

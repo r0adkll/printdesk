@@ -217,8 +217,7 @@ class Slicing(
     private const val CONCURRENCY = "slicing.concurrency"
     private const val MOST_AT_ONCE = 4
 
-    /** Until the apps leave slicing to the server. */
-    private const val ENABLED_AT_FIRST = false
+    private const val ENABLED_AT_FIRST = true
     private val RETRY = 15.seconds
     private val SWEEP_EVERY = 6.hours
 

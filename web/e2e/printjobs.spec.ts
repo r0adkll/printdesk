@@ -1,10 +1,14 @@
 // The web's jobs pages (D109). Jobs are made in the desktop app, so here they are made through the
 // API, as it does. This runs after the journey, and uses names of its own.
+import { createHash } from "node:crypto";
+import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { api, signedIn, slicerFile, token } from "./support";
 
 test.describe.configure({ mode: "serial" });
+// A request still on its way through a stand-in when the browser closes would fail a test that had passed.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
 type Print = { status: string; id: string; code: string; printerId: string; machineId: string | null; machineName: string | null; plateName: string; copy: number };
 type Job = { id: string; code: string; name: string; prints: Print[] };
@@ -229,6 +233,81 @@ test("jobs: a job's page says what its slicing adjustments were set to", async (
   await expect(page.getByText(/with OrcaSlicer$/)).toHaveCount(2);
   await shot(page, "job-page-orca");
   expect((await request.delete(`/api/v1/jobs/${orca.id}`, { headers: auth() })).ok()).toBeTruthy();
+});
+
+test("jobs: sliced on the server, or why not, and its file can be had", async ({ page, request }) => {
+  await page.setViewportSize(desktop);
+  // This server has no slicer, which it says at once.
+  const job: Job = await send(request, "post", "/jobs", {
+    projectId, name: "On the server", quantity: 2, sliceOn: "SERVER", plates: ["Case", "Inserts"].map((plate) => ({ plate, copies: [{ count: 2, printerId }] })),
+  });
+  await signedIn(page, `/jobs/${job.id}`);
+  const first = page.getByRole("listitem", { name: "Case 1 of 2" });
+  await expect(first).toContainText("This server does not have Bambu Studio.");
+  await expect(page.getByRole("button", { name: "Re-slice" })).toHaveCount(0);
+
+  // A desktop slices one and sends the file.
+  const file = Buffer.from("not really gcode");
+  const print = job.prints.find((each) => each.plateName === "Case" && each.copy === 1)!;
+  const at = `/api/v1/jobs/${job.id}/prints/${print.id}`;
+  expect((await request.post(`${at}/reslice`, { headers: auth() })).ok()).toBeTruthy();
+  await page.reload();
+  await expect(first).toContainText("Waiting for a computer with the desktop app to slice it");
+  const fingerprint = createHash("sha256").update(file).digest("hex");
+  await send(request, "put", `/jobs/${job.id}/prints/${print.id}/slice`, { printerId, slice: { seconds: 600, grams: 12, filamentGrams: [12], fingerprint, slicedOn: "Study Mac" } });
+  await page.reload();
+  await expect(first).toContainText("no file on the server");
+  expect((await request.put(`${at}/sliced`, { data: file, headers: { ...auth(), "Content-Type": "application/octet-stream" } })).ok()).toBeTruthy();
+  await page.reload();
+  const coming = page.waitForEvent("download");
+  await first.getByRole("button", { name: "Download the sliced file of Case 1 of 2" }).click();
+  const got = await coming;
+  expect(got.suggestedFilename()).toMatch(new RegExp(`- Case ${print.code}\\.gcode\\.3mf$`));
+  expect(fs.readFileSync((await got.path())!).equals(file)).toBeTruthy();
+
+  // With a slicer there, which here is only said to be.
+  await page.route("**/api/v1/slicing", (route) => route.fulfill({ json: { enabled: true, concurrency: 1, engines: [{ engine: "bambu", version: "2.9.2" }, { engine: "orca", version: "2.5.5" }] } }));
+  const light = "Inserts was sliced for P1S at 12 g, where an earlier slice with the same presets took 140 g. Something is probably missing from it. If it is right, accept the lower weight.";
+  await page.route(`**/api/v1/jobs/${job.id}`, async (route) => {
+    const response = await route.fetch();
+    const body: Job = await response.json();
+    const prints = body.prints.map((each) => {
+      if (each.plateName === "Case" && each.copy === 2) return { ...each, status: "SLICING", message: null };
+      if (each.plateName === "Inserts" && each.copy === 1) return { ...each, tooLight: true, message: light };
+      return each;
+    });
+    await route.fulfill({ response, json: { ...body, prints } });
+  });
+  await page.reload();
+  await expect(page.getByRole("listitem", { name: "Case 2 of 2" })).toContainText("Slicing on the server");
+  await expect(page.getByRole("button", { name: "Re-slice" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Slice Inserts 2 of 2 again" })).toBeVisible();
+  await shot(page, "job-page-server-slicing");
+  await page.setViewportSize(phone);
+  await page.reload();
+  await expect(first).toBeVisible();
+  await fits(page);
+  await shot(page, "job-page-server-slicing-phone");
+  await page.setViewportSize(desktop);
+  const asked = page.waitForRequest((each) => each.method() === "POST" && each.url().includes("/reslice"));
+  await page.getByRole("button", { name: "Accept the lower weight of Inserts 1 of 2" }).click();
+  expect((await asked).url()).toContain("?on=server&anyWeight=true");
+  await page.unrouteAll({ behavior: "wait" });
+  expect((await request.delete(`/api/v1/jobs/${job.id}`, { headers: auth() })).ok()).toBeTruthy();
+});
+
+test("slicing on the server is switched and set on the printers page", async ({ page, request }) => {
+  await signedIn(page, "/printers");
+  const section = page.getByRole("region", { name: "Slicing on the server" });
+  await expect(section).toContainText("This server has no slicer");
+  await section.getByLabel("Plates at once").selectOption("2");
+  await expect.poll(async () => (await request.get("/api/v1/slicing", { headers: auth() })).json()).toEqual({ enabled: true, concurrency: 2, engines: [] });
+  await section.getByLabel("Slice on the server").uncheck();
+  await expect(section.getByLabel("Plates at once")).toBeDisabled();
+  await page.reload();
+  await expect(section.getByLabel("Slice on the server")).not.toBeChecked();
+  await shot(page, "printers-server-slicing");
+  await send(request, "put", "/slicing", { enabled: true, concurrency: 1 });
 });
 
 test("jobs: a status given by hand, then the whole job marked done, which moves it", async ({ page }) => {

@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
-import { Check, ChevronDown, Pencil } from "lucide-react";
+import { Check, ChevronDown, Download, Pencil, RefreshCw } from "lucide-react";
 import { ApiFailure, api, slicerName } from "@/lib/api";
 import type { Adjustment, JobPrint, PrintJob, PrintStatus } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Swatch } from "@/components/ui";
@@ -19,6 +19,8 @@ export function JobDetail() {
   const [busy, setBusy] = useState(false);
   const refetchInterval = useRefreshInterval();
   const query = useQuery({ queryKey: jobKeys.detail(id), queryFn: () => api.printJob(id), refetchInterval });
+  // Without it nothing is offered that only the server could do; the page works all the same.
+  const slicing = useQuery({ queryKey: ["slicing"], queryFn: api.slicing }).data;
   const job = query.data;
 
   const back = <Link to="/jobs" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Jobs</Link>;
@@ -51,6 +53,17 @@ export function JobDetail() {
     // One at a time: each answers the whole job, and the last answer has them all.
     for (const print of job.prints.filter(isUnfinished)) await keep(await api.savePrintStatus(id, print.id, "DONE"));
   });
+  const serverSlices = (print: JobPrint) => !!slicing?.enabled && slicing.engines.some((has) => has.engine === print.engine);
+  const resliceable = job.prints.filter((print) => (print.status === "READY" || print.status === "FAILED") && serverSlices(print));
+  const reslice = (prints: JobPrint[], anyWeight = false) => change(async () => {
+    for (const print of prints) await keep(await api.reslicePrint(id, print.id, anyWeight));
+  });
+  const download = (print: JobPrint) => change(async () => {
+    const { name, file } = await api.slicedFile(id, print.id);
+    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: name });
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
   const remove = () => change(async () => {
     await api.deletePrintJob(id);
     queryClient.removeQueries({ queryKey: jobKeys.detail(id) });
@@ -68,6 +81,7 @@ export function JobDetail() {
         <StatusPill status={job.status} label={jobStatusLabel(job)} />
         <span className="text-sm text-muted">{summary(job)}</span>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {resliceable.length > 0 && <Button disabled={busy} onClick={() => void reslice(resliceable)}><RefreshCw className="size-4" /> Re-slice</Button>}
           {job.prints.some(isUnfinished) && <MarkDone left={job.prints.filter(isUnfinished).length} busy={busy} onConfirm={() => void markDone()} />}
           <DeleteButton what="job" consequence="This cannot be undone." onDelete={() => void remove()} />
         </div>
@@ -79,11 +93,12 @@ export function JobDetail() {
         <div className="flex min-w-0 flex-col gap-4">
           {plates.map((prints) => (
             <PlateCard
-              key={prints[0].plateId} job={job} prints={prints} busy={busy}
+              key={prints[0].plateId} job={job} prints={prints} busy={busy} serverSlices={serverSlices}
+              onReslice={(print, anyWeight) => void reslice([print], anyWeight)} onDownload={(print) => void download(print)}
               onStatus={(print, status) => void change(async () => keep(await api.savePrintStatus(id, print.id, status)))}
             />
           ))}
-          <p className="text-sm text-muted">Jobs are created and sent from the desktop app.</p>
+          <p className="text-sm text-muted">Jobs are created and sent from the desktop app. Sliced files are kept for 30 days after the whole job is over.</p>
         </div>
         <Card className="flex flex-col gap-4 p-4">
           <Details job={job} onSaved={keep} />
@@ -108,7 +123,10 @@ function MarkDone({ left, busy, onConfirm }: { left: number; busy: boolean; onCo
   );
 }
 
-function PlateCard({ job, prints, busy, onStatus }: { job: PrintJob; prints: JobPrint[]; busy: boolean; onStatus: (print: JobPrint, status: PrintStatus) => void }) {
+function PlateCard({ job, prints, busy, serverSlices, onStatus, onReslice, onDownload }: {
+  job: PrintJob; prints: JobPrint[]; busy: boolean; serverSlices: (print: JobPrint) => boolean;
+  onStatus: (print: JobPrint, status: PrintStatus) => void; onReslice: (print: JobPrint, anyWeight: boolean) => void; onDownload: (print: JobPrint) => void;
+}) {
   const name = prints[0].plateName;
   return (
     <Card className="@container">
@@ -117,27 +135,44 @@ function PlateCard({ job, prints, busy, onStatus }: { job: PrintJob; prints: Job
         <span className="text-sm text-muted">{count(prints.length, "copy", "copies")} · sliced for {unique(prints.map((print) => print.printerName)).join(", ")} with {unique(prints.map((print) => slicerName(print.engine))).join(" and ")}</span>
       </div>
       <ul aria-label={`Copies of ${name}`} className="divide-y divide-border">
-        {prints.map((print) => (
+        {prints.map((print) => {
+          const copy = `${name} ${print.copy} of ${job.quantity}`;
+          // A print that is over is sliced again only when its file is gone: that makes it one to print once more.
+          const again = serverSlices(print) && (print.status === "FAILED" || (!isUnfinished(print) && !!print.slice && !print.slice.file));
+          return (
           <li key={print.id} aria-label={`${name} ${print.copy} of ${job.quantity}`} className="grid grid-cols-2 items-center gap-x-4 gap-y-2 px-4 py-3 text-sm @2xl:grid-cols-[3.5rem_minmax(0,1fr)_10rem_minmax(0,1.4fr)_minmax(0,1.2fr)]">
             <span className="font-medium">{print.copy} of {job.quantity}</span>
             <span className="text-right @2xl:text-left">{where(print)}</span>
             <StatusMenu print={print} label={`Status of ${name} ${print.copy} of ${job.quantity}`} busy={busy} onPick={(status) => onStatus(print, status)} />
-            <div className="col-span-2 min-w-0 text-muted @2xl:col-span-1"><Progress print={print} /></div>
+            <div className="col-span-2 min-w-0 text-muted @2xl:col-span-1">
+              <Progress print={print} />
+              {again && (
+                <Button className="mt-2 h-7 px-2.5" disabled={busy} aria-label={print.tooLight ? `Accept the lower weight of ${copy}` : `Slice ${copy} again`} onClick={() => onReslice(print, print.tooLight)}>
+                  {print.tooLight ? "Accept weight" : "Slice again"}
+                </Button>
+              )}
+            </div>
             <div className="col-span-2 font-mono text-xs text-muted @2xl:col-span-1 @2xl:text-right">
               <div>{print.code}</div>
               {print.slice && (
                 <>
                   <div>{duration(print.slice.seconds)} · {grams(print.slice.grams)}</div>
                   <div className="font-sans">sliced on {print.slice.slicedOn}</div>
+                  {print.slice.file
+                    ? <button type="button" disabled={busy} aria-label={`Download the sliced file of ${copy}`} onClick={() => onDownload(print)} className="inline-flex items-center gap-1 font-sans text-accent hover:underline disabled:opacity-50"><Download aria-hidden className="size-3" /> Download, {size(print.slice.file.sizeBytes)}</button>
+                    : <div className="font-sans">{print.sliceOn === "SERVER" ? "its file was deleted" : "no file on the server"}</div>}
                 </>
               )}
             </div>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </Card>
   );
 }
+
+const size = (bytes: number) => (bytes < 100_000 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
 
 /** What is known about how far a print is: its progress, what went wrong, or when it ended. */
 function Progress({ print }: { print: JobPrint }) {
@@ -149,6 +184,7 @@ function Progress({ print }: { print: JobPrint }) {
       {print.status === "PRINTING" && print.progress != null && (
         <progress aria-label="Printed" max={100} value={print.progress} className="block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-hover [&::-moz-progress-bar]:bg-fg [&::-webkit-progress-bar]:bg-hover [&::-webkit-progress-value]:bg-fg" />
       )}
+      {print.status === "SLICING" && <div>{print.sliceOn === "SERVER" ? "Slicing on the server" : "Waiting for a computer with the desktop app to slice it"}</div>}
       {print.message && <div className={clsx(print.status === "FAILED" && "text-danger", print.status === "ATTENTION" && "text-warn")}>{print.message}</div>}
       {(ended ?? sent) && <div>{ended ?? sent}</div>}
       {print.statusSource === "MANUAL" && <div className="text-xs text-subtle">set by hand</div>}

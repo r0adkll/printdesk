@@ -200,7 +200,44 @@ export function Printers() {
           </div>
         </>
       )}
+      <ServerSlicing />
     </>
+  );
+}
+
+/** Whether the server slices, how many plates at once, and with what (D115). */
+function ServerSlicing() {
+  const queryClient = useQueryClient();
+  const query = useQuery({ queryKey: ["slicing"], queryFn: api.slicing });
+  const slicing = query.data;
+  const [refusal, setRefusal] = useState<string | null>(null);
+  if (!slicing) return query.error ? <div className="mt-8"><Notice tone="danger">{query.error.message}</Notice></div> : null;
+  const save = async (enabled: boolean, concurrency: number) => {
+    setRefusal(null);
+    // Shown as set at once, and put back if the server will not have it.
+    queryClient.setQueryData(["slicing"], { ...slicing, enabled, concurrency });
+    try {
+      queryClient.setQueryData(["slicing"], await api.saveSlicing({ enabled, concurrency }));
+    } catch (e) {
+      queryClient.setQueryData(["slicing"], slicing);
+      setRefusal((e as Error).message);
+    }
+  };
+  return (
+    <section aria-labelledby="server-slicing" className="mt-8">
+      <SectionTitle id="server-slicing" detail="The server slices jobs as they are made. When it cannot, they are sliced in the desktop app, with Slice here.">Slicing on the server</SectionTitle>
+      <Card className="flex flex-col gap-3 p-4">
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={slicing.enabled} onChange={(e) => void save(e.target.checked, slicing.concurrency)} className="size-4 accent-accent" /> Slice on the server</label>
+        <label className="flex items-center gap-2 text-sm">Plates at once
+          <Select value={slicing.concurrency} disabled={!slicing.enabled} onChange={(e) => void save(slicing.enabled, Number(e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n}>{n}</option>)}</Select>
+          <span className="text-muted">Each can need 1 GB of memory.</span>
+        </label>
+        {slicing.engines.length > 0
+          ? <p className="text-sm text-muted">It has {slicing.engines.map((has) => [slicerName(has.engine), has.version].filter(Boolean).join(" ")).join(" and ")}.</p>
+          : <Notice tone="warn">This server has no slicer, so every job has to be sliced in the desktop app.</Notice>}
+        {refusal && <Notice tone="danger">{refusal}</Notice>}
+      </Card>
+    </section>
   );
 }
 

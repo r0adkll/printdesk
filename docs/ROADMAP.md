@@ -259,6 +259,7 @@ printer, shipped disabled.
   two filaments through a local server and the command line; not yet printed.
 - Done: the server can slice with the same engines and keeps the sliced files
   for a while [D115]. Its image has both slicers, and CI has them slice in it.
+  The apps leave slicing to it.
 - Next: direct LAN sending from the server, from the files it keeps.
 
 ## Later, unscheduled

@@ -7,6 +7,8 @@ import { api, preset, signedIn, slicerFile, token } from "./support";
 const line = (ready: Locator, ...words: string[]) => ready.getByRole("listitem").filter({ hasText: new RegExp("^" + words.join("\\s*")) });
 
 test.describe.configure({ mode: "serial" });
+// A request still on its way through a stand-in when the browser closes would fail a test that had passed.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
 test("signing in with a token: a wrong one is refused, the right one opens the app", async ({ page }) => {
   await page.goto("/");

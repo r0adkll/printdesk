@@ -87,6 +87,12 @@ import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.ResolvedFilament
 import app.printdesk.model.SavePrintJob
 import app.printdesk.model.SavePrintMachine
+import app.printdesk.model.PrintSlice
+import app.printdesk.model.ServerSlicer
+import app.printdesk.model.SliceOn
+import app.printdesk.model.SliceRecord
+import app.printdesk.model.SlicedFile
+import app.printdesk.model.Slicing
 import app.printdesk.model.StatusSource
 import app.printdesk.model.isActive
 import app.printdesk.model.overallStatus
@@ -306,7 +312,7 @@ class AppTest {
       val prints = job.plates.flatMap { plate -> plate.copies.flatMap { on -> List(on.count) { on } }.mapIndexed { at, on -> Triple(plate.plate, at + 1, on) } }.mapIndexed { at, (plate, copy, on) ->
         val machine = kept?.firstOrNull { it.id == on.machineId }
         val printer = printerOf(machine?.printerId ?: on.printerId)
-        JobPrint("job$n-${at + 1}", "PD-TEST$n-${at + 1}", if (plate == "Inserts") "j2" else "j1", plate, copy, printer.id, printer.name, machine?.id, machine?.name, PrintStatus.SLICING, StatusSource.DESKTOP, null, null, null, null, null, null, engineOf(plate, job.engines))
+        JobPrint("job$n-${at + 1}", "PD-TEST$n-${at + 1}", if (plate == "Inserts") "j2" else "j1", plate, copy, printer.id, printer.name, machine?.id, machine?.name, PrintStatus.SLICING, StatusSource.DESKTOP, null, null, null, null, null, null, engineOf(plate, job.engines), job.sliceOn ?: SliceOn.DESKTOP)
       }
       val slots = listOf("Body", "Logo").map { slot -> colorOf(request, slot).let { PrintJobSlot(slot, it.id, it.name, "PLA Basic", it.hex) } }
       val now = ++clock
@@ -345,15 +351,42 @@ class AppTest {
     }
     override fun reportSlice(jobId: String, printId: String, report: ReportSlice) = change(jobId, printId) { print ->
       if (print.status != PrintStatus.SLICING || print.printerId != report.printerId) throw ServerRefusal(409, "${print.code} is not waiting for this slice")
-      print.copy(status = PrintStatus.READY, slice = report.slice)
+      print.copy(status = PrintStatus.READY, slice = report.slice, sliceOn = SliceOn.DESKTOP)
     }
     override fun reportSliceFailure(jobId: String, printId: String, report: ReportSliceFailure) = change(jobId, printId) { print ->
       if (print.status != PrintStatus.SLICING || print.printerId != report.printerId) throw ServerRefusal(409, "${print.code} is not waiting for a slice")
       print.copy(status = PrintStatus.FAILED, message = report.message)
     }
-    override fun reslicePrint(jobId: String, printId: String) = change(jobId, printId) { print ->
+    /** How the server slices; null is one too old to. Each file it has, by print, and what was fetched and sent. */
+    var slicing: Slicing? = null
+    val sliced = HashMap<String, String>()
+    val fetched = CopyOnWriteArrayList<String>()
+    val uploaded = CopyOnWriteArrayList<String>()
+    var cutShort = false
+    val resliced = CopyOnWriteArrayList<String>()
+    override fun slicing() = slicing
+    /** The server finishes slicing the prints of a plate. */
+    fun finish(jobId: String, plate: String, text: String = "gcode of $plate") {
+      val hash = java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+      for (print in find(jobId).prints.filter { it.plateName == plate && it.status == PrintStatus.SLICING }) {
+        sliced[print.id] = text
+        change(jobId, print.id) { it.copy(status = PrintStatus.READY, slice = PrintSlice(1500, 143.25, listOf(140.19, 3.06), hash, "the server", SlicedFile(text.length.toLong(), "0".repeat(32)))) }
+      }
+    }
+    override fun sliceRecord(jobId: String, printId: String) = SliceRecord(printPackage(jobId, printId), rearranged = true)
+    override fun downloadSliced(jobId: String, printId: String, into: File) {
+      fetched += printId
+      into.writeText(sliced.getValue(printId).let { if (cutShort) it.dropLast(3) else it })
+    }
+    override fun uploadSliced(jobId: String, printId: String, file: File) {
+      uploaded += printId
+      val hash = find(jobId).prints.first { it.id == printId }.slice?.fingerprint
+      for (print in find(jobId).prints.filter { it.slice?.fingerprint == hash }) change(jobId, print.id) { it.copy(slice = it.slice?.copy(file = SlicedFile(file.length(), "0".repeat(32)))) }
+    }
+    override fun reslicePrint(jobId: String, printId: String, on: SliceOn, anyWeight: Boolean) = change(jobId, printId) { print ->
+      resliced += "$printId on $on" + if (anyWeight) " at any weight" else ""
       if (print.status != PrintStatus.READY && print.status != PrintStatus.FAILED) throw ServerRefusal(409, "${print.code} cannot be sliced again")
-      print.copy(status = PrintStatus.SLICING, slice = null, message = null)
+      print.copy(status = PrintStatus.SLICING, slice = null, message = null, sliceOn = on, tooLight = false)
     }
     override fun markPrintSent(jobId: String, printId: String) = change(jobId, printId) { print ->
       if (print.status != PrintStatus.READY && print.status != PrintStatus.SENT) throw ServerRefusal(409, "${print.code} is not ready to be sent")
@@ -1333,6 +1366,119 @@ class AppTest {
     Thread.sleep(300)
     waitForIdle()
     shot("47-new-job-slicer-lacks")
+  }
+
+  private val bothSlicers = Slicing(enabled = true, concurrency = 1, engines = listOf(ServerSlicer(SlicerId.BAMBU, "2.9.2"), ServerSlicer(SlicerId.ORCA, "2.5.5")))
+
+  /** Has the app read a job again, as the live connection would have it. */
+  private fun ComposeUiTest.hear(services: Services, job: String) {
+    kotlinx.coroutines.runBlocking { services.jobs.changed(job) }
+    waitForIdle()
+  }
+
+  @Test
+  fun `the server slices a job, and its file is fetched once when it is sent`() = runDesktopComposeUiTest(1440, 900) {
+    val server = FakeServer().apply { slicing = bothSlicers }
+    val sent = Sent()
+    val services = services(server, sent)
+    openProject(services)
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    press("Quantity: one more")
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+    assertEquals(listOf(SliceOn.SERVER), server.asked.map { it.sliceOn })
+    assertEquals(List(4) { PrintStatus.SLICING }, server.made.single().states)
+    assertEquals(emptyList(), slices)
+    press("Open job Pocket Case · Black, Gold")
+    assertEquals(4, onAllNodesWithTextCompat("Slicing on the server").fetchSemanticsNodes().size)
+    onNodeWithContentDescription("Slice Inserts 1 of 2 here").assertDoesNotExist()
+    shot("48-slicing-on-the-server")
+
+    server.finish("job1", "Inserts")
+    hear(services, "job1")
+    assertEquals(emptyList(), server.fetched)
+    // One that did not come whole is not kept, and can be asked for again.
+    server.cutShort = true
+    press("Send Inserts 1 of 2")
+    onNodeWithText("The sliced file of Inserts did not arrive whole. Try again.").assertExists()
+    server.cutShort = false
+    press("Send Inserts 1 of 2")
+    shot("49-send-from-the-server")
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    onNodeWithText("Open in Bambu Connect").performClick()
+    waitForIdle()
+    assertEquals(listOf("gcode of Inserts"), sent.files.map { it.readText() })
+    assertEquals("Pocket Case - Inserts PD-TEST1-3.gcode.3mf", sent.files.single().name)
+    assertEquals(PrintStatus.SENT, server.made.single().prints[2].status)
+    // The other copy takes it from the first.
+    press("Send Inserts 2 of 2")
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    onNodeWithText("Open in Bambu Connect").performClick()
+    waitForIdle()
+    assertEquals(listOf("job1-3", "job1-3"), server.fetched)
+    assertEquals("Pocket Case - Inserts PD-TEST1-4.gcode.3mf", sent.files.last().name)
+    assertEquals(emptyList(), slices)
+  }
+
+  @Test
+  fun `a print the server could not slice can be tried there again, sliced here, or taken at its lower weight`() = runDesktopComposeUiTest(1440, 900) {
+    val server = FakeServer().apply { slicing = bothSlicers }
+    val services = services(server)
+    openProject(services)
+    makeJob()
+    press("Open job Pocket Case · Black, Gold")
+    server.change("job1", "job1-1") { it.copy(status = PrintStatus.FAILED, message = "The system stopped the slicer, most likely because the server has too little memory for this plate") }
+    server.change("job1", "job1-2") { it.copy(status = PrintStatus.FAILED, tooLight = true, message = "Inserts was sliced for P2S at 12 g, where an earlier slice with the same presets took 140 g. Something is probably missing from it. If it is right, accept the lower weight.") }
+    hear(services, "job1")
+    shot("50-the-server-could-not")
+    onNodeWithContentDescription("Slice Inserts on the server again").assertDoesNotExist()
+    press("Accept the lower weight of Inserts")
+    press("Slice Case and lid on the server again")
+    assertEquals(listOf("job1-2 on SERVER at any weight", "job1-1 on SERVER"), server.resliced)
+    assertEquals(emptyList(), slices)
+
+    server.change("job1", "job1-1") { it.copy(status = PrintStatus.FAILED, message = "It is out of sorts") }
+    hear(services, "job1")
+    press("Slice Case and lid here")
+    assertEquals(listOf("Case and lid for P2S"), slices)
+    val print = server.made.single().prints[0]
+    assertEquals(listOf(PrintStatus.READY, SliceOn.DESKTOP, "Bench Mac"), listOf(print.status, print.sliceOn, print.slice?.slicedOn))
+    // Its file goes to the server, for other computers.
+    assertEquals(listOf("job1-1"), server.uploaded)
+    assertNotNull(print.slice?.file)
+    onNodeWithContentDescription("Send Case and lid").assertExists()
+  }
+
+  @Test
+  fun `while the server cannot slice, a whole job is sliced here with one press, and a re-slice stays here`() = runDesktopComposeUiTest(1440, 900) {
+    val server = FakeServer().apply { slicing = bothSlicers.copy(enabled = false) }
+    val services = services(server)
+    openProject(services)
+    makeJob()
+    for (print in server.made.single().prints) server.change("job1", print.id) { it.copy(status = PrintStatus.FAILED, message = "Slicing on the server is switched off.") }
+    press("Open job Pocket Case · Black, Gold")
+    hear(services, "job1")
+    onNodeWithContentDescription("Slice Inserts on the server again").assertDoesNotExist()
+    shot("51-slice-all-here")
+    onNodeWithText("Slice all here").performClick()
+    waitForIdle()
+    assertEquals(listOf("Case and lid for P2S", "Inserts for P2S"), slices)
+    assertEquals(listOf(PrintStatus.READY, PrintStatus.READY), server.made.single().states)
+    onNodeWithText("Re-slice").performClick()
+    waitForIdle()
+    assertEquals(4, slices.size)
+
+    // Once it can, that is where a re-slice goes.
+    server.slicing = bothSlicers
+    kotlinx.coroutines.runBlocking { services.jobs.learnSlicing() }
+    waitForIdle()
+    onNodeWithText("Re-slice").performClick()
+    waitForIdle()
+    assertEquals(4, slices.size)
+    assertTrue(server.made.single().prints.all { it.sliceOn == SliceOn.SERVER && it.status == PrintStatus.SLICING })
   }
 
   @Test

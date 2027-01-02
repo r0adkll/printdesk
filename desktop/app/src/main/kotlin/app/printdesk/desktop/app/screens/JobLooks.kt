@@ -43,6 +43,7 @@ import app.printdesk.model.JobPrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintJobSlot
 import app.printdesk.model.PrintStatus
+import app.printdesk.model.SliceOn
 import app.printdesk.model.printCodeIn
 import app.printdesk.status.FilamentFit
 import java.time.Instant
@@ -252,13 +253,14 @@ internal fun PrintNote(services: Services, job: PrintJob, print: JobPrint, modif
         SlicingHere.Now -> "Slicing now"
         SlicingHere.Waiting -> "Waiting to be sliced"
         SlicingHere.Elsewhere -> "Waiting for another computer"
+        SlicingHere.OnServer -> "Slicing on the server"
       },
       modifier, style = muted, maxLines = 1,
     )
     PrintStatus.READY -> when {
-      services.jobs.local(print) != null -> LoadLine(services.toLoad(job, print), modifier, brief = true)
+      services.jobs.hasFile(print) -> LoadLine(services.toLoad(job, print), modifier, brief = true)
       print.slice == null -> Text("Not sliced", modifier, style = muted, maxLines = 1)
-      else -> Text(if (services.jobs.slicedHere(print)) "Its file is no longer here" else "Sliced on another computer", modifier, style = Type.body.copy(color = Ink.warn), maxLines = 1)
+      else -> Text(if (print.sliceOn == SliceOn.SERVER) "Its file is no longer on the server" else if (services.jobs.slicedHere(print)) "Its file is no longer here" else "Sliced on another computer", modifier, style = Type.body.copy(color = Ink.warn), maxLines = 1)
     }
     PrintStatus.SENT -> Text(print.sentAtEpochMillis?.let { "Sent ${moment(it, services.now())}" } ?: "Sent", modifier, style = muted, maxLines = 1)
     PrintStatus.PRINTING -> Text(
@@ -273,7 +275,7 @@ internal fun PrintNote(services: Services, job: PrintJob, print: JobPrint, modif
   }
 }
 
-/** What can be done with a print's file: show it, send it, or slice it when it is not on this computer. */
+/** What can be done with a print's file: show it, send it, or have it sliced when there is none. One on the server is fetched when it is to be sent. */
 @Composable
 internal fun PrintActions(services: Services, job: PrintJob, print: JobPrint, modifier: Modifier = Modifier) {
   val jobs = services.jobs
@@ -286,22 +288,29 @@ internal fun PrintActions(services: Services, job: PrintJob, print: JobPrint, mo
   }
   Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
     if (made != null) Button("Show file", { services.reveal(made.file) }, Modifier.semantics { contentDescription = "Show the file of $name" })
-    val lost = made == null && print.slice != null && (print.status == PrintStatus.READY || print.status == PrintStatus.SENT)
+    val lost = !jobs.hasFile(print) && print.slice != null && (print.status == PrintStatus.READY || print.status == PrintStatus.SENT)
     when {
       jobs.sending == print.id -> Button("Opening…", {}, Modifier.semantics { contentDescription = "Opening ${services.driver.name}" }, enabled = false)
-      made != null && print.status == PrintStatus.READY -> Button(
+      jobs.fetching == print.id -> Button("Getting the file…", {}, Modifier.semantics { contentDescription = "Getting the file of $name" }, enabled = false)
+      jobs.hasFile(print) && print.status == PrintStatus.READY -> Button(
         "Send",
         {
-          checking = true
+          // The check is of the file itself, so it has to be here first.
+          if (made != null) checking = true else jobs.fetch(job, print) { checking = true }
           // The printer app takes a while to be ready for a file, and the check takes the person a while.
           jobs.prepareToSend()
         },
-        Modifier.semantics { contentDescription = "Send $name" }, kind = ButtonKind.Primary, enabled = jobs.sending == null,
+        Modifier.semantics { contentDescription = "Send $name" }, kind = ButtonKind.Primary, enabled = jobs.sending == null && jobs.fetching == null,
       )
       // Once handed over it is not checked again (D90).
-      made != null && print.status == PrintStatus.SENT -> Button("Send again", { jobs.send(job, print) }, Modifier.semantics { contentDescription = "Send $name again" }, enabled = jobs.sending == null)
+      jobs.hasFile(print) && print.status == PrintStatus.SENT -> Button("Send again", { jobs.send(job, print) }, Modifier.semantics { contentDescription = "Send $name again" }, enabled = jobs.sending == null && jobs.fetching == null)
       (lost && print.status == PrintStatus.READY) || (print.status == PrintStatus.SLICING && jobs.slicingHere(print) == SlicingHere.Elsewhere) ->
         Button("Slice here", { jobs.sliceHere(job, print) }, Modifier.semantics { contentDescription = "Slice $name here" })
+      print.status == PrintStatus.FAILED && print.sliceOn == SliceOn.SERVER -> {
+        if (print.tooLight) Button("Accept weight", { jobs.sliceThere(job, print, anyWeight = true) }, Modifier.semantics { contentDescription = "Accept the lower weight of $name" })
+        else if (jobs.serverSlices(print)) Button("Try again", { jobs.sliceThere(job, print) }, Modifier.semantics { contentDescription = "Slice $name on the server again" })
+        Button("Slice here", { jobs.sliceHere(job, print) }, Modifier.semantics { contentDescription = "Slice $name here" })
+      }
       print.status == PrintStatus.FAILED -> Button("Try again", { jobs.sliceHere(job, print) }, Modifier.semantics { contentDescription = "Slice $name again" })
     }
   }
