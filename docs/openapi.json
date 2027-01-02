@@ -2189,6 +2189,57 @@
         }
       }
     },
+    "/api/v1/machines/ended-prints": {
+      "get": {
+        "operationId": "getMachinesEndedPrints",
+        "summary": "The last prints that were done or stopped on each machine, newest first. At most 3 for each, or limit up to 20",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MachinePrint"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The limit makes no sense",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/machines/test": {
       "post": {
         "operationId": "postMachinesTest",
@@ -6450,6 +6501,34 @@
           "test"
         ]
       },
+      "MachinePrint": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "jobName": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "print": {
+            "$ref": "#/components/schemas/JobPrint"
+          }
+        },
+        "required": [
+          "jobId",
+          "jobName",
+          "projectName",
+          "quantity",
+          "print"
+        ]
+      },
       "MachineStatus": {
         "type": "object",
         "properties": {
@@ -6482,6 +6561,27 @@
                 "type": "null"
               }
             ]
+          },
+          "printCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastHeardAtEpochMillis": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6489,7 +6589,9 @@
           "machineName",
           "readAtEpochMillis",
           "state",
-          "problem"
+          "problem",
+          "printCode",
+          "lastHeardAtEpochMillis"
         ]
       },
       "MachineTest": {
@@ -7260,6 +7362,28 @@
           "OTHER"
         ]
       },
+      "PrinterError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
       "PrinterState": {
         "type": "object",
         "properties": {
@@ -7368,6 +7492,36 @@
                 "type": "null"
               }
             ]
+          },
+          "nozzleTemperature": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Temperature"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bedTemperature": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Temperature"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrinterError"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7382,7 +7536,10 @@
           "amsUnits",
           "externalSpools",
           "updatedAtEpochMillis",
-          "fileName"
+          "fileName",
+          "nozzleTemperature",
+          "bedTemperature",
+          "error"
         ]
       },
       "Project": {
@@ -8490,6 +8647,30 @@
           "DESKTOP",
           "MACHINE",
           "MANUAL"
+        ]
+      },
+      "Temperature": {
+        "type": "object",
+        "properties": {
+          "celsius": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "targetCelsius": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "celsius",
+          "targetCelsius"
         ]
       },
       "TestMachine": {

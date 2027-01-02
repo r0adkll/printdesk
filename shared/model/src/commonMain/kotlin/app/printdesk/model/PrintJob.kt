@@ -92,6 +92,10 @@ data class JobPrint(
   val tooLight: Boolean = false,
 )
 
+/** A print on a machine, with as much of its job as it takes to name it. */
+@Serializable
+data class MachinePrint(val jobId: String, val jobName: String, val projectName: String, val quantity: Int, val print: JobPrint)
+
 /** Where a print is sliced (D115). */
 enum class SliceOn {
   SERVER,

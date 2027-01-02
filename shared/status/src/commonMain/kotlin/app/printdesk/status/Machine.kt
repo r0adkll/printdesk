@@ -101,4 +101,11 @@ data class MachineStatus(
   val readAtEpochMillis: Long,
   val state: PrinterState?,
   val problem: StatusProblem?,
+  /**
+   * The code of the Printdesk print that [state] is about: the one it is at, or was at last. Null when
+   * what the machine prints names none, as with a file that is not from here.
+   */
+  val printCode: String? = null,
+  /** Beside a [problem], when the machine was last heard. Null when it has not been since the server started. */
+  val lastHeardAtEpochMillis: Long? = null,
 )

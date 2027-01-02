@@ -18,8 +18,8 @@ class LiveMessageTest {
       LiveMessage.ProjectChanged("p", deleted = true) to """{"type":"projectChanged","projectId":"p","deleted":true}""",
       LiveMessage.MachinesChanged to """{"type":"machinesChanged"}""",
       LiveMessage.SettingsChanged to """{"type":"settingsChanged"}""",
-      LiveMessage.MachineStatusChanged(MachineStatus("m", "Left", 5, null, StatusProblem(StatusProblem.Kind.UNREACHABLE, "Off."))) to
-        """{"type":"machineStatus","status":{"machineId":"m","machineName":"Left","readAtEpochMillis":5,"state":null,"problem":{"kind":"UNREACHABLE","message":"Off."}}}""",
+      LiveMessage.MachineStatusChanged(MachineStatus("m", "Left", 5, null, StatusProblem(StatusProblem.Kind.UNREACHABLE, "Off."), lastHeardAtEpochMillis = 4)) to
+        """{"type":"machineStatus","status":{"machineId":"m","machineName":"Left","readAtEpochMillis":5,"state":null,"problem":{"kind":"UNREACHABLE","message":"Off."},"printCode":null,"lastHeardAtEpochMillis":4}}""",
       LiveMessage.Notification("n", NotificationKind.JOB_FINISHED, "j", "Shop", "p", null, null, null, null, "All prints are done.", 5) to
         """{"type":"notification","id":"n","kind":"JOB_FINISHED","jobId":"j","jobName":"Shop","projectId":"p","printId":null,"plateName":null,"copy":null,"machineName":null,"message":"All prints are done.","atEpochMillis":5}""",
     )

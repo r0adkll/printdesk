@@ -184,7 +184,7 @@ test("jobs: a job's page shows every copy, and its details can be changed", asyn
   await expect(first).toContainText(`${gift.code}-1`);
   await expect(first).toContainText("4h 12m · 118.4 g");
   await expect(first).toContainText("sliced on Study Mac");
-  await expect(first).toContainText("Finished today at");
+  await expect(first).toContainText(/Finished at \d/);
   const options = page.getByRole("region", { name: "Options and colors" });
   await expect(options).toContainText("Jobs PLA Charcoal");
   await expect(options).toContainText("Version 1");
@@ -302,7 +302,9 @@ test("slicing on the server is switched and set on the printers page", async ({ 
   await expect(section).toContainText("This server has no slicer");
   await section.getByLabel("Plates at once").selectOption("2");
   await expect.poll(async () => (await request.get("/api/v1/slicing", { headers: auth() })).json()).toEqual({ enabled: true, concurrency: 2, engines: [] });
-  await section.getByLabel("Slice on the server").uncheck();
+  // The box follows the server, so it changes a moment after the press: too late for uncheck().
+  await section.getByLabel("Slice on the server").click();
+  await expect(section.getByLabel("Slice on the server")).not.toBeChecked();
   await expect(section.getByLabel("Plates at once")).toBeDisabled();
   await page.reload();
   await expect(section.getByLabel("Slice on the server")).not.toBeChecked();
@@ -373,4 +375,124 @@ test("jobs: listed on their project, a page at a time, and deleted", async ({ pa
 
   await page.goto("/jobs/no-such-job");
   await expect(page.getByRole("status")).toHaveText("This job is not there any more.");
+});
+
+// No printer can be reached from a test, so what the machines say, and which one a print is on, is made up here.
+test("machines: what each is at, what comes next and what it did last, and the same on the job's page", async ({ page, request }) => {
+  const order = await makeJob(request, "Bench order", { quantity: 2 });
+  for (const at of [0, 1, 2]) await slice(request, order, at);
+  await setStatus(request, order, 0, "PRINTING");
+  await setStatus(request, order, 1, "SENT");
+  const earlier = await makeJob(request, "Earlier order");
+  await slice(request, earlier, 0);
+  await setStatus(request, earlier, 0, "DONE");
+
+  // The two cases on Heron, the inserts on Magpie.
+  const place = (job: Job) => (job.id !== order.id ? job : { ...job, prints: job.prints.map((print) => {
+    const heron = print.plateName === "Case";
+    const heard = print.status === "PRINTING" ? { progress: 42, statusSource: "MACHINE" } : {};
+    return { ...print, ...heard, machineId: heron ? "heron" : "magpie", machineName: heron ? "Heron" : "Magpie" };
+  }) });
+  await page.route(/\/api\/v1\/jobs(\?|\/[^/]+$|$)/, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: Array.isArray(body) ? body.map(place) : place(body) });
+  });
+
+  const tray = (position: number, subBrand?: string, colorHex?: string) =>
+    ({ unit: 0, position, isEmpty: !subBrand, materialType: subBrand?.split(" ")[0] ?? null, subBrand: subBrand ?? null, colorHex: colorHex ?? null, filamentId: null, remainingPercent: null });
+  const idle = {
+    activity: "IDLE", activityName: "IDLE", progressPercent: null as number | null, remainingMinutes: null as number | null, layer: null as number | null, totalLayers: null as number | null, jobName: null as string | null, fileName: null,
+    nozzles: [{ id: 0, diameterMm: 0.4, type: null }], nozzleTemperature: { celsius: 24, targetCelsius: 0 }, bedTemperature: { celsius: 23, targetCelsius: 0 }, error: null as { code: string; message: string | null } | null,
+    amsUnits: [{ id: 0, humidity: null, temperatureCelsius: null, trays: [tray(0, "PLA Basic", "#161616"), tray(1, "PLA Matte", "#C9A24A"), tray(2, "PETG", "#1B6CA8"), tray(3)] }],
+    externalSpools: [], updatedAtEpochMillis: Date.now(),
+  };
+  const printing = { ...idle, activity: "PRINTING", activityName: "RUNNING", progressPercent: 42, remainingMinutes: 72, layer: 84, totalLayers: 200, nozzleTemperature: { celsius: 220, targetCelsius: 220 }, bedTemperature: { celsius: 41, targetCelsius: 55 } };
+  type Status = { state: typeof idle | null; problem?: { kind: string; message: string }; printCode?: string; lastHeardAtEpochMillis?: number };
+  let says: Record<string, Status> = { heron: { state: idle }, magpie: { state: idle }, wren: { state: idle } };
+  const asked: string[] = [];
+  const machine = (id: string, name: string) => ({ id, name, printerId, host: "192.0.2.10", serial: "01P00A000000000", fingerprint: "00".repeat(32), hasCode: true, issuerVerified: true });
+  await page.route(/\/api\/v1\/machines(\/|$)/, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1/machines", "");
+    if (path === "") return route.fulfill({ json: { machines: [machine("heron", "Heron"), machine("magpie", "Magpie"), machine("wren", "Wren")], statusUnavailable: null } });
+    if (path === "/ended-prints") {
+      const { prints } = await (await route.fetch({ url: new URL(`/api/v1/jobs/${earlier.id}`, route.request().url()).href })).json() as Job;
+      return route.fulfill({ json: [{ jobId: earlier.id, jobName: "Earlier order", projectName: "Pocket Case", quantity: 1, print: { ...prints[0], machineId: "wren", machineName: "Wren" } }] });
+    }
+    const id = path.split("/")[1];
+    asked.push(id);
+    return route.fulfill({ json: { machineId: id, machineName: id, readAtEpochMillis: Date.now(), problem: null, printCode: null, lastHeardAtEpochMillis: null, ...says[id] } });
+  });
+
+  await page.setViewportSize(desktop);
+  await signedIn(page, "/machines");
+  const card = (name: string) => page.getByRole("list", { name: "Machines" }).getByRole("listitem", { name, exact: true });
+  await expect(page.getByText("3 idle")).toBeVisible();
+  await expect(page.getByText(/^Not live, read at/)).toBeVisible();
+  await expect(card("Wren").getByRole("region", { name: "Last prints" })).toContainText("Earlier order");
+  await expect(card("Wren").getByRole("region", { name: "Up next" })).toContainText("No prints waiting for it.");
+  await shot(page, "machines-now-idle");
+
+  says = { ...says, heron: { state: { ...printing, jobName: `Case ${order.prints[0].code}` }, printCode: order.prints[0].code } };
+  await page.reload();
+  const heron = card("Heron");
+  await expect(heron).toContainText("Printing 42%");
+  await expect(heron).toContainText("Case 1 of 2");
+  await expect(heron).toContainText(/Finishes .*at .+ · 1h 1[12]m left/);
+  await expect(heron).toContainText("Layer 84 of 200");
+  await expect(heron).toContainText("Bed 41 → 55 °C");
+  await expect(heron.getByRole("region", { name: "Up next" }).getByRole("listitem")).toContainText(["Case 2 of 2"]);
+  await expect(card("Magpie").getByRole("region", { name: "Up next" }).getByRole("listitem")).toContainText(["Inserts 1 of 2"]);
+  await shot(page, "machines-now-printing");
+
+  says = { ...says, magpie: { state: { ...printing, jobName: "Cable clip x12", progressPercent: 88, remainingMinutes: 9 } } };
+  await page.reload();
+  await expect(card("Magpie")).toContainText("Not from Printdesk: there is no print code in its name.");
+  await expect(page.getByText("2 printing · 1 idle")).toBeVisible();
+  await shot(page, "machines-now-foreign");
+
+  says = {
+    ...says,
+    magpie: { state: { ...printing, activity: "PAUSED", activityName: "PAUSE", jobName: "Cable clip x12", progressPercent: 31, remainingMinutes: 95, error: { code: "0300-8004", message: "The filament ran out." } } },
+    wren: { state: null, problem: { kind: "UNREACHABLE", message: "Could not reach port 8883 of 192.0.2.10. The printer is off." }, lastHeardAtEpochMillis: Date.now() - 42 * 60_000 },
+  };
+  await page.reload();
+  await expect(card("Magpie")).toContainText("The filament ran out. (0300-8004)");
+  await expect(card("Magpie")).toContainText("Paused · 1h 35m left once it resumes");
+  await expect(card("Wren")).toContainText("It can't be reached on the network.");
+  await expect(card("Wren")).toContainText("Last heard from");
+  await expect(page.getByText("1 printing · 1 offline · 1 needs you")).toBeVisible();
+  // Where a machine is and how it is signed in to is under Setup alone.
+  await expect(page.getByText(/192\.0\.2|01P00/)).toHaveCount(0);
+  await shot(page, "machines-now-trouble");
+  await page.setViewportSize(phone);
+  await fits(page);
+  await shot(page, "machines-now-trouble-phone");
+  await page.setViewportSize(desktop);
+  await card("Wren").getByRole("button", { name: "Open setup for Wren" }).click();
+  await expect(page.getByText("Could not reach port 8883 of 192.0.2.10.")).toBeVisible();
+  await shot(page, "machines-setup");
+  await page.getByRole("button", { name: "Now", exact: true }).click();
+
+  // A printer that refused the code could shut Printdesk out if it were asked again and again.
+  says = { ...says, wren: { state: null, problem: { kind: "NOT_AUTHORIZED", message: "The access code was not accepted." } } };
+  await page.reload();
+  await expect(card("Wren")).toContainText("Needs setup");
+  await page.waitForLoadState("networkidle");
+  asked.length = 0;
+  await expect.poll(() => asked.filter((id) => id === "heron").length, { timeout: 20_000 }).toBe(1);
+  expect(asked).not.toContain("wren");
+
+  await heron.getByRole("link", { name: "Bench order" }).first().click();
+  await expect(page.getByRole("heading", { name: "Bench order" })).toBeVisible();
+  await expect(page.getByText(/^Printing now finishes .*at .+ · 8h 24m of printing still to start · 1 print not sliced yet$/)).toBeVisible();
+  const cases = page.getByRole("list", { name: "Copies of Case" }).getByRole("listitem");
+  await expect(cases.first()).toContainText(/Finishes .*at .+ · 1h 1[12]m left/);
+  await expect(cases.nth(1)).toContainText(/Sent at .+, not started · takes about 4h 12m/);
+  await expect(page.getByRole("list", { name: "Copies of Inserts" }).getByRole("listitem").first()).toContainText("Takes about 4h 12m");
+  await shot(page, "job-page-timing");
+  await page.setViewportSize(phone);
+  await fits(page);
+  await shot(page, "job-page-timing-phone");
 });

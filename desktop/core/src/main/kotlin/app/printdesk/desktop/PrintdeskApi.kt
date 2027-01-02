@@ -28,6 +28,7 @@ import app.printdesk.model.SaveJobSeam
 import app.printdesk.model.SaveOptions
 import app.printdesk.model.SaveProjectName
 import app.printdesk.model.SaveProjectOrder
+import app.printdesk.model.MachinePrint
 import app.printdesk.model.Material
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
@@ -119,6 +120,12 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
 
   override fun machines(): Machines? = try {
     get("/machines", Machines.serializer())
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) null else throw e
+  }
+
+  override fun endedPrints(): List<MachinePrint>? = try {
+    get("/machines/ended-prints", ListSerializer(MachinePrint.serializer()))
   } catch (e: ServerRefusal) {
     if (e.status == 404) null else throw e
   }

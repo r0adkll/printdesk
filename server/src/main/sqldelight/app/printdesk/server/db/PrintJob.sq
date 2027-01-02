@@ -139,6 +139,13 @@ WHERE print_job.project_id = ? AND print_job_print.fingerprint IS NOT NULL;
 printsSeenPrintingOn:
 SELECT id, print_job_id FROM print_job_print WHERE status = 'PRINTING' AND status_source = 'MACHINE' AND machine_id = ?;
 
+-- Cancelled ones are left out: they were not printed.
+lastEndedOn:
+SELECT id, print_job_id FROM print_job_print
+WHERE machine_id = ? AND status IN ('DONE', 'ATTENTION') AND finished_at IS NOT NULL
+ORDER BY finished_at DESC, number DESC
+LIMIT ?;
+
 updatePrintJob:
 UPDATE print_job SET name = ?, note = ?, order_ref = ?, updated_at = ? WHERE id = ?;
 

@@ -571,6 +571,11 @@ fun Application.printdesk(graph: ServerGraph) {
 
         get("/machines") { call.respond(graph.machines.list()) }
         post("/machines") { call.respond(HttpStatusCode.Created, graph.machines.save(null, call.receive<SaveMachine>())!!) }
+        // For every machine at once, as a page that shows one shows them all (D117).
+        get("/machines/ended-prints") {
+          val limit = call.request.queryParameters["limit"]?.let { it.toIntOrNull() ?: throw InvalidException("limit must be a number") }
+          call.respond(graph.printJobs.lastEnded(limit ?: PrintJobs.DEFAULT_ENDED))
+        }
         // Stores nothing. A machine that cannot be read is a normal answer here.
         post("/machines/test") { call.respond(graph.machines.test(call.receive<TestMachine>())) }
         put("/machines/{id}") {

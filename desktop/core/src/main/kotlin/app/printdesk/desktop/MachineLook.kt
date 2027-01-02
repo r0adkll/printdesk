@@ -4,6 +4,7 @@ import app.printdesk.model.JobPackage
 import app.printdesk.model.Material
 import app.printdesk.model.PackageFilament
 import app.printdesk.model.PresetRef
+import app.printdesk.model.printCodeIn
 import app.printdesk.status.FilamentFit
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.NeededFilament
@@ -25,6 +26,10 @@ data class MachineLook(
 /** True from the start of a job until it ends, a pause included. */
 val PrinterState.isBusy: Boolean
   get() = activity == PrinterActivity.PREPARING || activity == PrinterActivity.PRINTING || activity == PrinterActivity.PAUSED
+
+/** The code of the print a machine is at, or was at last (D117). A server from before that leaves it to be found in the name. */
+val MachineStatus.code: String?
+  get() = printCode ?: state?.let { printCodeIn(it.jobName.orEmpty()) }
 
 /** What a job needs loaded, to compare a machine with whenever what it says changes. */
 class JobNeeds internal constructor(private val needed: Map<Int, NeededFilament?>) {

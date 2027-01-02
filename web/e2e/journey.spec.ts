@@ -724,6 +724,7 @@ test("machines: what each has loaded, grouped under its printer", async ({ page,
     const path = new URL(route.request().url()).pathname.replace("/api/v1/machines", "");
     if (path === "") return route.fulfill({ json: { machines, statusUnavailable } });
     if (path === "/test") return route.fulfill({ json: read });
+    if (path === "/ended-prints") return route.fulfill({ json: [] });
     if (path.endsWith("/status")) {
       const key = path.split("/")[1];
       if (key === "a") reads++;
@@ -734,11 +735,16 @@ test("machines: what each has loaded, grouped under its printer", async ({ page,
   });
 
   await signedIn(page, "/machines");
+  // How they are comes first, and how they were added is a press away.
+  await expect(page.getByRole("list", { name: "Machines" }).getByRole("listitem", { name: "Left P1S" })).toContainText("Not from Printdesk");
+  await expect(page.getByText("192.0.2")).toHaveCount(0);
+  await expect(page.getByText("01P00")).toHaveCount(0);
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
   const p1s = page.getByRole("region", { name: "P1S machines" });
   await expect(p1s.getByRole("heading", { level: 3 })).toHaveText(["Left P1S", "Right P1S"]);
   await expect(page.getByRole("region", { name: "P2S machines" }).getByRole("heading", { level: 3 })).toHaveText(["Desk P2S"]);
   const left = p1s.getByRole("listitem", { name: "Left P1S" });
-  await expect(left).toContainText("Printing · 6% · 4 h 7 min left · layer 4 of 220");
+  await expect(left).toContainText("Printing · 6% · 4h 07m left · layer 4 of 220");
   await expect(left).toContainText("01P00…0000");
   await expect(left.getByRole("list", { name: "AMS 1" }).getByRole("listitem")).toContainText(["PLA Matte", "PLA", "PLA Matte", "Empty"]);
   await expect(left.getByRole("list", { name: "AMS 2" }).getByRole("listitem")).toHaveCount(4);
@@ -820,6 +826,7 @@ test("machines: a certificate from an unknown issuer is accepted only by saying 
   const sent: { to: string; acceptFingerprint: string | null }[] = [];
   await page.route(/\/api\/v1\/machines(\/|$)/, async (route) => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1/machines", "");
+    if (path === "/ended-prints") return route.fulfill({ json: [] });
     if (path.endsWith("/status")) return route.fulfill({ json: { machineId: "n", machineName: "New one", readAtEpochMillis: Date.now(), state, problem: null } });
     if (route.request().method() === "GET") return route.fulfill({ json: { machines, statusUnavailable: null } });
     const body = route.request().postDataJSON();
@@ -865,6 +872,8 @@ test("machines: a certificate from an unknown issuer is accepted only by saying 
   if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/machine-unknown-issuer.png` });
   await warning.getByRole("button", { name: "Really send the access code?" }).click();
   await expect(dialog).toHaveCount(0);
+  // With a machine there, the page opens on how it is now.
+  await page.getByRole("button", { name: "Setup", exact: true }).click();
   await expect(page.getByRole("listitem", { name: "New one" })).toContainText("Issuer not verified");
   if (process.env.PRINTDESK_SHOTS) await page.screenshot({ path: `${process.env.PRINTDESK_SHOTS}/machine-not-verified.png` });
   expect(sent).toEqual([

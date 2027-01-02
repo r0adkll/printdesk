@@ -2,6 +2,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useLive } from "@/lib/live";
+import { moment } from "@/lib/times";
 import type { JobPrint, PrintJob, PrintStatus } from "@/lib/api";
 
 const REFRESH_MS = 15_000;
@@ -16,6 +17,8 @@ export const jobKeys = {
   all: ["jobs"] as const,
   lists: ["jobs", "list"] as const,
   list: (filter: { active?: boolean; projectId?: string }) => ["jobs", "list", filter] as const,
+  /** Among the lists, as a print that ends is a job that changed. */
+  ended: ["jobs", "list", "ended"] as const,
   detail: (id: string) => ["jobs", "detail", id] as const,
 };
 
@@ -71,10 +74,6 @@ export const platesTimes = (job: PrintJob) => `${plateNames(job).join(", ")}${jo
 export const where = (print: JobPrint) => print.machineName ?? `Any ${print.printerName}`;
 export const orderLine = (job: PrintJob) => [job.orderRef && `Order ${job.orderRef}`, job.note].filter(Boolean).join(" · ") || "No order";
 
-export function duration(seconds: number) {
-  const minutes = Math.round(seconds / 60);
-  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m` : `${minutes}m`;
-}
 export const grams = (value: number) => `${value.toFixed(1)} g`;
 
 /** The time and filament of all that is to be printed; null until every such print is sliced. */
@@ -85,12 +84,6 @@ export function totals(job: PrintJob) {
     seconds: wanted.reduce((sum, print) => sum + print.slice!.seconds, 0),
     grams: wanted.reduce((sum, print) => sum + print.slice!.grams, 0),
   };
-}
-
-export function clock(millis: number) {
-  const date = new Date(millis);
-  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return date.toDateString() === new Date().toDateString() ? `today at ${time}` : `${date.toLocaleDateString()} at ${time}`;
 }
 
 export function age(millis: number) {
@@ -133,7 +126,7 @@ export function statusDetail(job: PrintJob): string {
       return "Not started on the printer yet";
     case "DONE": {
       const last = Math.max(0, ...job.prints.map((print) => print.finishedAtEpochMillis ?? 0));
-      return last ? `Finished ${clock(last)}` : `${done} of ${total} done`;
+      return last ? `Finished ${moment(last)}` : `${done} of ${total} done`;
     }
     case "CANCELLED":
       return "Nothing will be printed";

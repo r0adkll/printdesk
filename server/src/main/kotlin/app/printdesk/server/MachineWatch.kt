@@ -131,6 +131,7 @@ class MachineWatch(
     @Volatile private var lastTried = TimeSource.Monotonic.markNow()
     private var lastLogged = ""
     private var couldFollowUp = true
+    private var lastHeard: Long? = null
 
     // Last, so that everything above is there when it starts.
     val job: Job = scope.launch {
@@ -156,7 +157,11 @@ class MachineWatch(
     }
 
     private fun know(state: PrinterState?, problem: StatusProblem?) {
-      latest.value = MachineStatus(row.id, row.name, clock(), state.takeIf { problem == null }, problem)
+      if (state != null) lastHeard = state.updatedAtEpochMillis
+      latest.value = MachineStatus(
+        row.id, row.name, clock(), state.takeIf { problem == null }, problem,
+        printCode = state?.printCode(), lastHeardAtEpochMillis = lastHeard.takeIf { problem != null },
+      )
       moved.trySend(Unit)
       // The kind and not the message, which can name a serial.
       val now = problem?.kind?.name ?: "read"
@@ -300,4 +305,5 @@ private fun PrinterState.withoutTime() = copy(updatedAtEpochMillis = 0)
 private fun PrinterState.withoutProgress() = copy(
   updatedAtEpochMillis = 0, progressPercent = null, remainingMinutes = null, layer = null,
   amsUnits = amsUnits.map { it.copy(humidity = null, temperatureCelsius = null) },
+  nozzleTemperature = null, bedTemperature = null,
 )

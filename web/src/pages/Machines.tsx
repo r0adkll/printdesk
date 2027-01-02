@@ -3,17 +3,19 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router";
 import clsx from "clsx";
 import { Check, Minus, Pencil, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { ApiFailure, api } from "@/lib/api";
 import type { Machine, MachineStatus, MachineTest, Printer, PrinterState, Tray } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select, Swatch } from "@/components/ui";
+import { MachineCards } from "@/components/machineCards";
+import { useMachineStatuses } from "@/lib/machines";
+import { duration, timeOf } from "@/lib/times";
 
 /** The middle of a long serial says least; the ends are what tell machines apart. */
 const shortSerial = (serial: string) => (serial.length > 11 ? `${serial.slice(0, 5)}…${serial.slice(-4)}` : serial);
-
-const duration = (minutes: number) => (minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`);
 
 function activity(state: PrinterState) {
   const words = { IDLE: "Idle", PREPARING: "Preparing", PRINTING: "Printing", PAUSED: "Paused", FINISHED: "Finished", FAILED: "Failed", OTHER: state.activityName ?? "Busy" };
@@ -21,7 +23,7 @@ function activity(state: PrinterState) {
   // Progress left over from the last print says nothing about an idle printer.
   if (state.activity === "PREPARING" || state.activity === "PRINTING" || state.activity === "PAUSED") {
     if (state.progressPercent != null) parts.push(`${state.progressPercent}%`);
-    if (state.remainingMinutes != null) parts.push(`${duration(state.remainingMinutes)} left`);
+    if (state.remainingMinutes != null) parts.push(`${duration(state.remainingMinutes * 60)} left`);
     if (state.layer != null && state.totalLayers) parts.push(`layer ${state.layer} of ${state.totalLayers}`);
   }
   return parts.join(" · ");
@@ -80,20 +82,7 @@ function Summary({ state }: { state: PrinterState }) {
   );
 }
 
-function MachineRow({ machine, readable, onEdit, onDelete }: { machine: Machine; readable: boolean; onEdit: () => void; onDelete: () => Promise<unknown> }) {
-  // Read when the page opens and when asked, never on a timer. Changes are pushed over the live connection (D111).
-  const queryClient = useQueryClient();
-  const key = ["machine-status", machine.id];
-  const status = useQuery({
-    queryKey: key,
-    queryFn: async () => {
-      const read = await api.machineStatus(machine.id);
-      // A status pushed while this was on its way may be newer.
-      const known = queryClient.getQueryData<MachineStatus>(key);
-      return known && known.readAtEpochMillis > read.readAtEpochMillis ? known : read;
-    },
-    enabled: readable, refetchOnMount: "always", refetchOnReconnect: false,
-  });
+function MachineRow({ machine, status, readable, onEdit, onDelete }: { machine: Machine; status: UseQueryResult<MachineStatus>; readable: boolean; onEdit: () => void; onDelete: () => Promise<unknown> }) {
   const [refusal, setRefusal] = useState<string | null>(null);
   const { state, problem, readAtEpochMillis } = status.data ?? {};
   const failure = problem?.message ?? status.error?.message;
@@ -110,7 +99,7 @@ function MachineRow({ machine, readable, onEdit, onDelete }: { machine: Machine;
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          {readable && readAtEpochMillis != null && <span className="mr-2 text-xs text-subtle">{status.isFetching ? "Reading…" : `Read at ${new Date(readAtEpochMillis).toLocaleTimeString()}`}</span>}
+          {readable && readAtEpochMillis != null && <span className="mr-2 text-xs text-subtle">{status.isFetching ? "Reading…" : `Read at ${timeOf(readAtEpochMillis)}`}</span>}
           {readable && <Button variant="ghost" disabled={status.isFetching} onClick={() => void status.refetch()} aria-label={`Refresh ${machine.name}`}><RefreshCw aria-hidden className={clsx("size-4", status.isFetching && "animate-spin")} /> Refresh</Button>}
           <Button variant="ghost" disabled={!readable} onClick={onEdit} aria-label={`Edit ${machine.name}`}><Pencil aria-hidden className="size-4" /> Edit</Button>
           <DeleteButton what={machine.name} consequence="Its access code is forgotten." onDelete={() => { setRefusal(null); onDelete().catch((e: Error) => setRefusal(e.message)); }} />
@@ -334,6 +323,12 @@ export function Machines() {
   const readable = !unavailable;
   const error = list.error ?? printers.error;
   const ready = list.data && printers.data;
+  // Without a machine, or the means to read one, there is only setting up to do.
+  const settled = ready && machines.length > 0 && readable;
+  const [search, setSearch] = useSearchParams();
+  const setup = !settled || search.get("view") === "setup";
+  const show = (view: "now" | "setup") => setSearch(view === "setup" ? { view } : {});
+  const statuses = useMachineStatuses(machines.map((machine) => machine.id), readable);
   const groups = (printers.data ?? []).map((printer) => ({ printer, machines: machines.filter((machine) => machine.printerId === printer.id) })).filter((group) => group.machines.length > 0);
   const addButton = <Button variant="primary" disabled={!readable} onClick={() => open()}><Plus aria-hidden className="size-4" /> Add machine</Button>;
 
@@ -341,8 +336,8 @@ export function Machines() {
     <>
       <PageHeader
         title="Machines"
-        detail={<span className="block max-w-2xl">A machine is one physical printer on your network. It is an instance of a <Link to="/printers" className="text-fg underline">printer</Link>, which is what plates are sliced for. Adding machines lets Printdesk read what is loaded.</span>}
-        actions={ready && printers.data.length > 0 && machines.length > 0 ? addButton : undefined}
+        detail={setup && <span className="block max-w-2xl">A machine is one physical printer on your network. It is an instance of a <Link to="/printers" className="text-fg underline">printer</Link>, which is what plates are sliced for. Adding machines lets Printdesk read what is loaded.</span>}
+        actions={ready && setup && printers.data.length > 0 && machines.length > 0 ? addButton : undefined}
       />
       {error && <Notice tone="danger">{error.message}</Notice>}
       {unavailable && <div className="mb-4"><Notice tone="warn">{unavailable}</Notice></div>}
@@ -355,14 +350,27 @@ export function Machines() {
           {addButton}
         </Card>
       )}
-      {ready && groups.map(({ printer, machines }) => (
+      {settled && (
+        <div role="group" aria-label="What to show" className="mb-4 inline-flex rounded-lg border border-border bg-bg p-0.5 text-sm">
+          {(["now", "setup"] as const).map((view) => (
+            <button
+              key={view} type="button" aria-pressed={(view === "setup") === setup} onClick={() => show(view)}
+              className={clsx("rounded-md px-3 py-1", (view === "setup") === setup ? "bg-border font-medium" : "text-muted hover:text-fg")}
+            >
+              {view === "now" ? "Now" : "Setup"}
+            </button>
+          ))}
+        </div>
+      )}
+      {ready && !setup && <MachineCards machines={machines} printers={printers.data} statuses={statuses} onSetup={() => show("setup")} />}
+      {ready && setup && groups.map(({ printer, machines }) => (
         <section key={printer.id} aria-label={`${printer.name} machines`} className="mb-6">
           <SectionTitle>{printer.name}</SectionTitle>
           <Card>
             <ul className="divide-y divide-border">
               {machines.map((machine) => (
                 <MachineRow
-                  key={machine.id} machine={machine} readable={readable} onEdit={() => open(machine)}
+                  key={machine.id} machine={machine} status={statuses[machines.indexOf(machine)]} readable={readable} onEdit={() => open(machine)}
                   onDelete={async () => { await api.deleteMachine(machine.id); await queryClient.invalidateQueries({ queryKey: ["machines"] }); }}
                 />
               ))}

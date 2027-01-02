@@ -9,7 +9,10 @@ import { ApiFailure, api, slicerName } from "@/lib/api";
 import type { Adjustment, JobPrint, PrintJob, PrintStatus } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Swatch } from "@/components/ui";
 import { StatusPill, pill, statusLook } from "@/components/jobs";
-import { clock, count, duration, grams, isUnfinished, jobKeys, jobStatusLabel, statusWords, statuses, summary, totals, unique, useRefreshInterval, where } from "@/lib/jobs";
+import { useLive } from "@/lib/live";
+import { useMachineStatuses } from "@/lib/machines";
+import { duration, jobTiming, momentAlone, printTiming, useNow } from "@/lib/times";
+import { count, grams, isUnfinished, jobKeys, jobStatusLabel, statusWords, statuses, summary, totals, unique, useRefreshInterval, where } from "@/lib/jobs";
 
 export function JobDetail() {
   const { id = "" } = useParams();
@@ -22,6 +25,13 @@ export function JobDetail() {
   // Without it nothing is offered that only the server could do; the page works all the same.
   const slicing = useQuery({ queryKey: ["slicing"], queryFn: api.slicing }).data;
   const job = query.data;
+  // Only a print that is under way has an end, and only its machine knows it.
+  const machines = unique((job?.prints ?? []).flatMap((print) => (print.status === "PRINTING" && print.machineId ? [print.machineId] : [])));
+  const statuses = useMachineStatuses(machines);
+  const now = useNow();
+  const live = useLive() === "live";
+  const statusOf = (print: JobPrint) => statuses[machines.indexOf(print.machineId ?? "")]?.data;
+  const statusAt = (print: JobPrint) => { const status = statusOf(print); return status?.printCode === print.code ? status : null; };
 
   const back = <Link to="/jobs" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Jobs</Link>;
   const gone = query.error instanceof ApiFailure && query.error.status === 404;
@@ -71,6 +81,7 @@ export function JobDetail() {
     navigate("/jobs");
   });
 
+  const timing = jobTiming(job, now, statusAt);
   const plates = unique(job.prints.map((print) => print.plateId)).map((plateId) => job.prints.filter((print) => print.plateId === plateId));
 
   return (
@@ -79,7 +90,10 @@ export function JobDetail() {
       <PageHeader title={job.name} />
       <div className="-mt-3 mb-5 flex flex-wrap items-center gap-x-3 gap-y-2">
         <StatusPill status={job.status} label={jobStatusLabel(job)} />
-        <span className="text-sm text-muted">{summary(job)}</span>
+        <div className="text-sm">
+          <div className="text-muted">{summary(job)}</div>
+          {timing && <div>{timing}</div>}
+        </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {resliceable.length > 0 && <Button disabled={busy} onClick={() => void reslice(resliceable)}><RefreshCw className="size-4" /> Re-slice</Button>}
           {job.prints.some(isUnfinished) && <MarkDone left={job.prints.filter(isUnfinished).length} busy={busy} onConfirm={() => void markDone()} />}
@@ -93,7 +107,7 @@ export function JobDetail() {
         <div className="flex min-w-0 flex-col gap-4">
           {plates.map((prints) => (
             <PlateCard
-              key={prints[0].plateId} job={job} prints={prints} busy={busy} serverSlices={serverSlices}
+              key={prints[0].plateId} job={job} prints={prints} busy={busy} serverSlices={serverSlices} timingOf={(print) => printTiming(print, statusAt(print), now, live)}
               onReslice={(print, anyWeight) => void reslice([print], anyWeight)} onDownload={(print) => void download(print)}
               onStatus={(print, status) => void change(async () => keep(await api.savePrintStatus(id, print.id, status)))}
             />
@@ -123,8 +137,8 @@ function MarkDone({ left, busy, onConfirm }: { left: number; busy: boolean; onCo
   );
 }
 
-function PlateCard({ job, prints, busy, serverSlices, onStatus, onReslice, onDownload }: {
-  job: PrintJob; prints: JobPrint[]; busy: boolean; serverSlices: (print: JobPrint) => boolean;
+function PlateCard({ job, prints, busy, serverSlices, timingOf, onStatus, onReslice, onDownload }: {
+  job: PrintJob; prints: JobPrint[]; busy: boolean; serverSlices: (print: JobPrint) => boolean; timingOf: (print: JobPrint) => string | null;
   onStatus: (print: JobPrint, status: PrintStatus) => void; onReslice: (print: JobPrint, anyWeight: boolean) => void; onDownload: (print: JobPrint) => void;
 }) {
   const name = prints[0].plateName;
@@ -145,7 +159,7 @@ function PlateCard({ job, prints, busy, serverSlices, onStatus, onReslice, onDow
             <span className="text-right @2xl:text-left">{where(print)}</span>
             <StatusMenu print={print} label={`Status of ${name} ${print.copy} of ${job.quantity}`} busy={busy} onPick={(status) => onStatus(print, status)} />
             <div className="col-span-2 min-w-0 text-muted @2xl:col-span-1">
-              <Progress print={print} />
+              <Progress print={print} timing={timingOf(print)} />
               {again && (
                 <Button className="mt-2 h-7 px-2.5" disabled={busy} aria-label={print.tooLight ? `Accept the lower weight of ${copy}` : `Slice ${copy} again`} onClick={() => onReslice(print, print.tooLight)}>
                   {print.tooLight ? "Accept weight" : "Slice again"}
@@ -174,19 +188,16 @@ function PlateCard({ job, prints, busy, serverSlices, onStatus, onReslice, onDow
 
 const size = (bytes: number) => (bytes < 100_000 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
 
-/** What is known about how far a print is: its progress, what went wrong, or when it ended. */
-function Progress({ print }: { print: JobPrint }) {
-  const ended = print.finishedAtEpochMillis && (print.status === "DONE" || print.status === "CANCELLED")
-    ? `${print.status === "DONE" ? "Finished" : "Cancelled"} ${clock(print.finishedAtEpochMillis)}` : null;
-  const sent = print.status === "SENT" && print.sentAtEpochMillis ? `Sent ${clock(print.sentAtEpochMillis)}` : null;
+/** What is known about how far a print is: its progress, what went wrong, and when it ends or ended or how long it takes. */
+function Progress({ print, timing }: { print: JobPrint; timing: string | null }) {
   return (
     <>
       {print.status === "PRINTING" && print.progress != null && (
-        <progress aria-label="Printed" max={100} value={print.progress} className="block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-hover [&::-moz-progress-bar]:bg-fg [&::-webkit-progress-bar]:bg-hover [&::-webkit-progress-value]:bg-fg" />
+        <progress aria-label="Printed" max={100} value={print.progress} className="mb-1 block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-hover [&::-moz-progress-bar]:bg-fg [&::-webkit-progress-bar]:bg-hover [&::-webkit-progress-value]:bg-fg" />
       )}
       {print.status === "SLICING" && <div>{print.sliceOn === "SERVER" ? "Slicing on the server" : "Waiting for a computer with the desktop app to slice it"}</div>}
       {print.message && <div className={clsx(print.status === "FAILED" && "text-danger", print.status === "ATTENTION" && "text-warn")}>{print.message}</div>}
-      {(ended ?? sent) && <div>{ended ?? sent}</div>}
+      {timing && <div>{timing}</div>}
       {print.statusSource === "MANUAL" && <div className="text-xs text-subtle">set by hand</div>}
     </>
   );
@@ -283,7 +294,7 @@ function Details({ job, onSaved }: { job: PrintJob; onSaved: (job: PrintJob) => 
           <Fact term="Note">{job.note ?? "None"}</Fact>
           <Fact term="Job code"><span className="font-mono">{job.code}</span></Fact>
           <Fact term="Quantity">{job.quantity} of each plate</Fact>
-          <Fact term="Created">{clock(job.createdAtEpochMillis)}</Fact>
+          <Fact term="Created">{momentAlone(job.createdAtEpochMillis)}</Fact>
         </dl>
       )}
     </section>

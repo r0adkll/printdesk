@@ -45,6 +45,7 @@ export type TestMachine = Schemas["TestMachine"];
 export type MachineTest = Schemas["MachineTest"];
 export type MachineStatus = Schemas["MachineStatus"];
 export type PrinterState = Schemas["PrinterState"];
+export type MachinePrint = Schemas["MachinePrint"];
 export type Tray = Schemas["Tray"];
 export type CatalogStatus = Schemas["CatalogStatus"];
 export type CatalogBrand = Schemas["CatalogBrand"];
@@ -176,6 +177,8 @@ export const api = {
   testMachine: (machine: TestMachine) => json<MachineTest>("POST", `${v1}/machines/test`, machine),
   saveMachine: (id: string | null, machine: SaveMachine) => json<Machine>(id ? "PUT" : "POST", `${v1}/machines${id ? `/${id}` : ""}`, machine),
   deleteMachine: (id: string) => json<void>("DELETE", `${v1}/machines/${id}`),
+  /** The last prints that were done or stopped on each machine, newest first. */
+  endedPrints: () => json<MachinePrint[]>("GET", `${v1}/machines/ended-prints`),
   machineStatus: (id: string) => json<MachineStatus>("GET", `${v1}/machines/${id}/status`),
   presets: () => json<Preset[]>("GET", `${v1}/presets`),
   saveJobRecipes: (projectId: string, jobs: Record<string, string>) => json<Project>("PUT", `${v1}/projects/${projectId}/recipes`, { jobs }),

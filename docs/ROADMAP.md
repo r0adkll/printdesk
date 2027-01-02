@@ -245,7 +245,8 @@ printer, shipped disabled.
   [D95]; the server keeps machines and reads their status on request, and the
   web app has a Machines page [D96]; the desktop pre-print check shows what is
   loaded [D97]; the desktop app has a Machines screen and names the machines
-  where a printer is chosen [D98, D99]. The owner tried it on three real machines,
+  where a printer is chosen [D98, D99]; the Machines page shows what each is at,
+  what is next for it and what it did last [D117]. The owner tried it on three real machines,
   a P2S and two P1S (2026-12-31): all were read in their normal
   cloud-connected mode.
 - Next: the direct LAN driver against a simulated printer.

@@ -40,6 +40,8 @@ import app.printdesk.desktop.MachineUnread
 import app.printdesk.desktop.ServerRefusal
 import app.printdesk.desktop.app.Command
 import app.printdesk.desktop.app.Divider
+import app.printdesk.desktop.app.KeepJobsFresh
+import app.printdesk.desktop.app.POLL
 import app.printdesk.desktop.app.Services
 import app.printdesk.desktop.app.Toolbar
 import app.printdesk.desktop.app.ui.Button
@@ -54,7 +56,12 @@ import app.printdesk.desktop.app.ui.Swatch
 import app.printdesk.desktop.app.ui.Text
 import app.printdesk.desktop.app.ui.Tone
 import app.printdesk.desktop.app.ui.Type
+import app.printdesk.desktop.code
 import app.printdesk.desktop.isBusy
+import app.printdesk.model.JobPrint
+import app.printdesk.model.MachinePrint
+import app.printdesk.model.PrintJob
+import app.printdesk.model.PrintStatus
 import app.printdesk.model.Printer
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineStatus
@@ -72,6 +79,7 @@ import com.slack.circuit.runtime.presenter.Presenter
 import com.slack.circuit.runtime.screen.Screen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -93,8 +101,22 @@ data object MachinesScreen : Screen {
     val error: String?,
     /** True while the server tells of every change, so that what is shown is how it is. */
     val live: Boolean = false,
+    val view: View = View.Live,
+    /** What there is to print on each machine, by its id. */
+    val work: Map<String, Work> = emptyMap(),
+    /** True once the jobs have been read, so that none is none. */
+    val workKnown: Boolean = false,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
+
+  /** How the machines are now, or how they were added. */
+  enum class View { Live, Setup }
+
+  /** A print, with what it takes to name its job. */
+  data class Print(val jobId: String, val jobName: String, val projectName: String, val printName: String, val print: JobPrint)
+
+  /** The print a machine is at, those that are to go to it, and the last that ended on it, the newest first. */
+  data class Work(val running: Print? = null, val next: List<Print> = emptyList(), val ended: List<Print> = emptyList())
 
   /** [failure] is why the server could not be asked. A machine it asked and could not read says so in [status]. */
   data class Reading(val reading: Boolean, val status: MachineStatus? = null, val failure: String? = null)
@@ -125,6 +147,8 @@ data object MachinesScreen : Screen {
     data object Changed : Event
     data object Close : Event
     data object OpenPresets : Event
+    data class Show(val view: View) : Event
+    data class OpenJob(val id: String) : Event
 
     // Neither is a data class, so that the access code cannot end up in a log through toString.
     class Test(val machine: TestMachine) : Event
@@ -148,6 +172,8 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
     var error by remember { mutableStateOf<String?>(null) }
     var load by remember { mutableIntStateOf(0) }
     val reads = remember { HashMap<String, Job>() }
+    var view by remember { mutableStateOf(MachinesScreen.View.Live) }
+    var ended by remember { mutableStateOf<List<MachinePrint>?>(null) }
     var testing by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -171,6 +197,20 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
       }
     }
 
+    KeepJobsFresh(services, load)
+    // A print ends by changing its status, and a job that is over is no longer among the active ones.
+    val active = services.jobs.active
+    val steps = active.flatMap { job -> job.prints.map { it.id to it.status } }
+    LaunchedEffect(load, services.live.rounds, services.jobs.loaded, steps) {
+      // It is an extra: the page is as good without it, and the next change asks again.
+      try {
+        ended = withContext(services.io) { session.machines.endedPrints() }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+      }
+    }
+
     // Every machine is read when the screen opens and on Reload. Those the server tells of are read only when asked.
     var answered by remember { mutableIntStateOf(0) }
     LaunchedEffect(load, services.live.isUp, services.live.machines, services.live.settings) {
@@ -187,6 +227,23 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
         throw e
       } catch (e: Exception) {
         error = e.message ?: "The machines could not be read."
+      }
+    }
+
+    // Without the live connection they are asked about again and again. The server answers from what it
+    // has heard, but hurries to one it cannot read, so those are asked about less, and never one that waits for a person.
+    LaunchedEffect(services.live.isUp) {
+      var round = 0
+      while (!services.live.isUp) {
+        delay(POLL)
+        round++
+        val machines = found?.machines?.takeIf { it.statusUnavailable == null } ?: continue
+        for (machine in machines.machines) {
+          val last = readings[machine.id]
+          val problem = last?.status?.problem
+          if (last?.reading == true || problem?.kind?.needsPerson == true || (problem != null && round % 4 != 0)) continue
+          read(machine.id)
+        }
       }
     }
 
@@ -224,21 +281,25 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
 
     val current = found
     val machines = current?.machines
+    val shown = machines?.machines.orEmpty().mapNotNull { machine ->
+      val read = readings[machine.id]
+      val told = services.watch.newer(machine.id, read?.status)
+      (if (told == null) read else MachinesScreen.Reading(read?.reading == true, told))?.let { machine.id to it }
+    }.toMap()
     return MachinesScreen.State(
       loading = current == null && error == null,
       printers = current?.printers.orEmpty(),
       machines = machines?.machines.orEmpty(),
       unavailable = if (current != null && machines == null) "This server is older than the app and has no machines yet. Update the server, then reload." else machines?.statusUnavailable,
-      readings = machines?.machines.orEmpty().mapNotNull { machine ->
-        val read = readings[machine.id]
-        val told = services.watch.newer(machine.id, read?.status)
-        (if (told == null) read else MachinesScreen.Reading(read?.reading == true, told))?.let { machine.id to it }
-      }.toMap(),
+      readings = shown,
       form = form,
       busy = busy,
       result = result,
       error = error,
       live = services.live.isUp,
+      view = view,
+      work = machines?.machines.orEmpty().associate { it.id to workOf(it, shown[it.id]?.status, active, ended.orEmpty()) },
+      workKnown = services.jobs.loaded,
     ) { event ->
       when (event) {
         is MachinesScreen.Event.Refresh -> read(event.id)
@@ -251,6 +312,8 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
           form = null
         }
         MachinesScreen.Event.OpenPresets -> navigator.resetRoot(PresetsScreen)
+        is MachinesScreen.Event.Show -> view = event.view
+        is MachinesScreen.Event.OpenJob -> navigator.goTo(JobScreen(event.id, from = "Machines"))
         is MachinesScreen.Event.Test -> start(MachinesScreen.Doing.Test)?.let { mine ->
           testing = scope.launch {
             try {
@@ -316,14 +379,38 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
   }
 }
 
+private fun workOf(machine: Machine, status: MachineStatus?, active: List<PrintJob>, ended: List<MachinePrint>): MachinesScreen.Work {
+  fun PrintJob.named(print: JobPrint) = MachinesScreen.Print(id, name, projectName, nameOf(print), print)
+  fun MachinePrint.named() = MachinesScreen.Print(jobId, jobName, projectName, if (quantity == 1) print.plateName else "${print.plateName} ${print.copy} of $quantity", print)
+  val code = status?.code?.takeIf { status.state?.isBusy == true }
+  // Someone can have marked it done while it still prints, and then it is among those that ended.
+  val running = code?.let {
+    active.firstNotNullOfOrNull { job -> job.prints.firstOrNull { it.code == code }?.let(job::named) } ?: ended.firstOrNull { it.print.code == code }?.named()
+  }
+  // Oldest job first, as they are to be printed, and those the printer already has before those.
+  val next = active.asReversed().flatMap { job -> job.prints.map(job::named) }.filter {
+    it.print.machineId == machine.id && it.print.code != code && (it.print.status == PrintStatus.SENT || it.print.status == PrintStatus.READY)
+  }.sortedBy { it.print.status != PrintStatus.SENT }
+  return MachinesScreen.Work(running, next, ended.filter { it.print.machineId == machine.id && it.print.code != code }.map { it.named() })
+}
+
 @Composable
 fun MachinesUi(state: MachinesScreen.State, modifier: Modifier = Modifier) {
+  // Without a machine, or the means to read one, there is only setting up to do.
+  val settled = !state.loading && state.machines.isNotEmpty() && state.unavailable == null
+  val setup = !settled || state.view == MachinesScreen.View.Setup
   val canAdd = !state.loading && state.printers.isNotEmpty() && state.unavailable == null
   // A server from before machines answers with none and an error, so there is nothing to add to.
-  Toolbar("Machines", note = state.busy, action = if (state.printers.isEmpty()) null else "Add machine", enabled = canAdd && state.busy == null, onAction = { state.eventSink(MachinesScreen.Event.Add) })
+  Toolbar("Machines", note = state.busy, action = if (state.printers.isEmpty() || !setup) null else "Add machine", enabled = canAdd && state.busy == null, onAction = { state.eventSink(MachinesScreen.Event.Add) })
   state.form?.let { form -> key(form.opening) { MachineForm(form, state.printers, state.eventSink) } }
   Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-    Text(
+    if (settled) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+      Segments(listOf(MachinesScreen.View.Live to "Now", MachinesScreen.View.Setup to "Setup"), state.view) { state.eventSink(MachinesScreen.Event.Show(it)) }
+      Text(if (setup) "" else state.inShort(), Modifier.weight(1f), style = Type.muted, maxLines = 1)
+      val readAt = state.readings.values.mapNotNull { it.status?.readAtEpochMillis }.minOrNull()
+      if (!setup) Text(if (state.live) "Live" else if (readAt == null) "Not live" else "Not live, read at ${timeOf(readAt)}", style = Type.label, maxLines = 1)
+    }
+    if (setup) Text(
       "A machine is one physical printer on your network. A printer, made under Presets, is what plates are sliced for, and several machines can be the same one. Adding machines lets Printdesk read what each has loaded.",
       Modifier.widthIn(max = 720.dp), style = Type.muted,
     )
@@ -339,6 +426,7 @@ fun MachinesUi(state: MachinesScreen.State, modifier: Modifier = Modifier) {
       }
       state.machines.isEmpty() -> Text("No machines yet. Add the first to see what it has loaded.", style = Type.muted)
     }
+    if (!setup) return@Column MachineCards(state)
     for (printer in state.printers) {
       val machines = state.machines.filter { it.printerId == printer.id }
       if (machines.isEmpty()) continue
@@ -422,11 +510,10 @@ private fun Spools(name: String, trays: List<Tray>, numbered: Boolean) {
     Text(name, style = Type.label, maxLines = 1)
     Row {
       for (tray in trays) {
-        val material = if (tray.isEmpty) "Empty" else tray.subBrand?.ifBlank { null } ?: tray.materialType?.ifBlank { null } ?: "Unknown"
-        val left = tray.remainingPercent?.takeIf { !tray.isEmpty }?.let { "$it% left" }
-        val said = listOfNotNull(material, tray.colorHex?.takeIf { !tray.isEmpty }, left).joinToString(", ")
+        val material = tray.material()
+        val left = tray.left()
         Column(
-          Modifier.width(70.dp).semantics(mergeDescendants = true) { contentDescription = "${tray.place()}: $said" },
+          Modifier.width(70.dp).semantics(mergeDescendants = true) { contentDescription = "${tray.place()}: ${tray.saidAloud()}" },
           horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {

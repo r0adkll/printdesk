@@ -54,7 +54,10 @@ A machine's status is sent at once when what it is doing changes, at most once
 a second for other changes, and at most every five seconds while only progress,
 time left, temperature or humidity move. Nothing is sent while nothing changes,
 so an old time in the last status of a machine is not a sign of trouble: when a
-machine cannot be read, a status with a `problem` says so.
+machine cannot be read, a status with a `problem` says so, and its
+`lastHeardAtEpochMillis` is when the machine was last heard, if it was since the
+server started. `printCode` is the code of the Printdesk print the state is about,
+or null when the file is not from Printdesk.
 
 ### Notifications
 
