@@ -110,7 +110,7 @@ Answered by the first P2S, on 2027-01-02:
 - The upload works. Port 990 takes the access code and shows the certificate that
   port 8883 does, and the TLS session is used again as the printer wants.
 - Without a USB drive it refuses the file within about a second. With one, the
-  same print went well.
+  same print was taken and begun.
 - The print starts, two seconds after pressing Send for a small file. It reports
   the name it was given, with the print code, and Printdesk follows it.
 
@@ -123,6 +123,8 @@ Still open:
 3. Does the print start on a P1S, and does Printdesk then show it as printing?
 4. Is the filament taken from the tray that the check named? Then the same with two
    colors, where a mistake in the order would show, and from the external spool.
+   The first print on the P2S was to have four colors and was sliced in one by a
+   fault since mended (D123), so several colors are still to be tried.
 5. Does the bed get leveled when asked, and not when "Level the bed first" is off?
 6. Does a second print after the first start, and the same print sent again?
 7. What happens with the SD card out (P1S)? And does a P2S report whether a USB

@@ -149,6 +149,12 @@ class LanSends(
       problems += "The server does not have the sliced file of print ${print.code}. Slice it again on the server."
     } else if (content == null) {
       problems += "The sliced file cannot be sent this way: it does not hold exactly one sliced plate, or does not say what it is for."
+    } else {
+      // The slice has a weight for each filament the plate is to be printed with, also for one that went unused (D123).
+      val wanted = print.slice?.filamentGrams?.size ?: 0
+      if (content.used.size < wanted) {
+        problems += "The sliced file of print ${print.code} prints with ${content.used.size} of the plate's $wanted filaments, so parts would come out in the wrong color. Slice it again."
+      }
     }
 
     val link = row?.let { watch.link(it.id) }
@@ -312,6 +318,7 @@ class LanSends(
         levelBed = request.levelBed, timelapse = request.timelapse, calibratesVibration = MODELS.getValue(now.content.printerModel.lowercase()).calibratesVibration,
       )
       commit(sending, machineId, print)
+      command.log(sending.code, now.row.name)
       sending.progress = LanSendProgress(LanSendStage.STARTING, 100)
       moved(sending.jobId, sending.projectId)
 

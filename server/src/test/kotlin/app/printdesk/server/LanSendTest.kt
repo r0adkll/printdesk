@@ -73,10 +73,10 @@ class LanSendTest {
     private val printerId = machine.printerId
     val listener = graph.live.join(null) {}
 
-    suspend fun job(copies: Int = 1, content: ByteArray = slicedFile()): PrintJob {
+    suspend fun job(copies: Int = 1, content: ByteArray = slicedFile(), grams: List<Double> = listOf(12.5)): PrintJob {
       val made = graph.printJobs.create(CreatePrintJob(project, "For the shop", copies, listOf(PlateCopies("Case", listOf(CopiesOn(copies, machine.id))))))
       val fingerprint = MessageDigest.getInstance("SHA-256").digest(content).joinToString("") { "%02x".format(it) }
-      for (print in made.prints) graph.printJobs.reportSlice(made.id, print.id, ReportSlice(printerId, PrintSlice(3600, 12.5, listOf(12.5), fingerprint, "desk")))
+      for (print in made.prints) graph.printJobs.reportSlice(made.id, print.id, ReportSlice(printerId, PrintSlice(3600, 12.5, grams, fingerprint, "desk")))
       graph.slicedFiles.receive(fingerprint, ByteReadChannel(content))
       return graph.printJobs.get(made.id)!!
     }
@@ -239,6 +239,28 @@ class LanSendTest {
     // Entered as a P2S, but its serial is a P1S's.
     scene(model = "Bambu Lab P2S") { assertTrue("another kind" in refusal(job(content = slicedFile(model = "Bambu Lab P2S")).send())) }
   }
+
+  @Test
+  fun `a file that prints with fewer filaments than the plate has colors is refused`() = scene {
+    // As the first real one was: four colors, and all of it sliced in the first (D123).
+    val job = job(grams = listOf(2.03, 0.0, 0.0, 0.0))
+    assertEquals("The sliced file of print ${job.now().code} prints with 1 of the plate's 4 filaments, so parts would come out in the wrong color. Slice it again.", refusal(job.send()))
+    assertEquals(emptyList(), printer.ftp.commands)
+  }
+
+  @Test
+  fun `a print in four colors is told of a tray for each, in the order of the file`() =
+    scene(
+      prepare = { trays = listOf("000000FF", "6C47B2FF", "5E43B7FF", "FFFFFFFF").mapIndexed { at, color -> SimulatedPrinter.tray(at, "PLA", color, "GFA00") } },
+    ) {
+      val job = job(content = slicedFile(used = listOf("#5E43B7", "#FFFFFF", "#000000", "#6C47B2")), grams = List(4) { 1.0 })
+      assertEquals(listOf("A3", "A4", "A1", "A2"), job.check().filaments.map { it.trayName })
+      job.send()
+      job.once { it.sentOverLan }
+      val command = printer.commands.single()
+      assertEquals(listOf("true", "[2,3,0,1]"), listOf("use_ams", "ams_mapping").map { command[it].toString() })
+      assertEquals(listOf(2, 3, 0, 1).joinToString(",", "[", "]") { """{"ams_id":0,"slot_id":$it}""" }, command["ams_mapping2"].toString())
+    }
 
   @Test
   fun `a machine that is busy, away or without a card is sent nothing`() = scene {
@@ -459,11 +481,13 @@ class LanSendTest {
   companion object {
     private const val P2S_SERIAL = "22E00A000000001"
 
-    /** A sliced file with two filaments listed and the second used, as far as sending reads it. */
-    fun slicedFile(model: String = "Bambu Lab P1S", nozzle: String = "0.4", plates: Int = 1): ByteArray {
-      val settings = """{"printer_model":"$model","nozzle_diameter":["$nozzle"],"filament_colour":["#FFFFFF","#101010"]}"""
+    /** A sliced file with two filaments listed and the second used, or all of [used], as far as sending reads it. */
+    fun slicedFile(model: String = "Bambu Lab P1S", nozzle: String = "0.4", plates: Int = 1, used: List<String>? = null): ByteArray {
+      val settings = """{"printer_model":"$model","nozzle_diameter":["$nozzle"],"filament_colour":${Json.encodeToString(used ?: listOf("#FFFFFF", "#101010"))}}"""
+      val filaments = used?.mapIndexed { at, color -> at + 1 to color } ?: listOf(2 to "#101010")
       val info = (1..plates).joinToString("", "<config>", "</config>") {
-        """<plate><metadata key="index" value="$it"/><filament id="2" tray_info_idx="GFA00" type="PLA" color="#101010" used_m="4" used_g="12.5"/></plate>"""
+        """<plate><metadata key="index" value="$it"/>""" +
+          filaments.joinToString("") { (id, color) -> """<filament id="$id" tray_info_idx="GFA00" type="PLA" color="$color" used_m="4" used_g="12.5"/>""" } + "</plate>"
       }
       val entries = linkedMapOf(ThreeMfArchive.PROJECT_SETTINGS to settings.encodeToByteArray(), ThreeMfArchive.SLICE_INFO to info.encodeToByteArray())
       for (plate in 1..plates) entries["Metadata/plate_$plate.gcode"] = ByteArray(50_000) { (it * 31 % 251).toByte() }

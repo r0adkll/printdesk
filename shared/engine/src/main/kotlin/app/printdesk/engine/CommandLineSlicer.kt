@@ -86,7 +86,7 @@ abstract class CommandLineSlicer(protected val install: SlicerInstall, private v
     if (error != null && !rearranged) throw SliceFailed("${job.jobName} could not be sliced for ${job.printer.name}: $error")
 
     val made = SliceOutput.read(output, job.plateIndex) ?: throw SliceFailed("${job.jobName} was sliced but the slicer's result could not be read")
-    requireWhole(job, made, SliceOutput.expectedObjects(input, job.plateIndex))
+    requireWhole(job, made, SliceOutput.expectedObjects(input, job.plateIndex), SliceOutput.expectedFilaments(input, job.plateIndex))
     val said = disagreement(made, SliceReport.read(workDir))
     return SlicedJob(
       if (said == null) job else job.copy(warnings = job.warnings + said),

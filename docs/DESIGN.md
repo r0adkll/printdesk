@@ -2041,3 +2041,25 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
   - Sources, beside D116's: Bambuddy's issues 2762 and 3993, and
     github.com/ClusterM/open-bambu-networking (AGPL-3.0), `research/06.03-ftps.md`,
     `06.04-port-6000.md` and `09.06-commands.md`. No code was taken.
+- **D123. A part's filament is set on its object too, and a slice has to use every
+  filament it was given** (2027-01-02). Corrects how job files are made (D45, D50).
+  - **What happened.** The first real print sent from the server had four cubes in
+    four colors and came out in one. The sliced file said so itself: four colors
+    listed, one used, no change of filament in the G-code. The printer did as told.
+  - **Why.** A job file had every object set to filament 1 and the filament of its
+    own on each part. Of an object with a single part, Bambu Studio and OrcaSlicer
+    drop the part's filament as they open the file, and go by the object's. So
+    every such object was printed in the first filament, whoever sliced it and
+    however it was sent. Objects of several parts were right all along. Now an
+    object has the filament of its first part.
+  - **A slice is refused** when a part that prints is in a filament the sliced file
+    does not use. Holes and modifiers do not count. The message names the slots.
+  - **A send is refused** when the file prints with fewer filaments than its slice
+    was made with, which also holds back files sliced before this.
+  - That each filament has a tray, and that two different ones never share one, was
+    checked before (D116). The form of `ams_mapping` and `ams_mapping2` was looked at
+    again in Bambu Studio's `SelectMachine.cpp` and is the same: one entry for each
+    of the file's filaments in their order, -1 and 255/255 for one that is not used.
+    What the printer is told of trays is now in the server's log.
+  - The smoke test of the image slices two one-part objects in two colors, with each
+    slicer.
