@@ -1938,3 +1938,11 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     neither does a restart, after which the plate is still waiting. The web app
     shows no notifications of any kind, so not this one. Desktop apps from
     before it pass over a kind they do not know; a test now holds that.
+  - **A new job is estimated from the server's slices too.** The dialog knew time
+    and weight only of what its own Mac had sliced. `POST /projects/{id}/estimates`
+    answers what each plate came to when the server last sliced exactly the
+    same, by the key it reuses slices with (D115), so the numbers are those that
+    the job will get. The dialog asks about plates it has not sliced itself, and
+    says that it was the server and when. With nothing for even one plate it
+    says nothing, as before. The job file, which is the slow part, is only made
+    for the key when a kept slice agrees in all else, and is not stored.

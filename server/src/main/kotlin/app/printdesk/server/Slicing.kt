@@ -7,9 +7,14 @@ import app.printdesk.engine.SlicerEngines
 import app.printdesk.engine.requireWeight
 import app.printdesk.engine.sliceKey
 import app.printdesk.engine.weighing
+import app.printdesk.engine.whatCounts
 import app.printdesk.model.JobPackage
 import app.printdesk.model.PresetRef
+import app.printdesk.model.PlateEstimate
 import app.printdesk.model.PrintSlice
+import app.printdesk.model.Project
+import app.printdesk.model.ResolveRequest
+import app.printdesk.model.EstimateRequest
 import app.printdesk.model.SaveSlicing
 import app.printdesk.model.ServerSlicer
 import app.printdesk.model.ownSettings
@@ -185,6 +190,31 @@ class Slicing(
     printJobs.slicedHere(what) {
       // Gone again if the last job that had it was deleted this very moment. Then it is made anew.
       if (sliced.find(made.fingerprint) == null) null else PrintSlice(made.seconds, made.grams.sum(), made.grams, made.fingerprint, SLICED_ON, adjustments = pkg.adjustments)
+    }
+  }
+
+  // What slicing would come to (D119)
+
+  /**
+   * What [project]'s plates came to when they were last sliced here exactly as they would be now. Those
+   * that never were, or cannot be as they are, are left out. Making a plate's job file is the slow part, and
+   * the only way to know that its geometry and seams are the same, so it is made only for one that is the
+   * same in all else. It is not kept.
+   */
+  fun estimates(project: Project, request: EstimateRequest): List<PlateEstimate> {
+    val jobs = project.versions.last().jobs.associateBy { it.name }
+    return request.plates.distinct().mapNotNull { (plate, printer) ->
+      val job = jobs[plate] ?: return@mapNotNull null
+      try {
+        val draft = packages.draft(project, job.id, ResolveRequest(request.colorway, request.choices, mapOf(plate to printer), request.engines), request.adjustments) ?: return@mapNotNull null
+        if (draft.about.printer.id != printer || draft.about.engine !in engines.ids) return@mapNotNull null
+        val wanted = draft.about.whatCounts()
+        if (sliced.madeLike(draft.about.weighing()).none { it.whatCounts().copy(file = "") == wanted }) return@mapNotNull null
+        val pkg = draft.finish(files::hashOf)
+        sliced.earlier(pkg.sliceKey(engines[pkg.engine]), since = 0)?.let { PlateEstimate(plate, printer, it.seconds, it.grams.sum(), it.madeAt) }
+      } catch (_: InvalidException) {
+        null
+      }
     }
   }
 

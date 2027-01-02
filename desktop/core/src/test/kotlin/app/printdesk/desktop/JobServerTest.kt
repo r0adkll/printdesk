@@ -1,5 +1,8 @@
 package app.printdesk.desktop
 
+import app.printdesk.model.EstimateRequest
+import app.printdesk.model.PlateEstimate
+import app.printdesk.model.PlateOnPrinter
 import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.PackageAdjustment
 import app.printdesk.model.CopiesOn
@@ -69,6 +72,17 @@ class JobServerTest {
     )
     assertTrue("\"fingerprint\":\"ab\"" in bodies[6] && "\"slicedOn\":\"here\"" in bodies[6])
     assertTrue("\"status\":\"DONE\"" in bodies.last())
+  }
+
+  @Test
+  fun `a server from before estimates has none`() {
+    val request = EstimateRequest(listOf(PlateOnPrinter("Lid", "r")))
+    answer = """[{"plate":"Lid","printerId":"r","seconds":60,"grams":1.5,"slicedAtEpochMillis":5}]"""
+    assertEquals(listOf(PlateEstimate("Lid", "r", 60, 1.5, 5)), api.estimates("p", request))
+    assertEquals(listOf("POST /projects/p/estimates"), asked)
+    status = 404
+    answer = ""
+    assertEquals(emptyList(), api.estimates("p", request))
   }
 
   @Test

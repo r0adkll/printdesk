@@ -32,7 +32,9 @@ import app.printdesk.model.MachinePrint
 import app.printdesk.model.Material
 import app.printdesk.model.SaveColor
 import app.printdesk.model.SaveMaterial
+import app.printdesk.model.EstimateRequest
 import app.printdesk.model.JobPackage
+import app.printdesk.model.PlateEstimate
 import app.printdesk.model.PresetRef
 import app.printdesk.model.Preset
 import app.printdesk.model.PresetVersion
@@ -166,6 +168,11 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   }
   override fun adjustments(): List<Adjustment> = try {
     get("/adjustments", ListSerializer(Adjustment.serializer()))
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) emptyList() else throw e
+  }
+  override fun estimates(projectId: String, request: EstimateRequest): List<PlateEstimate> = try {
+    send("/projects/$projectId/estimates", EstimateRequest.serializer(), request, ListSerializer(PlateEstimate.serializer()))
   } catch (e: ServerRefusal) {
     if (e.status == 404) emptyList() else throw e
   }

@@ -30,6 +30,10 @@ SELECT * FROM sliced_file WHERE fingerprint = ?;
 byKey:
 SELECT * FROM sliced_file WHERE slice_key = :key AND created_at >= :since ORDER BY created_at DESC LIMIT 1;
 
+-- Enough to look through for one of the same colors and adjustments.
+byWeighing:
+SELECT record_json FROM sliced_file WHERE weighing = ? AND record_json IS NOT NULL ORDER BY created_at DESC LIMIT 50;
+
 lastWeight:
 SELECT grams FROM sliced_file WHERE weighing = ? AND grams IS NOT NULL ORDER BY created_at DESC LIMIT 1;
 

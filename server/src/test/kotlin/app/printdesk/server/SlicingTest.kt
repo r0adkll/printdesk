@@ -7,6 +7,10 @@ import app.printdesk.engine.SlicerEngine
 import app.printdesk.engine.SlicerEngines
 import app.printdesk.live.LiveMessage
 import app.printdesk.live.NotificationKind
+import app.printdesk.model.PlateEstimate
+import app.printdesk.model.PlateOnPrinter
+import app.printdesk.model.EstimateRequest
+import app.printdesk.model.AdjustmentValue
 import app.printdesk.model.ReportSliceFailure
 import app.printdesk.model.AdjustmentOutcome
 import app.printdesk.model.ApiError
@@ -69,6 +73,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -377,6 +382,42 @@ class SlicingTest {
 
     server.client.post(light.path() + "/reslice?on=server&anyWeight=true").job().prints.single().let { assertFalse(it.tooLight) }
     assertEquals(1.0, light.once(PrintStatus.READY).prints.single().slice!!.grams)
+  }
+
+  @Test
+  fun `a plate is estimated from the last slice of exactly the same, and from no other`() = scene {
+    suspend fun estimate(printer: Printer = p1s, plate: String = "Case", adjustments: Map<String, AdjustmentValue> = emptyMap(), engines: Map<String, SlicerId> = emptyMap(), choices: Map<String, String> = emptyMap()) =
+      send("post", "/projects/$projectId/estimates", EstimateRequest.serializer(), EstimateRequest(listOf(PlateOnPrinter(plate, printer.id)), choices = choices, adjustments = adjustments, engines = engines))
+        .read(ListSerializer(PlateEstimate.serializer())).singleOrNull()
+    val stored = File(graph.config.dataDir, "files")
+    val filesBefore = stored.walk().count { it.isFile }
+    assertNull(estimate())
+    assertEquals(filesBefore, stored.walk().count { it.isFile })
+
+    create().once(PrintStatus.READY)
+    val first = assertNotNull(estimate())
+    assertEquals(PlateEstimate("Case", p1s.id, 600, 10.0, first.slicedAtEpochMillis), first)
+    assertEquals(1, engine.folders.size)
+    // Another printer, slicer, plate or color.
+    assertEquals(listOf(null, null, null), listOf(estimate(p2s), estimate(engines = mapOf("Case" to SlicerId.ORCA)), estimate(plate = "Lid")))
+    val red = graph.options.createColor(SaveColor("Red", "#FF0000", graph.settings.materials().single().id))
+    val black = graph.options.colors().first { it.name == "Black" }
+    graph.options.saveOptions(graph.projects.get(projectId)!!, SaveOptions(listOf(ProjectOption("Color", OptionKind.COLOR, slot = "Body", allowedColors = listOf(black.id, red.id), defaultColor = black.id))))
+    assertEquals(first, estimate())
+    assertNull(estimate(choices = mapOf("Color" to red.id)))
+    // This recipe crosses walls, so the adjustment makes no difference to it.
+    assertEquals(first, estimate(adjustments = mapOf("route-layer-starts" to AdjustmentValue.OFF)))
+
+    // The newest counts, whatever it weighs.
+    engine.grams = 11.0
+    create().once(PrintStatus.READY).reslice()
+    assertEquals(11.0, eventually { estimate()?.takeIf { it.grams != 10.0 } }.grams)
+
+    // A recipe that was tuned since is another.
+    val case = graph.settings.presets().first { it.kind == PresetKind.PROCESS }
+    val own = JsonObject(mapOf("layer_height" to JsonPrimitive("0.2"), "reduce_crossing_wall" to JsonPrimitive("1")))
+    graph.settings.savePreset(SavePreset(PresetKind.PROCESS, case.name, "bambu", "1", own, JsonObject(own + mapOf("name" to JsonPrimitive(case.name), "from" to JsonPrimitive("User")))))
+    assertNull(estimate())
   }
 
   @Test

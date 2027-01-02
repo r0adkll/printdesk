@@ -20,7 +20,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /** A sliced file that was found or made, and what it came to. */
-class KeptSlice(val fingerprint: String, val seconds: Long, val grams: List<Double>)
+class KeptSlice(val fingerprint: String, val seconds: Long, val grams: List<Double>, val madeAt: Long)
 
 /**
  * The sliced files the server has (D115). Unlike those in the [FileStore] they are large and do not
@@ -51,8 +51,11 @@ class SlicedFiles(
   /** The newest slice of exactly the same [key], made at [since] or later. */
   fun earlier(key: String, since: Long): KeptSlice? {
     val row = q.byKey(key, since).executeAsOneOrNull()?.takeIf { fileOf(it) != null } ?: return null
-    return made(row)?.let { KeptSlice(row.fingerprint, it.seconds, it.grams) }
+    return made(row)?.let { KeptSlice(row.fingerprint, it.seconds, it.grams, row.created_at) }
   }
+
+  /** What those slices were made from that have this [weighing], the newest first. */
+  fun madeLike(weighing: String): List<JobPackage> = q.byWeighing(weighing).executeAsList().mapNotNull { made(it)?.job }
 
   /** What the last slice with this [weighing] weighed. */
   fun lastWeight(weighing: String): Double? = q.lastWeight(weighing).executeAsOneOrNull()
@@ -62,8 +65,9 @@ class SlicedFiles(
     val digests = Digests()
     sliced.file.inputStream().use { it.copyTo(digests) }
     val made = Made(sliced.job, sliced.rearranged, sliced.printSeconds, sliced.grams)
-    keep(sliced.file, digests, key, weighing, made)
-    return KeptSlice(digests.fingerprint, made.seconds, made.grams)
+    val now = clock()
+    keep(sliced.file, digests, key, weighing, made, now)
+    return KeptSlice(digests.fingerprint, made.seconds, made.grams, now)
   }
 
   /** Takes a file that a desktop sliced. Refused when it is not the one with this [fingerprint], or is too large. */
@@ -75,7 +79,7 @@ class SlicedFiles(
       val digests = Digests()
       runInterruptible(Dispatchers.IO) { temp.outputStream().use { out -> from.toInputStream().copyAtMost(MAX_BYTES, out, digests) } }
       if (digests.fingerprint != fingerprint) throw InvalidException("this is not the file the print was sliced to: its content is another")
-      keep(temp, digests, null, null, null)
+      keep(temp, digests, null, null, null, clock())
     } finally {
       temp.delete()
     }
@@ -93,7 +97,7 @@ class SlicedFiles(
     }
   }
 
-  private fun keep(file: File, digests: Digests, key: String?, weighing: String?, made: Made?) {
+  private fun keep(file: File, digests: Digests, key: String?, weighing: String?, made: Made?, now: Long) {
     val target = pathFor(digests.fingerprint)
     target.parentFile.mkdirs()
     // Beside its place first: the scratch folder can be on another disk, and then moving is copying.
@@ -101,7 +105,7 @@ class SlicedFiles(
     try {
       printJobs.saving {
         Files.move(near.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        q.insert(digests.fingerprint, target.length(), digests.md5, clock(), key, weighing, made?.grams?.sum(), made?.let { json.encodeToString(Made.serializer(), it) })
+        q.insert(digests.fingerprint, target.length(), digests.md5, now, key, weighing, made?.grams?.sum(), made?.let { json.encodeToString(Made.serializer(), it) })
       }
     } finally {
       near.delete()
@@ -140,7 +144,9 @@ class SlicedFiles(
 
   private fun fileOf(row: Sliced_file): File? = pathFor(row.fingerprint).takeIf { it.isFile }
 
-  private fun made(row: Sliced_file): Made? = row.record_json?.let { text -> runCatching { json.decodeFromString(Made.serializer(), text) }.getOrNull() }
+  private fun made(row: Sliced_file): Made? = made(row.record_json)
+
+  private fun made(record: String?): Made? = record?.let { text -> runCatching { json.decodeFromString(Made.serializer(), text) }.getOrNull() }
 
   private fun pathFor(fingerprint: String) = File(root, "${fingerprint.take(2)}/${fingerprint.drop(2)}")
 

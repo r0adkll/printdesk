@@ -17,9 +17,12 @@ import app.printdesk.model.Adjustments
 import app.printdesk.model.Color
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
+import app.printdesk.model.EstimateRequest
 import app.printdesk.model.Material
 import app.printdesk.model.OptionKind
 import app.printdesk.model.PlateCopies
+import app.printdesk.model.PlateEstimate
+import app.printdesk.model.PlateOnPrinter
 import app.printdesk.model.PresetRef
 import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
@@ -109,6 +112,8 @@ class NewJobForm(private val services: Services, private val session: Session, p
   private val onPrinter = mutableStateMapOf<String, Resolution>()
   private val facts = mutableStateMapOf<PresetRef, JsonObject>()
   private var earlier by mutableStateOf(emptyMap<String, SliceNumbers>())
+  /** What the server's own earlier slices came to, and the choices that holds for. */
+  private var estimated: Pair<Any?, List<PlateEstimate>> by mutableStateOf(null to emptyList())
   var error: String? by mutableStateOf(null)
     private set
   var creating by mutableStateOf(false)
@@ -182,7 +187,10 @@ class NewJobForm(private val services: Services, private val session: Session, p
   private var leftOutFound = false
 
   /** The printers the job would use. */
-  val using: Set<String> get() = ticked.flatMap { plate -> rowsOf(plate).mapNotNull { it.target?.printerId } }.toSet()
+  val using: Set<String> get() = slicedFor.map { it.printerId }.toSet()
+
+  /** What is sliced: each plate for each printer it goes to, once. */
+  val slicedFor: List<PlateOnPrinter> get() = ticked.flatMap { plate -> rowsOf(plate).mapNotNull { it.target?.printerId }.distinct().map { PlateOnPrinter(plate, it) } }
 
   /** Asks what each printer in use would slice with, for those not asked about yet. */
   suspend fun checkPrinters(using: Set<String>) {
@@ -196,6 +204,16 @@ class NewJobForm(private val services: Services, private val session: Session, p
     for (ref in presets) facts[ref] = try { ask { session.api.flattenedPreset(ref) } } catch (e: CancellationException) { throw e } catch (_: Exception) { JsonObject(emptyMap()) }
     val inputs = ticked.flatMap { plate -> rowsOf(plate).mapNotNull { row -> row.target?.let { inputsOf(plate, it.printerId) } } }.toSet()
     earlier = ask { earlierSlices(services.workRoot, inputs) }
+    learnEstimates()
+  }
+
+  /** Asks the server about the plates this Mac has not sliced like this itself. Only for a line of detail, so nothing is said when it cannot tell. */
+  private suspend fun learnEstimates() {
+    val about = asked to adjusted
+    val open = slicedFor.filter { (plate, printer) -> on(plate, printer)?.isComplete == true && here(plate, printer) == null }
+    val request = EstimateRequest(open, colorway, picks, adjusted, engines)
+    val found = if (open.isEmpty()) emptyList() else try { ask { session.jobs.estimates(project.id, request) } } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+    estimated = about to found
   }
 
   // Plates
@@ -358,14 +376,30 @@ class NewJobForm(private val services: Services, private val session: Session, p
     return sliceInputs(job.jobId, printerId, job.machine!!, job.process!!, filaments, project.seams.filter { it.job == plate }, engine, settled.machineSettings)
   }
 
-  /** The time and weight of the whole job, when every plate of it was sliced before just like this. */
-  val numbers: SliceNumbers? get() {
-    val each = ticked.flatMap { plate -> rowsOf(plate).map { row -> (row.target?.let { inputsOf(plate, it.printerId) }?.let(earlier::get) ?: return null) to row.count } }
-    return if (each.isEmpty()) null else SliceNumbers(each.sumOf { (made, count) -> made.seconds * count }, each.sumOf { (made, count) -> made.grams * count })
+  /** What a plate came to when this Mac sliced it just like this. */
+  private fun here(plate: String, printerId: String): SliceNumbers? = inputsOf(plate, printerId)?.let(earlier::get)
+
+  /** What the whole job would take, as far as that is known from earlier slices. */
+  class Forecast(val numbers: SliceNumbers, /** When the server made the oldest of its slices that this goes by. Null when they are all from here. */ val serverSlicedAt: Long?, /** Whether some are from here. */ val isPartlyHere: Boolean)
+
+  /** The time and weight of the whole job, when every plate of it was sliced before just like this, here or on the server. */
+  val forecast: Forecast? get() {
+    val there = estimated.takeIf { it.first == asked to adjusted }?.second.orEmpty()
+    val each = ticked.flatMap { plate ->
+      rowsOf(plate).map { row ->
+        val printer = row.target?.printerId ?: return null
+        val own = here(plate, printer)
+        val other = if (own == null) there.firstOrNull { it.plate == plate && it.printerId == printer } ?: return null else null
+        Triple(own ?: SliceNumbers(other!!.seconds, other.grams), row.count, other?.slicedAtEpochMillis)
+      }
+    }
+    if (each.isEmpty()) return null
+    val numbers = SliceNumbers(each.sumOf { (made, count) -> made.seconds * count }, each.sumOf { (made, count) -> made.grams * count })
+    return Forecast(numbers, each.mapNotNull { it.third }.minOrNull(), each.any { it.third == null })
   }
 
   /** How many files are sliced: copies for one printer share theirs. */
-  val files: Int get() = ticked.sumOf { plate -> rowsOf(plate).mapNotNull { it.target?.printerId }.distinct().size }
+  val files: Int get() = slicedFor.size
   val prints: Int get() = ticked.size * quantity
 
   /** What is missing for a plate to be sliced for the printers it is given, in the server's words. */

@@ -14,6 +14,7 @@ import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.CreateToken
 import app.printdesk.model.JobPrint
 import app.printdesk.model.Me
+import app.printdesk.model.EstimateRequest
 import app.printdesk.model.PreviewRequest
 import app.printdesk.model.PrintJob
 import app.printdesk.model.Project
@@ -670,6 +671,11 @@ fun Application.printdesk(graph: ServerGraph) {
         post("/projects/{id}/resolve") {
           val project = call.project(graph) ?: return@post
           call.respond(graph.options.resolve(project, call.receive<ResolveRequest>()))
+        }
+
+        post("/projects/{id}/estimates") {
+          val project = call.project(graph) ?: return@post
+          call.respond(graph.slicing.estimates(project, call.receive<EstimateRequest>()))
         }
 
         // Pictures drawn from the geometry in the colours of some choices; see Previews.

@@ -49,6 +49,8 @@ import app.printdesk.desktop.PresetLibrary
 import app.printdesk.desktop.PresetServer
 import app.printdesk.desktop.PresetSync
 import app.printdesk.desktop.SlicerNotFound
+import app.printdesk.model.EstimateRequest
+import app.printdesk.model.PlateEstimate
 import app.printdesk.model.Preset
 import app.printdesk.model.PresetVersion
 import app.printdesk.model.SavePreset
@@ -274,6 +276,9 @@ class AppTest {
     /** What was last asked of the server, to see that a run's own answers reach it. */
     var resolved: ResolveRequest? = null
     val packaged = CopyOnWriteArrayList<ResolveRequest>()
+    val estimated = CopyOnWriteArrayList<EstimateRequest>()
+    var estimate: (EstimateRequest) -> List<PlateEstimate> = { emptyList() }
+    override fun estimates(projectId: String, request: EstimateRequest) = estimate(request).also { estimated += request }
     override fun resolve(projectId: String, request: ResolveRequest): Resolution {
       resolved = request
       val all = listOf("j1" to "Case and lid", "j2" to "Inserts").filter { (_, plate) ->
@@ -1305,6 +1310,39 @@ class AppTest {
     // Back where the first was opened from, with that one still there.
     onNodeWithText("JOBS · 1").assertExists()
     assertTrue(server.made[0].prints.all { services.jobs.local(it) != null })
+  }
+
+  @Test
+  fun `a plate only the server sliced before is estimated from that, and said to be`() = runDesktopComposeUiTest(1280, 820) {
+    val server = workshop()
+    val at = java.time.ZonedDateTime.of(2020, 3, 4, 15, 40, 0, 0, java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    fun knows(vararg plates: String) { server.estimate = { request -> if (request.choices.isNotEmpty() || request.adjustments.isNotEmpty()) emptyList() else request.plates.filter { it.plate in plates }.map { PlateEstimate(it.plate, it.printerId, 3600, 20.0, at) } } }
+    openProject(services(server, presets = printers()))
+    // One plate alone is no answer for the job.
+    knows("Case and lid")
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithText("Time and weight are known once it is sliced.").assertExists()
+    onNodeWithText("Close").performClick()
+    waitForIdle()
+
+    knows("Case and lid", "Inserts")
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNode(androidx.compose.ui.test.hasText("2h 00m · 40.0 g in all, as the server sliced it before, ", substring = true)).performScrollTo()
+    Thread.sleep(300)
+    waitForIdle()
+    shot("49-new-job-estimate")
+    assertEquals(setOf("Case and lid", "Inserts"), server.estimated.last().plates.map { it.plate }.toSet())
+    onNodeWithText("Create job").performClick()
+    waitForIdle()
+
+    // What was sliced here goes before it, and then the server is not asked.
+    server.estimated.clear()
+    onNodeWithText("New job").performClick()
+    waitForIdle()
+    onNodeWithText("4h 18m · 286.5 g in all, as sliced before.").assertExists()
+    assertEquals(emptyList(), server.estimated)
   }
 
   private val routing = "Route layer starts around walls"

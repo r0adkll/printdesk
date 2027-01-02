@@ -14,7 +14,10 @@ import kotlinx.serialization.json.Json
  * gives a changed preset a new version, so tuning a preset changes the key.
  */
 fun JobPackage.sliceKey(slicer: SlicerEngine): String =
-  sha256(Json.encodeToString(JobPackage.serializer(), copy(warnings = emptyList(), adjustments = adjustments.filter { it.outcome == AdjustmentOutcome.APPLIED })) + "\n" + slicer.identity)
+  sha256(Json.encodeToString(JobPackage.serializer(), whatCounts()) + "\n" + slicer.identity)
+
+/** This without what makes no difference to the sliced result. */
+fun JobPackage.whatCounts(): JobPackage = copy(warnings = emptyList(), adjustments = adjustments.filter { it.outcome == AdjustmentOutcome.APPLIED })
 
 /** What slices have to have in common for their weights to be worth comparing: all but the colors and the slicer's own version. See [requireWeight]. */
 fun JobPackage.weighing(): String =

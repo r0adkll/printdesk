@@ -18,7 +18,7 @@ class FileStore(private val root: File, private val db: PrintdeskDb, private val
 
   /** Stores [bytes] and returns their hash. Safe to call again with the same content. */
   fun put(bytes: ByteArray): String {
-    val hash = sha256(bytes)
+    val hash = hashOf(bytes)
     val target = pathFor(hash)
     if (!target.isFile) {
       target.parentFile.mkdirs()
@@ -41,7 +41,8 @@ class FileStore(private val root: File, private val db: PrintdeskDb, private val
 
   private fun pathFor(hash: String) = File(root, "${hash.take(2)}/${hash.drop(2)}")
 
-  private fun sha256(bytes: ByteArray): String =
+  /** What [bytes] would be stored as. */
+  fun hashOf(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
   private companion object {
