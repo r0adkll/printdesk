@@ -102,11 +102,12 @@ private fun MachineCard(machine: Machine, state: MachinesScreen.State, now: Long
       }
       StandPill(stand, said?.progressPercent)
     }
+    if (machine.camera && state.services != null) CameraStill(state.services, machine, status) { state.eventSink(MachinesScreen.Event.OpenJob(it)) }
     Divider()
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
       if (said == null || status.problem != null) Unread(machine, stand, status, reading, state, now)
       else {
-        if (said.isBusy) Running(status, said, work, state, now)
+        if (said.isBusy) Running(status, said, work.running, state.workKnown, state.live, now) { state.eventSink(MachinesScreen.Event.OpenJob(it)) }
         else Text(
           when (stand) {
             Stand.Finished -> "Its last print is finished. Clear the plate before the next one, if nobody has yet."
@@ -145,10 +146,9 @@ private fun Unread(machine: Machine, stand: Stand, status: MachineStatus?, readi
 
 /** What is being printed, how far it is and when it ends. */
 @Composable
-private fun Running(status: MachineStatus, said: PrinterState, work: MachinesScreen.Work, state: MachinesScreen.State, now: Long) {
-  val running = work.running
+internal fun Running(status: MachineStatus, said: PrinterState, running: MachinesScreen.Print?, workKnown: Boolean, live: Boolean, now: Long, onOpenJob: (String) -> Unit) {
   if (running != null) {
-    JobLink(running.jobName, "Open job ${running.jobName}", { state.eventSink(MachinesScreen.Event.OpenJob(running.jobId)) })
+    JobLink(running.jobName, "Open job ${running.jobName}", { onOpenJob(running.jobId) })
     Text("${running.projectName} · ${running.printName}", style = Type.muted, maxLines = 2)
     Text(running.print.code, style = Type.mono.copy(color = Ink.muted), maxLines = 1)
   } else {
@@ -156,7 +156,7 @@ private fun Running(status: MachineStatus, said: PrinterState, work: MachinesScr
     Text(
       when {
         status.code == null -> "Not from Printdesk: there is no print code in its name."
-        state.workKnown -> "Its job is no longer in Printdesk."
+        workKnown -> "Its job is no longer in Printdesk."
         else -> "Looking for its job…"
       },
       style = Type.muted,
@@ -169,7 +169,7 @@ private fun Running(status: MachineStatus, said: PrinterState, work: MachinesScr
       Box(Modifier.fillMaxWidth(percent.coerceIn(0, 100) / 100f).fillMaxHeight().background(if (standOf(status, false) == Stand.Paused) Ink.warn else Ink.text))
     }
   }
-  Text(status.endWords(now, state.live, running?.print?.slice?.seconds) ?: "The printer doesn't say when it ends", maxLines = 2)
+  Text(status.endWords(now, live, running?.print?.slice?.seconds) ?: "The printer doesn't say when it ends", maxLines = 2)
   if (said.layer != null && (said.totalLayers ?: 0) > 0) Text("Layer ${said.layer} of ${said.totalLayers}", style = Type.label, maxLines = 1)
 }
 

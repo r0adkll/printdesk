@@ -59,7 +59,7 @@ function apply(client: QueryClient, message: LiveMessage) {
     case "machinesChanged":
       // A status nothing shows is forgotten, as its machine may be gone.
       client.removeQueries({ predicate: (query) => under("machine-status")(query) && query.getObserversCount() === 0 });
-      void reread(client, startingWith(["machines", "machine-status", "lan-sending", "jobs"]));
+      void reread(client, startingWith(["machines", "machine-status", "lan-sending", "camera", "camera-still", "jobs"]));
       break;
     case "settingsChanged":
       void reread(client, startingWith(SETTINGS_KEYS));

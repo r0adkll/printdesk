@@ -2627,6 +2627,295 @@
         }
       }
     },
+    "/api/v1/machines/{id}/camera": {
+      "get": {
+        "operationId": "getMachinesByIdCamera",
+        "summary": "Whether a machine's camera may be looked through, how that stands and what it takes. Contacts nothing",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Camera"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putMachinesByIdCamera",
+        "summary": "Switch a machine's camera on or off. It is off until switched on. Switching it off ends what is being watched and forgets the last picture",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCamera"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Camera"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request does not make sense here; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/machines/{id}/camera/live": {
+      "get": {
+        "operationId": "getMachinesByIdCameraLive",
+        "summary": "Watch the camera over a WebSocket. Each text frame is one CameraMessage, and the binary frames are the pictures; see docs/CAMERAS.md",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "The connection is now a WebSocket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session used from a page that is not this server's own",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/machines/{id}/camera/still": {
+      "get": {
+        "operationId": "getMachinesByIdCameraStill",
+        "summary": "The newest picture of the camera. The server takes another when that is more than two minutes old. The header Printdesk-Taken-At says when it was taken, in milliseconds since 1970",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There is no picture; the error says why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/machines/{id}/camera/test": {
+      "post": {
+        "operationId": "postMachinesByIdCameraTest",
+        "summary": "Connect to the camera once, also after the printer refused it, and answer how that went",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Camera"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session and no API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such thing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/machines/{id}/lan-send": {
       "get": {
         "operationId": "getMachinesByIdLanSend",
@@ -5539,6 +5828,120 @@
           "revoked"
         ]
       },
+      "Camera": {
+        "type": "object",
+        "properties": {
+          "machineId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/CameraState"
+          },
+          "message": {
+            "type": "string"
+          },
+          "needs": {
+            "type": "string"
+          },
+          "lastTriedAtEpochMillis": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pictureAtEpochMillis": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offSinceMachineChanged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "machineId",
+          "enabled",
+          "kind",
+          "state",
+          "message",
+          "needs",
+          "lastTriedAtEpochMillis",
+          "pictureAtEpochMillis",
+          "offSinceMachineChanged"
+        ]
+      },
+      "CameraKind": {
+        "type": "string",
+        "enum": [
+          "VIDEO",
+          "FRAMES"
+        ]
+      },
+      "CameraMessage": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CameraMessageState"
+          }
+        ]
+      },
+      "CameraMessageState": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "state"
+          },
+          "camera": {
+            "$ref": "#/components/schemas/Camera"
+          }
+        },
+        "required": [
+          "type",
+          "camera"
+        ]
+      },
+      "CameraState": {
+        "type": "string",
+        "enum": [
+          "OFF",
+          "READY",
+          "CONNECTING",
+          "LIVE",
+          "OFF_ON_PRINTER",
+          "REFUSED",
+          "NOT_TRUSTED",
+          "BUSY",
+          "UNREACHABLE",
+          "INTERRUPTED",
+          "NOT_SUPPORTED",
+          "TOO_MANY",
+          "PAUSED"
+        ]
+      },
       "CatalogBrand": {
         "type": "object",
         "properties": {
@@ -7059,6 +7462,9 @@
           },
           "lanSend": {
             "type": "boolean"
+          },
+          "camera": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -7070,7 +7476,8 @@
           "fingerprint",
           "hasCode",
           "issuerVerified",
-          "lanSend"
+          "lanSend",
+          "camera"
         ]
       },
       "MachineNotRead": {
@@ -8682,6 +9089,17 @@
           "slotId",
           "name",
           "color"
+        ]
+      },
+      "SaveCamera": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ]
       },
       "SaveColor": {

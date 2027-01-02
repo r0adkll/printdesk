@@ -67,6 +67,7 @@ async function withHeron(page: Page) {
     const id = path.split("/")[1];
     if (path === "") return route.fulfill({ json: { machines: [machine("heron", "Heron", world.on), machine("wren", "Wren", false)], statusUnavailable: null } });
     if (path === "/ended-prints") return route.fulfill({ json: [] });
+    if (path.endsWith("/camera")) return route.fulfill({ status: 404, json: { error: "not found" } });
     if (path.endsWith("/lan-send")) {
       if (route.request().method() === "PUT") { world.on = route.request().postDataJSON().enabled; world.switches.push(world.on); world.ended = false; }
       return route.fulfill({ json: sending(id) });

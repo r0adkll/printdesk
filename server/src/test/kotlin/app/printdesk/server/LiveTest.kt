@@ -140,7 +140,7 @@ class LiveTest {
   @Test
   fun `every route that changes something says what it tells, or is known to tell nothing`() {
     val silent = setOf(
-      "POST /tokens", "DELETE /tokens/{id}", "POST /imports", "POST /catalog/refresh", "POST /machines/test",
+      "POST /tokens", "DELETE /tokens/{id}", "POST /imports", "POST /catalog/refresh", "POST /machines/test", "POST /machines/{id}/camera/test",
       // These only work something out.
       "POST /projects/{id}/resolve", "POST /projects/{id}/estimates", "POST /projects/{id}/preview", "POST /projects/{id}/jobs/{job}/preview", "POST /projects/{id}/jobs/{job}/package",
     )

@@ -1,6 +1,7 @@
 // Starts a Printdesk server on an empty data folder for the tests, and leaves a token where they can read it.
 // With `--sign-in` it also stands in for a sign-in provider that lets one made-up person in at once, since
-// only a browser with a session can open the live connection.
+// only a browser with a session can open the live connection. `--simulate` does the same, with the server
+// from the server's tests that has simulated machines and cameras (Simulation.kt).
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -45,8 +46,9 @@ const env = {
   // TEST ONLY: a fixed, public key so the server can handle machines. Never use it for real data.
   PRINTDESK_SECRET_KEY: Buffer.from("printdesk-e2e-test-only-key-0000").toString("base64"),
 };
-const signIn = process.argv.includes("--sign-in");
-const tokenFile = path.join(here, signIn ? ".token-sign-in" : ".token");
+const simulate = process.argv.includes("--simulate");
+const signIn = simulate || process.argv.includes("--sign-in");
+const tokenFile = path.join(here, simulate ? ".token-simulate" : signIn ? ".token-sign-in" : ".token");
 if (signIn) {
   const provider = http.createServer((request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
@@ -70,7 +72,13 @@ if (signIn) {
 const token = execFileSync(binary, ["create-token", "e2e"], { env, stdio: ["ignore", "pipe", "ignore"] }).toString().trim().split("\n").pop();
 fs.writeFileSync(tokenFile, token);
 
-const server = spawn(binary, [], { env, stdio: "inherit" });
+const classpath = path.resolve(here, "../../server/build/simulation/classpath.txt");
+if (simulate && !fs.existsSync(classpath)) {
+  console.error(`${classpath} is missing. Run './gradlew :server:simulation' at the repo root.`);
+  process.exit(1);
+}
+const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin/java") : "java";
+const server = simulate ? spawn(java, ["-Djava.awt.headless=true", "-cp", fs.readFileSync(classpath, "utf8"), "app.printdesk.server.SimulationKt"], { env, stdio: "inherit" }) : spawn(binary, [], { env, stdio: "inherit" });
 const stop = () => {
   server.kill();
   fs.rmSync(dataDir, { recursive: true, force: true });

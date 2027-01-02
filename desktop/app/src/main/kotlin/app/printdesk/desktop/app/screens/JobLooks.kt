@@ -289,6 +289,11 @@ internal fun PrintActions(services: Services, job: PrintJob, print: JobPrint, mo
   }
   if (serverChecking) ServerSendDialog(services, job, print, onConnect = { serverChecking = false; openConnect() }, onClose = { serverChecking = false })
   Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+    services.watch.withCamera(print.machineId)?.takeIf { print.status == PrintStatus.PRINTING }?.let { machine ->
+      var watching by remember { mutableStateOf(false) }
+      if (watching) CameraDialog(services, machine, services.watch.status(machine.id), onOpenJob = {}) { watching = false }
+      Button("Watch", { watching = true }, Modifier.semantics { contentDescription = "Watch $name being printed" })
+    }
     if (made != null) Button("Show file", { services.reveal(made.file) }, Modifier.semantics { contentDescription = "Show the file of $name" })
     val lost = !jobs.hasFile(print) && print.slice != null && (print.status == PrintStatus.READY || print.status == PrintStatus.SENT)
     when {

@@ -14,7 +14,7 @@ import { useLive } from "@/lib/live";
 import { problemWords, standOf, useMachineStatuses } from "@/lib/machines";
 import { duration, timeOf } from "@/lib/times";
 
-function Panel({ title, onClose, children, buttons }: { title: string; onClose: () => void; children: ReactNode; buttons: ReactNode }) {
+export function Panel({ title, onClose, children, buttons, wide }: { title: string; onClose: () => void; children: ReactNode; buttons: ReactNode; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };
     document.addEventListener("keydown", onKey);
@@ -23,7 +23,7 @@ function Panel({ title, onClose, children, buttons }: { title: string; onClose: 
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/50" />
-      <div role="dialog" aria-modal aria-label={title} className="fixed inset-x-0 top-6 z-50 mx-auto flex max-h-[calc(100dvh-3rem)] w-[min(620px,94vw)] flex-col rounded-2xl border border-border bg-bg shadow-2xl sm:top-12 sm:max-h-[calc(100dvh-6rem)]">
+      <div role="dialog" aria-modal aria-label={title} className={clsx("fixed inset-x-0 top-6 z-50 mx-auto flex max-h-[calc(100dvh-3rem)] flex-col rounded-2xl border border-border bg-bg shadow-2xl sm:top-12 sm:max-h-[calc(100dvh-6rem)]", wide ? "w-[min(960px,94vw)]" : "w-[min(620px,94vw)]")}>
         <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
           <h2 className="min-w-0 flex-1 font-display font-semibold">{title}</h2>
           <button type="button" autoFocus onClick={onClose} aria-label="Close" className="rounded-md border border-border p-1 text-muted hover:text-fg"><X className="size-4" /></button>

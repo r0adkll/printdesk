@@ -74,6 +74,7 @@ import app.printdesk.desktop.app.ui.Ink
 import app.printdesk.desktop.app.ui.Notice
 import app.printdesk.desktop.app.ui.Space
 import app.printdesk.desktop.app.ui.Tone
+import app.printdesk.live.CameraClient
 import app.printdesk.live.LiveClient
 import app.printdesk.live.liveHttpClient
 import com.slack.circuit.backstack.rememberSaveableBackStack
@@ -130,6 +131,7 @@ interface AppGraph {
       io = Dispatchers.IO,
       computerName = ::computerName,
       liveFor = { LiveClient(it.server, it.token, liveHttp).events },
+      cameraFor = { connection, machine -> CameraClient(connection.server, connection.token, liveHttp).watch(machine) },
       notifier = MacNotifier::create,
       settingsFile = File(ownFile?.let { "$it.settings" } ?: File(home, "Library/Application Support/Printdesk/settings.json").path),
     )

@@ -1,0 +1,3 @@
+-- The server can show what a machine's camera sees (D121), where that is switched on.
+ALTER TABLE machine ADD COLUMN camera INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE machine ADD COLUMN camera_ended INTEGER NOT NULL DEFAULT 0;

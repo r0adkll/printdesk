@@ -4,11 +4,12 @@ import type { FormEvent, ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import clsx from "clsx";
-import { Check, ChevronDown, Download, Pencil, RefreshCw } from "lucide-react";
+import { Check, ChevronDown, Download, Pencil, Play, RefreshCw } from "lucide-react";
 import { ApiFailure, api, slicerName } from "@/lib/api";
 import type { Adjustment, JobPrint, PrintJob, PrintStatus, SendOverLan } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, Swatch } from "@/components/ui";
 import { StatusPill, pill, statusLook } from "@/components/jobs";
+import { CameraDialog } from "@/components/camera";
 import { SendingNote, ServerSendDialog } from "@/components/serverSend";
 import { useLive } from "@/lib/live";
 import { useMachineStatuses } from "@/lib/machines";
@@ -28,7 +29,10 @@ export function JobDetail() {
     refetchInterval: (now) => (interval && now.state.data?.prints.some((print) => print.lanSend) ? 2_000 : interval),
   });
   // Without it the page is as it was before the server could send.
-  const lan = (useQuery({ queryKey: ["machines"], queryFn: api.machines }).data?.machines ?? []).filter((machine) => machine.lanSend).map((machine) => machine.id);
+  const known = useQuery({ queryKey: ["machines"], queryFn: api.machines }).data?.machines ?? [];
+  const lan = known.filter((machine) => machine.lanSend).map((machine) => machine.id);
+  const [watching, setWatching] = useState<string | null>(null);
+  const watched = known.find((machine) => machine.id === watching);
   const [checking, setChecking] = useState<string | null>(null);
   // The print the server is being asked to send, until it has answered, and why it would not.
   const [asking, setAsking] = useState<string | null>(null);
@@ -142,6 +146,7 @@ export function JobDetail() {
               key={prints[0].plateId} job={job} prints={prints} busy={busy} serverSlices={serverSlices} timingOf={(print) => printTiming(print, statusAt(print), now, live)}
               onReslice={(print, anyWeight) => void reslice([print], anyWeight)} onDownload={(print) => void download(print)}
               isSending={isSending} whyNotSent={(print) => notBegun[attempt(print)] ?? print.message} onSend={(print) => (fromServer(print) && !asking ? () => { forget(print); setChecking(print.id); } : null)}
+              onWatch={(print) => (print.status === "PRINTING" && known.some((machine) => machine.id === print.machineId && machine.camera) ? () => setWatching(print.machineId ?? null) : null)}
               onStatus={(print, status) => void change(async () => keep(await api.savePrintStatus(id, print.id, status)))}
             />
           ))}
@@ -154,6 +159,7 @@ export function JobDetail() {
           <Link to={`/projects/${job.projectId}`} className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-raised text-sm font-medium hover:bg-hover">Open project</Link>
         </Card>
       </div>
+      {watched && <CameraDialog machine={watched} onClose={() => setWatching(null)} />}
       {checked && (
         <ServerSendDialog
           key={checked.id} job={job} print={checked} name={job.quantity === 1 ? checked.plateName : `${checked.plateName} ${checked.copy} of ${job.quantity}`}
@@ -176,11 +182,13 @@ function MarkDone({ left, busy, onConfirm }: { left: number; busy: boolean; onCo
   );
 }
 
-function PlateCard({ job, prints, busy, serverSlices, timingOf, isSending, whyNotSent, onSend, onStatus, onReslice, onDownload }: {
+function PlateCard({ job, prints, busy, serverSlices, timingOf, isSending, whyNotSent, onSend, onWatch, onStatus, onReslice, onDownload }: {
   job: PrintJob; prints: JobPrint[]; busy: boolean; serverSlices: (print: JobPrint) => boolean; timingOf: (print: JobPrint) => string | null;
   isSending: (print: JobPrint) => boolean; whyNotSent: (print: JobPrint) => string | null;
   /** Opens the check before the server sends it, or null where the server cannot. */
   onSend: (print: JobPrint) => (() => void) | null;
+  /** Opens its machine's camera, or null where there is none to look through. */
+  onWatch: (print: JobPrint) => (() => void) | null;
   onStatus: (print: JobPrint, status: PrintStatus) => void; onReslice: (print: JobPrint, anyWeight: boolean) => void; onDownload: (print: JobPrint) => void;
 }) {
   const name = prints[0].plateName;
@@ -198,6 +206,7 @@ function PlateCard({ job, prints, busy, serverSlices, timingOf, isSending, whyNo
           const sending = isSending(print);
           const why = print.status === "READY" ? whyNotSent(print) : null;
           const send = onSend(print);
+          const watch = onWatch(print);
           return (
           <li key={print.id} aria-label={`${name} ${print.copy} of ${job.quantity}`} className="grid grid-cols-2 items-center gap-x-4 gap-y-2 px-4 py-3 text-sm @2xl:grid-cols-[3.5rem_minmax(0,1fr)_10rem_minmax(0,1.4fr)_minmax(0,1.2fr)]">
             <span className="font-medium">{print.copy} of {job.quantity}</span>
@@ -206,6 +215,7 @@ function PlateCard({ job, prints, busy, serverSlices, timingOf, isSending, whyNo
             <div className="col-span-2 min-w-0 text-muted @2xl:col-span-1">
               {sending ? <SendingNote print={print} /> : <Progress print={print} timing={timingOf(print)} message={why ?? print.message} />}
               {send && !sending && <Button variant="primary" className="mt-2" disabled={busy} aria-label={`${why ? "Try again: send" : "Send"} ${copy} from the server`} onClick={send}>{why ? "Try again" : "Send from server"}</Button>}
+              {watch && <Button className="mt-2 h-7 px-2.5" aria-label={`Watch ${copy} being printed`} onClick={watch}><Play aria-hidden className="size-3.5" /> Watch</Button>}
               {again && (
                 <Button className="mt-2 h-7 px-2.5" disabled={busy} aria-label={print.tooLight ? `Accept the lower weight of ${copy}` : `Slice ${copy} again`} onClick={() => onReslice(print, print.tooLight)}>
                   {print.tooLight ? "Accept weight" : "Slice again"}

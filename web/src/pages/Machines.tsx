@@ -10,6 +10,7 @@ import { Check, Minus, Pencil, Plus, RefreshCw, TriangleAlert, X } from "lucide-
 import { ApiFailure, api } from "@/lib/api";
 import type { Machine, MachineStatus, MachineTest, Printer, PrinterState, Tray } from "@/lib/api";
 import { Button, Card, DeleteButton, Input, Notice, PageHeader, SectionTitle, Select, Swatch } from "@/components/ui";
+import { CameraSwitch } from "@/components/camera";
 import { MachineCards } from "@/components/machineCards";
 import { SendSwitch } from "@/components/serverSend";
 import { useMachineStatuses } from "@/lib/machines";
@@ -108,6 +109,7 @@ function MachineRow({ machine, status, readable, onEdit, onDelete }: { machine: 
       </div>
       {refusal && <Notice tone="danger">{refusal}</Notice>}
       {readable && <SendSwitch machine={machine} />}
+      {readable && <CameraSwitch machine={machine} />}
       {readable && status.isPending && <p className="text-sm text-muted">Reading its status…</p>}
       {failure && <Notice tone="warn">{failure}</Notice>}
       {state && !failure && <Summary state={state} />}

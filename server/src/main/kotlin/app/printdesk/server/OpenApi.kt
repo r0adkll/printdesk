@@ -56,6 +56,8 @@ import app.printdesk.model.SavedPreset
 import app.printdesk.model.SignInOptions
 import app.printdesk.model.SliceRecord
 import app.printdesk.model.Slicing
+import app.printdesk.live.CameraMessage
+import app.printdesk.status.Camera
 import app.printdesk.status.LanSendPlan
 import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
@@ -63,6 +65,7 @@ import app.printdesk.status.MachineNotRead
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.MachineTest
 import app.printdesk.status.Machines
+import app.printdesk.status.SaveCamera
 import app.printdesk.status.SaveLanSending
 import app.printdesk.status.SaveMachine
 import app.printdesk.status.SendOverLan
@@ -189,6 +192,11 @@ object OpenApi {
     Operation("DELETE", "$P/machines/{id}", "Delete a machine", status = 204),
     Operation("GET", "$P/machines/{id}/lan-send", "Whether the server may send prints straight to a machine over the local network, and whether the machine says it would take them. Asks the machine nothing", response = LanSending.serializer()),
     Operation("PUT", "$P/machines/{id}/lan-send", "Allow or stop sending prints straight to a machine. It works only with a printer in LAN-only mode with Developer Mode on, which costs it Bambu's cloud, the Handy app and Bambu Connect", SaveLanSending.serializer(), LanSending.serializer()),
+    Operation("GET", "$P/machines/{id}/camera", "Whether a machine's camera may be looked through, how that stands and what it takes. Contacts nothing", response = Camera.serializer()),
+    Operation("PUT", "$P/machines/{id}/camera", "Switch a machine's camera on or off. It is off until switched on. Switching it off ends what is being watched and forgets the last picture", SaveCamera.serializer(), Camera.serializer()),
+    Operation("POST", "$P/machines/{id}/camera/test", "Connect to the camera once, also after the printer refused it, and answer how that went", response = Camera.serializer()),
+    Operation("GET", "$P/machines/{id}/camera/still", "The newest picture of the camera. The server takes another when that is more than two minutes old. The header Printdesk-Taken-At says when it was taken, in milliseconds since 1970", binaryResponse = true, alsoAnswers = mapOf(409 to "There is no picture; the error says why")),
+    Operation("GET", "$P/machines/{id}/camera/live", "Watch the camera over a WebSocket. Each text frame is one CameraMessage, and the binary frames are the pictures; see docs/CAMERAS.md", response = CameraMessage.serializer(), status = 101, alsoAnswers = mapOf(403 to "A browser session used from a page that is not this server's own")),
     Operation("GET", "$P/machines/{id}/status", "A machine as the server last heard it: its state, or why there is none", response = MachineStatus.serializer(), alsoAnswers = mapOf(503 to NO_KEY)),
 
     Operation("GET", "$P/materials", "List materials", response = list(Material.serializer())),

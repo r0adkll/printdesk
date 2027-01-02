@@ -36,6 +36,9 @@ class Machines(
 ) {
   private val q get() = db.machineQueries
 
+  /** Called once a machine was saved or deleted. */
+  var changed: () -> Unit = {}
+
   @Volatile private var isWatching = false
 
   /** Connects to every machine and stays connected, from now on also to those added later. */
@@ -46,6 +49,7 @@ class Machines(
 
   @Synchronized
   private fun watchAll() {
+    changed()
     if (isWatching) watch.reconcile(q.machines().executeAsList())
   }
 
@@ -165,6 +169,7 @@ class Machines(
     hasCode = secrets.problem != null || secrets.open(row.sealed_code, row.id) != null,
     issuerVerified = row.issuer_verified?.let { it != 0L },
     lanSend = row.lan_send != 0L,
+    camera = row.camera != 0L,
   )
 
   private fun StatusReading.toTest() = MachineTest(

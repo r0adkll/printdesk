@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import { api } from "@/lib/api";
 import type { Machine, MachineStatus, Printer, PrinterState, Tray } from "@/lib/api";
 import { Button, Card, Notice, Swatch } from "@/components/ui";
+import { CameraStill } from "@/components/camera";
 import { SendsBadge } from "@/components/serverSend";
 import { StatusPill, pillShape } from "@/components/jobs";
 import { age, jobKeys, statusWords, useActiveJobs, useRefreshInterval } from "@/lib/jobs";
@@ -91,7 +92,7 @@ const JobLink = ({ work, className }: { work: Work; className?: string }) => (
 );
 
 /** What is being printed, how far it is and when it ends. */
-function Running({ status, state, work, known, now, live }: { status: MachineStatus; state: PrinterState; work?: Work; known: boolean; now: number; live: boolean }) {
+export function Running({ status, state, work, known, now, live }: { status: MachineStatus; state: PrinterState; work?: Work; known: boolean; now: number; live: boolean }) {
   return (
     <div className="flex flex-col gap-1">
       {work ? (
@@ -154,6 +155,7 @@ function MachineCard({ machine, kind, query, work, known, now, live, onSetup }: 
           </div>
           <StandPill stand={stand} percent={state?.progressPercent} />
         </div>
+        {machine.camera && <CameraStill machine={machine} />}
         <div className="flex flex-col gap-2 border-t border-border px-4 py-3">
           {status && state ? (
             <>
