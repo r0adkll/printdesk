@@ -85,6 +85,7 @@ class MigrationTest {
 
   /** What there was before the server could send a print to a machine. */
   private fun Statement.backToNoLanSending() {
+    executeUpdate("DROP TABLE machine_end")
     executeUpdate("ALTER TABLE print_job_print DROP COLUMN sent_over_lan")
     executeUpdate("ALTER TABLE machine DROP COLUMN lan_send_ended")
     executeUpdate("ALTER TABLE machine DROP COLUMN lan_send")

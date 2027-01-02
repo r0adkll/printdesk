@@ -1906,3 +1906,13 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     that meets a busy database even so is tried again, and not called failed.
     The journal stays as it was: SQLite's other kind (WAL) is at its worst with
     connections as short as these.
+  - **A restart is quiet.** A print that is under way is picked up again: its
+    row, its start and its status stay, nobody is notified, and clients hear of
+    it only if it got further meanwhile. The log says "is still at the print it
+    was at before the restart". For a file that is not Printdesk's it says "was
+    already printing when first heard from", as nothing is stored of those.
+  - Which end was last counted at each machine is now stored (`machine_end`,
+    schema 13, `12.sqm`), with the machine's own id for that run. It was only
+    remembered, so after a restart a print that had been sent again was at once
+    done or stopped, by the end of its run before, and notified of. Another
+    id for the run still tells of an end that nobody heard.

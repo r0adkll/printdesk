@@ -209,7 +209,7 @@ class ServerGraph(
   private val watch = MachineWatch(
     background, printerStatus, config.secrets, clock, watchTiming,
     changed = { live.publish(LiveMessage.MachineStatusChanged(it)) },
-    reported = PrintFollower(printJobs, clock)::reported,
+    reported = PrintFollower(printJobs, db, clock)::reported,
   ).also { live.machineStatuses = it::statuses }
   val machines = Machines(db, clock, printerStatus, config.secrets, watch)
   val lanSends = LanSends(background, db, printJobs, slicedFiles, watch, config.secrets, printerFiles, clock, lanTiming) { job, project -> live.publish(LiveMessage.JobChanged(job, project)) }

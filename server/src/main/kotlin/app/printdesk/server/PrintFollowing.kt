@@ -5,6 +5,7 @@ import app.printdesk.model.PrintStatus
 import app.printdesk.model.StatusSource
 import app.printdesk.model.printCodeIn
 import app.printdesk.server.db.Machine as Row
+import app.printdesk.server.db.PrintdeskDb
 import app.printdesk.status.PrinterActivity
 import app.printdesk.status.PrinterState
 import java.sql.SQLException
@@ -88,14 +89,23 @@ fun JobPrint.lostSight(now: Long): JobPrint? {
  * Finds the print a machine is at by the code in the name the machine gives, and keeps the print's
  * status up with it (D105, D108). The code is trusted over the machine the print was meant for.
  */
-class PrintFollower(private val jobs: PrintJobs, private val clock: () -> Long) {
+class PrintFollower(private val jobs: PrintJobs, private val db: PrintdeskDb, private val clock: () -> Long) {
   private val log = LoggerFactory.getLogger(PrintFollower::class.java)
   private val machines = ConcurrentHashMap<String, Memory>()
 
+  /** The end of a print: its code, and the machine's own id for that run of it, where there is one. */
+  private data class End(val code: String, val taskId: String?) {
+    /** A print that was sent again has the same code, and only its task tells that it is another run. */
+    fun isOf(code: String, taskId: String?) = this.code == code && (this.taskId == null || taskId == null || this.taskId == taskId)
+  }
+
   /** What is remembered of one machine. Used by one report at a time. */
-  private class Memory {
-    /** The print whose end has been counted, for as long as the machine names it and prints nothing. */
-    var ended: String? = null
+  private class Memory(
+    /** The print whose end has been counted, for as long as the machine names it and prints nothing. Also in the database, for after a restart. */
+    var ended: End?,
+  ) {
+    /** Until its first report since the server started. */
+    var isNew = true
     var logged: String? = null
     val missingSince = mutableMapOf<String, Long>()
     val savedProgressAt = mutableMapOf<String, Long>()
@@ -104,17 +114,22 @@ class PrintFollower(private val jobs: PrintJobs, private val clock: () -> Long) 
   suspend fun reported(machine: Row, heard: Heard.State) {
     val state = heard.state
     val activity = state.activity ?: return
-    val memory = machines.computeIfAbsent(machine.id) { Memory() }
+    val memory = machines[machine.id] ?: retrying { Memory(db.machineQueries.endAt(machine.id, ::End).executeAsOneOrNull()) }.also { machines[machine.id] = it }
     val code = state.printCode()
     logNewTask(machine, state, code, memory)
+    memory.isNew = false
 
     val isEnded = activity == PrinterActivity.FINISHED || activity == PrinterActivity.FAILED
     if (code != null) {
-      val sighting = Sighting(machine.id, machine.name, activity, state.progressPercent, endedUnseen = isEnded && heard.isFirst && memory.ended != code)
+      val sighting = Sighting(machine.id, machine.name, activity, state.progressPercent, endedUnseen = isEnded && heard.isFirst && memory.ended?.isOf(code, heard.control.taskId) != true)
       retrying { see(code, sighting, memory) }
     }
     // Only once that was saved, or the end would be taken for one already counted.
-    if (isEnded) memory.ended = code else if (activity in underWay) memory.ended = null
+    val ended = if (isEnded) code?.let { End(it, heard.control.taskId) } else if (activity in underWay) null else memory.ended
+    if (ended != memory.ended) {
+      retrying { if (ended == null) db.machineQueries.forgetEnd(machine.id) else db.machineQueries.saveEnd(machine.id, ended.code, ended.taskId) }
+      memory.ended = ended
+    }
     if (activity != PrinterActivity.OTHER) retrying { lookForMissing(machine.id, code.takeIf { activity != PrinterActivity.IDLE }, memory) }
   }
 
@@ -147,7 +162,7 @@ class PrintFollower(private val jobs: PrintJobs, private val clock: () -> Long) 
     }
   }
 
-  /** Once for each print begun, so that what really arrives in these fields can be seen. */
+  /** Once for each print begun, and once more after a restart, so that what really arrives in these fields can be seen. */
   private fun logNewTask(machine: Row, state: PrinterState, code: String?, memory: Memory) {
     if (state.activity !in underWay) {
       memory.logged = null
@@ -159,11 +174,22 @@ class PrintFollower(private val jobs: PrintJobs, private val clock: () -> Long) 
     // The access code is not at hand here, and is not opened for this: a print's name has no cause to hold it.
     val redactor = ReportRedactor(PrinterTarget(machine.host, machine.serial, ReportRedactor.PLACEHOLDER_CODE))
     fun shown(text: String?) = text?.let { redactor.clean(it).filterNot(Char::isISOControl).take(MAX_SHOWN) }?.let { "'$it'" } ?: "none"
-    log.info("machine '{}' has a new print: name {}, file {}, print code {}", machine.name, shown(state.jobName), shown(state.fileName), code ?: "none")
+    log.info("machine '{}' {}: name {}, file {}, print code {}", machine.name, news(machine, code, memory), shown(state.jobName), shown(state.fileName), code ?: "none")
+  }
+
+  /** What a print being there means. After a start, only for Printdesk's own can it be known whether it was there before. */
+  private fun news(machine: Row, code: String?, memory: Memory): String {
+    if (!memory.isNew) return "has a new print"
+    val print = code?.let(jobs::findPrint)?.second
+    return when {
+      print?.status == PrintStatus.PRINTING && print.statusSource == StatusSource.MACHINE && print.machineId == machine.id -> "is still at the print it was at before the restart"
+      print?.status == PrintStatus.READY || print?.status == PrintStatus.SENT -> "has a new print"
+      else -> "was already printing when first heard from"
+    }
   }
 
   /** The database turns a writer away when another is in the middle of something. The end of a print is not said twice. */
-  private suspend fun retrying(block: () -> Unit) {
+  private suspend fun <T> retrying(block: () -> T): T {
     repeat(RETRIES) {
       try {
         return block()
@@ -171,7 +197,7 @@ class PrintFollower(private val jobs: PrintJobs, private val clock: () -> Long) 
         delay(RETRY_AFTER)
       }
     }
-    block()
+    return block()
   }
 
   private companion object {
