@@ -19,7 +19,7 @@ private const val DIFFERENCES = "different_settings_to_system"
 class BambuStudioCli(install: SlicerInstall, runner: ProcessRunner = ProcessRunner.REAL) : CommandLineSlicer(install, runner) {
   override val id get() = SlicerId.BAMBU
   override val program get() = "bambu-studio"
-  override val handoff get() = "handoff-2"
+  override val handoff get() = "handoff-3"
   override val arranging get() = Arranging.ON_FAILURE
 
   override fun writePresets(job: JobPackage, source: SliceSource, workDir: File): PresetFiles {

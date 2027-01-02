@@ -269,7 +269,8 @@ printer, shipped disabled.
   for a while [D115]. Its image has both slicers, and CI has them slice in it.
   The apps leave slicing to it.
 - Done: direct LAN sending from the server, from the files it keeps, and
-  from both apps. Not tried on a real printer [D116, D118].
+  from both apps. Has worked on a P2S with a USB drive in it; a P1S is still to
+  be tried [D116, D118, D122].
 
 ## Later, unscheduled
 

@@ -2,10 +2,12 @@
 
 The server can put a sliced file on a printer over the local network and start
 it, without Bambu Connect (D116). It is off for every machine until you switch it
-on for that machine, and it only works with a printer in **Developer Mode**.
+on for that machine. It only works with a printer in **Developer Mode** that has
+**somewhere to put the file: a USB drive plugged into a P2S, or the SD card in a
+P1S**. The P2S's built-in storage cannot be reached this way, even though Bambu
+Connect and Bambu Studio print without a drive (D122).
 
-**It has only been tried against a simulated printer.** The first real print is
-the trial described below.
+**It has worked on one P2S** (2027-01-02). No P1S has been tried yet.
 
 ## What Developer Mode costs
 
@@ -43,7 +45,8 @@ Files of prints that began stay on the card; clear them out now and then.
 The steps are the same in the web app and the desktop app.
 
 1. Choose the printer you can best do without, and let it finish. Leave the
-   others as they are.
+   others as they are. Plug a USB drive into a P2S, or check that the SD card is
+   in a P1S: formatted as FAT32 or exFAT, with room on it.
 2. On the printer: Settings, then WLAN (P1S) or LAN Mode (P2S). Switch on LAN Only
    Mode, and then Developer Mode. The names can differ with the firmware.
 3. In Printdesk, open Machines and then **Setup**, and check that the machine is
@@ -67,8 +70,10 @@ The steps are the same in the web app and the desktop app.
 9. To undo it all: untick Send from the server, and switch Developer Mode off at
    the printer.
 
-Whatever goes wrong, the print stays ready and says why, and the button becomes
-**Try again**. If it says that the machine did not answer, look at the machine
+Whatever goes wrong, the print stays ready and says why, with the printer's own
+answer where it gave one, and the button becomes **Try again**. For an upload that
+failed, the server's log has a line with the step it failed at: "uploading print …
+failed at STOR: 553 …". If it says that the machine did not answer, look at the machine
 before trying again.
 
 If the machine's serial number or certificate becomes another, the server
@@ -100,18 +105,31 @@ body to `…/send-lan` sends it and starts the print.
 
 Things no public source settles. Note the model and firmware with each.
 
-1. Does the upload work at all: does port 990 show the same certificate as port
-   8883, and does it take the file? (A refusal names the certificate or the TLS
-   session.)
+Answered by the first P2S, on 2027-01-02:
+
+- The upload works. Port 990 takes the access code and shows the certificate that
+  port 8883 does, and the TLS session is used again as the printer wants.
+- Without a USB drive it refuses the file within about a second. With one, the
+  same print was taken and begun.
+- The print starts, two seconds after pressing Send for a small file. It reports
+  the name it was given, with the print code, and Printdesk follows it.
+
+Still open:
+
+1. The same for a P1S: does port 990 show the same certificate as port 8883, and
+   does it take the file? (A refusal names the certificate or the TLS session.)
 2. Does Setup say "Accepts prints" with Developer Mode on and "Refuses prints" with
    it off? For the P1S it may say that it can't tell in both.
-3. Does the print start, and is its name on the printer's screen the one with the
-   print code? Does Printdesk then show it as printing?
+3. Does the print start on a P1S, and does Printdesk then show it as printing?
 4. Is the filament taken from the tray that the check named? Then the same with two
    colors, where a mistake in the order would show, and from the external spool.
+   The first print on the P2S was to have four colors and was sliced in one by a
+   fault since mended (D123), so several colors are still to be tried.
 5. Does the bed get leveled when asked, and not when "Level the bed first" is off?
 6. Does a second print after the first start, and the same print sent again?
-7. What happens with the SD card out (P1S), or nothing plugged in (P2S)?
+7. What happens with the SD card out (P1S)? And does a P2S report whether a USB
+   drive is in it? The check before sending warns when it says that there is
+   none; if it does so with a drive in, or not without, that is worth knowing.
 8. What does the printer do when a print is sent with Developer Mode off: refuse,
    or nothing? Printdesk should say so either way, and the notice on the printer
    should go away once the mode is on.

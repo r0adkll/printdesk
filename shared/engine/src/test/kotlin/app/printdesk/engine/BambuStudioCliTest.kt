@@ -39,6 +39,22 @@ class BambuStudioCliTest {
   }
 
   @Test
+  fun `a slice that prints a part in the filament of another fails, and a hole needs no filament`() {
+    fun part(id: Int, filament: Int, kind: String = "normal_part") = """<part id="$id" subtype="$kind"><metadata key="extruder" value="$filament"/></part>"""
+    fun file(vararg parts: String) = zip(
+      "Metadata/model_settings.config" to """<config><object id="2"><metadata key="name" value="Cube"/>${parts.joinToString("")}</object>""" +
+        """<plate><metadata key="plater_id" value="2"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate></config>""",
+      "3D/3dmodel.model" to """<model><build><item objectid="2" printable="1"/></build></model>""",
+    )
+    val job = insertPlate.copy(filaments = listOf("Body", "Lid").mapIndexed { at, slot -> insertPlate.filaments.single().copy(position = at + 1, slot = slot) })
+    fun slice(file: ByteArray) = engine(slicing(sliceInfo(listOf("Cube")))).slice(job, FakeSource(file = file), work)
+
+    val failure = assertFailsWith<SliceFailed> { slice(file(part(1, 1), part(2, 2))) }
+    assertEquals("Inserts was sliced for P2S without using Lid (Red), so parts of it would come out in the wrong color.", failure.message)
+    assertEquals(listOf(104.88, 0.0), slice(file(part(1, 1), part(2, 2, "negative_part"))).grams)
+  }
+
+  @Test
   fun `objects named otherwise in the sliced file are counted, not missed`() {
     slice(slicing(sliceInfo(listOf("a", "b", "c"))))
     val failure = assertFailsWith<SliceFailed> { slice(slicing(sliceInfo(listOf("a", "b")))) }
@@ -57,7 +73,7 @@ class BambuStudioCliTest {
   }
 
   @Test
-  fun `the engine's identity is as it was before it moved, so that slices made then are still good`() {
-    assertEquals("bambu-studio 0 0 handoff-2", engine(slicing("")).identity)
+  fun `slices made before parts kept their own filament are not used again`() {
+    assertEquals("bambu-studio 0 0 handoff-3", engine(slicing("")).identity)
   }
 }

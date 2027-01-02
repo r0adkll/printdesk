@@ -53,10 +53,20 @@ internal class SliceOutput(
      * The names of the objects plate [plateIndex] of a job file is to print, one for each copy.
      * Those switched off in the slicer are left out.
      */
-    fun expectedObjects(jobFile: File, plateIndex: Int): List<String> = ZipFile(jobFile).use { zip ->
+    fun expectedObjects(jobFile: File, plateIndex: Int): List<String> = printed(jobFile, plateIndex).map { it.metadata("name").orEmpty() }
+
+    /**
+     * The numbers of the filaments that the parts of those objects are to print with. Parts that only
+     * change others, such as a hole or a modifier, need not use any.
+     */
+    fun expectedFilaments(jobFile: File, plateIndex: Int): Set<Int> = printed(jobFile, plateIndex).flatMap { thing ->
+      thing.elements("part").filter { it.attributes["subtype"] == "normal_part" }.mapNotNull { (it.metadata("extruder") ?: thing.metadata("extruder"))?.toIntOrNull() }
+    }.toSet()
+
+    private fun printed(jobFile: File, plateIndex: Int): List<XmlElement> = ZipFile(jobFile).use { zip ->
       val settings = Xml.parse(zip.text(ThreeMfArchive.MODEL_SETTINGS) ?: return emptyList())
       val plate = settings.elements("plate").firstOrNull { it.metadata("plater_id") == plateIndex.toString() } ?: return emptyList()
-      val names = settings.elements("object").associate { it.attributes["id"] to it.metadata("name").orEmpty() }
+      val things = settings.elements("object").associateBy { it.attributes["id"] }
       // Each object's places on the plates, in order; an instance's number counts them.
       val model = zip.text(MODEL).orEmpty()
       val off = ITEM.findAll(model, model.lastIndexOf("<build").coerceAtLeast(0)).map { it.value }.groupBy { OBJECT_ID.find(it)?.groupValues?.get(1) }
@@ -64,7 +74,7 @@ internal class SliceOutput(
       plate.elements("model_instance").mapNotNull { instance ->
         val id = instance.metadata("object_id")
         val number = instance.metadata("instance_id")?.toIntOrNull() ?: 0
-        names[id]?.takeUnless { off[id]?.getOrNull(number) == true }
+        things[id]?.takeUnless { off[id]?.getOrNull(number) == true }
       }
     }
 
@@ -105,7 +115,7 @@ internal class SliceReport private constructor(private val document: JsonObject)
  * Refuses a slice that is not what was asked for, though the slicer said it was done: one has been
  * seen to leave an object out and call that a success (D113).
  */
-internal fun requireWhole(job: JobPackage, output: SliceOutput, expected: List<String>) {
+internal fun requireWhole(job: JobPackage, output: SliceOutput, expected: List<String>, filaments: Set<Int> = emptySet()) {
   if (!output.hasGcode) throw SliceFailed("${job.jobName} was sliced for ${job.printer.name}, but the sliced file has no G-code in it, so there is nothing to print.")
   if (output.objects.size < expected.size) {
     val left = output.objects.toMutableList()
@@ -115,6 +125,24 @@ internal fun requireWhole(job: JobPackage, output: SliceOutput, expected: List<S
     throw SliceFailed("${job.jobName} was sliced for ${job.printer.name} without $what. The slicer leaves out what does not fit on the plate. Check the plate in ${job.engine.label}.")
   }
   if (output.grams.values.sum() <= 0.0) throw SliceFailed("${job.jobName} was sliced for ${job.printer.name}, but it uses no filament, so something is wrong with the slice.")
+  // Each part is there, but some in the filament of another (D123).
+  val unused = filaments - output.grams.keys
+  if (unused.isNotEmpty()) {
+    val what = job.filaments.filter { it.position in unused }.joinToString(", ") { "${it.slot} (${it.color.name})" }.ifEmpty { "filament ${unused.sorted().joinToString(", ")}" }
+    throw SliceFailed("${job.jobName} was sliced for ${job.printer.name} without using $what, so parts of it would come out in the wrong color.")
+  }
+}
+
+/**
+ * Refuses to hand over a slice that prints with fewer filaments than its plate has, as those made before
+ * D123 can: parts of it would come out in the wrong color. A file that says nothing of it is let through.
+ */
+fun SlicedJob.requireEveryFilament() {
+  val used = SliceOutput.read(file, job.plateIndex)?.grams?.keys?.ifEmpty { null } ?: return
+  val wanted = job.filaments.map { it.position }.toSet()
+  if ((wanted - used).isNotEmpty()) {
+    throw SliceChanged("This slice of ${job.jobName} uses ${used.size} ${if (used.size == 1) "filament" else "filaments"}, but the plate has parts in ${wanted.size}, so some would come out in the wrong color. Slice it again before sending it.")
+  }
 }
 
 /** What to say where a slicer's two accounts of one slice differ by more than rounding. Null when they agree, or there is only one. */

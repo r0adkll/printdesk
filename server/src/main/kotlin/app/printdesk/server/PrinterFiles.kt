@@ -29,6 +29,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
 
 /** Puts sliced files on a printer, and takes back those it put there (D116). Nothing else on the printer is read, listed or changed. */
 interface PrinterFiles {
@@ -48,8 +49,35 @@ class PrinterFilesException(
   override val message: String,
   /** What failed after the printer had begun to write the file, and could not be deleted, is left there in part. */
   val leftBehind: Boolean = false,
+  val step: Step? = null,
+  /** The printer's answer that ended it, where there was one: its FTP code, and its words without what should not be passed on. */
+  val code: Int? = null,
+  val reply: String? = null,
 ) : Exception(message) {
   enum class Kind { UNREACHABLE, NOT_TRUSTED, NOT_AUTHORIZED, STORAGE, REFUSED, DROPPED }
+
+  /** How far it got. [logged] is for the server's log. */
+  enum class Step(val logged: String) {
+    CONNECT("connecting"), GREETING("the greeting"), SIGN_IN("signing in"), SETTINGS("PBSZ, PROT and TYPE"), PASSIVE("asking for a port (PASV)"),
+    DATA_CONNECT("opening the connection for the file"), STORE("STOR"), DATA_TLS("securing the connection for the file"), DATA("sending the file"),
+    CONFIRM("the answer after the file"), SIZE("SIZE"),
+  }
+
+  /** The printer has no place for the file, or none it may write to. */
+  val cannotWrite get() = kind == Kind.STORAGE && (code == 550 || code == 553)
+
+  /** One line with the step and the answer. [hasStorage] is what the machine says of a card or drive in it. */
+  fun log(print: String, machine: String, hasStorage: Boolean?) = LOG.warn(
+    "uploading print {} to machine '{}' failed at {}: {}{}; the machine says it has a card or drive: {}",
+    print, machine, step?.logged ?: "an unknown step", answered(code, reply) ?: cause?.javaClass?.simpleName ?: kind.name,
+    if (leftBehind) ", with part of the file left there" else "", hasStorage ?: "nothing",
+  )
+
+  companion object {
+    private val LOG = LoggerFactory.getLogger(PrinterFiles::class.java)
+
+    fun answered(code: Int?, reply: String?) = code?.let { if (reply.isNullOrBlank()) "$it" else "$it \"$reply\"" }
+  }
 }
 
 /**
@@ -84,7 +112,7 @@ class FtpsPrinterFiles(
       throw e
     } catch (e: PrinterFilesException) {
       // On a connection of its own, as the first may be gone or still have answers on the way.
-      throw if (hasBegun && !delete(target, name)) PrinterFilesException(e.kind, e.message, leftBehind = true) else e
+      throw if (hasBegun && !delete(target, name)) PrinterFilesException(e.kind, e.message, leftBehind = true, e.step, e.code, e.reply).apply { initCause(e.cause) } else e
     }
   }
 
@@ -130,6 +158,7 @@ class FtpsPrinterFiles(
     private val lastMoved = AtomicLong(-1)
     @Volatile private var isAborted = false
     @Volatile private var hasSignedIn = false
+    @Volatile private var step = Step.CONNECT
 
     val isStalled get() = lastMoved.get().let { it >= 0 && started.elapsedNow().inWholeMilliseconds - it > stallTimeout.inWholeMilliseconds }
 
@@ -137,17 +166,20 @@ class FtpsPrinterFiles(
       address = InetAddress.getByName(target.host)
       control = secured(opened(Socket(), target.port))
       answers = control.inputStream.bufferedReader()
+      step = Step.GREETING
       expect(answer(), 220)
+      step = Step.SIGN_IN
       send("USER $username")
       val asked = answer()
       if (asked.code != 230) {
         expect(asked, 331)
         send("PASS ${target.accessCode}")
         val signedIn = answer()
-        if (signedIn.code == 530) throw PrinterFilesException(Kind.NOT_AUTHORIZED, "The printer's file service refused the access code.")
+        if (signedIn.code == 530) throw failed(Kind.NOT_AUTHORIZED, "The printer's file service refused the access code (${signedIn.shown}).", signedIn)
         expect(signedIn, 230)
       }
       hasSignedIn = true
+      step = Step.SETTINGS
       command("PBSZ 0", 200)
       command("PROT P", 200)
       command("TYPE I", 200)
@@ -155,7 +187,11 @@ class FtpsPrinterFiles(
 
     fun store(name: String, file: File, begun: () -> Unit, sent: (Long) -> Unit): String {
       val size = file.length()
-      val plain = opened(DataSocket(target.port), dataPort())
+      step = Step.PASSIVE
+      val port = dataPort()
+      step = Step.DATA_CONNECT
+      val plain = opened(DataSocket(target.port), port)
+      step = Step.STORE
       send("STOR $name")
       // Told before the answer is in, as the file is there from then on.
       begun()
@@ -166,7 +202,9 @@ class FtpsPrinterFiles(
       var broke: IOException? = null
       try {
         lastMoved.set(started.elapsedNow().inWholeMilliseconds)
+        step = Step.DATA_TLS
         secured(plain).use { data ->
+          step = Step.DATA
           val out = data.outputStream
           file.inputStream().use { input ->
             val buffer = ByteArray(CHUNK)
@@ -194,17 +232,19 @@ class FtpsPrinterFiles(
       val done = try {
         answer()
       } catch (e: IOException) {
-        throw broke ?: e
+        throw broke ?: e.also { step = Step.CONFIRM }
       }
       control.soTimeout = stepTimeout.inWholeMilliseconds.toInt()
-      if (done.code == 552 || done.code == 452 || done.code == 553) throw refused(done)
+      if (broke == null) step = Step.CONFIRM
+      // No room, no place, or no connection for the file: there is nothing to ask the size of.
+      if (done.code in setOf(552, 452, 553, 522, 425)) throw refused(done)
       // Some printers say that reading broke off although they have all of it, so the size decides then.
       if (broke != null || done.code !in DONE) {
-        if (sizeOf(name) != size) throw if (broke == null) refused(done) else PrinterFilesException(Kind.DROPPED, "The printer broke off the upload: \"${done.text}\".")
+        if (sizeOf(name) != size) throw if (done.code in DONE) failed(Kind.DROPPED, "The connection for the file broke, and the printer does not have all of it.") else refused(done)
       } else {
-        sizeOf(name)?.let { if (it != size) throw PrinterFilesException(Kind.DROPPED, "Only $it of the file's $size bytes got to the printer.") }
+        sizeOf(name)?.let { if (it != size) throw failed(Kind.DROPPED, "Only $it of the file's $size bytes got to the printer.") }
       }
-      if (total != size) throw PrinterFilesException(Kind.DROPPED, "The sliced file changed while it was being sent.")
+      if (total != size) throw failed(Kind.DROPPED, "The sliced file changed while it was being sent.")
       goodbye()
       return HexFormat.of().formatHex(md5.digest())
     }
@@ -217,8 +257,11 @@ class FtpsPrinterFiles(
 
     /** Null when the printer does not say. */
     private fun sizeOf(name: String): Long? {
+      val before = step
+      step = Step.SIZE
       send("SIZE $name")
-      return answer().takeIf { it.code == 213 }?.text?.trim()?.substringAfterLast(' ')?.toLongOrNull()
+      // What is wrong with the size is wrong with the step before it.
+      return answer().also { step = before }.takeIf { it.code == 213 }?.text?.trim()?.substringAfterLast(' ')?.toLongOrNull()
     }
 
     /** The port for the file. The address that comes with it is passed over: it is the printer's, and nothing else is ever connected to. */
@@ -230,7 +273,7 @@ class FtpsPrinterFiles(
         send("PASV")
         answer().also { expect(it, 227) }.let { PASSIVE.find(it.text)?.let { found -> found.groupValues[1].toInt() * 256 + found.groupValues[2].toInt() } }
       }
-      return answer?.takeIf { it in 1..65535 } ?: throw PrinterFilesException(Kind.REFUSED, "The printer's file service gave no port for the file.")
+      return answer?.takeIf { it in 1..65535 } ?: throw failed(Kind.REFUSED, "The printer's file service gave no port for the file.")
     }
 
     private fun opened(socket: Socket, port: Int): Socket {
@@ -265,12 +308,21 @@ class FtpsPrinterFiles(
       control.outputStream.flush()
     }
 
-    private inner class Answer(val code: Int, val text: String)
+    private inner class Answer(val code: Int, val text: String) {
+      val reply get() = withoutSecrets(text)
+      val shown get() = PrinterFilesException.answered(code, reply)
+    }
+
+    /** What a printer says can hold where and which it is. */
+    private fun withoutSecrets(text: String) = listOf(target.accessCode, target.serial, target.host).filter { it.isNotEmpty() }
+      .fold(text) { left, secret -> left.replace(secret, "…", ignoreCase = true) }.replace(ADDRESS, "…")
+
+    private fun failed(kind: Kind, message: String, answer: Answer? = null) = PrinterFilesException(kind, message, step = step, code = answer?.code, reply = answer?.reply)
 
     /** One answer, which can go on over several lines: the last has its code followed by a space. */
     private fun answer(): Answer {
       val first = line()
-      val code = first.take(3).toIntOrNull() ?: throw PrinterFilesException(Kind.REFUSED, "The printer's file service answered in a way that is not FTP.")
+      val code = first.take(3).toIntOrNull() ?: throw failed(Kind.REFUSED, "The printer's file service answered in a way that is not FTP.")
       if (first.getOrNull(3) == '-') {
         var lines = 0
         while (!line().startsWith("$code ")) if (++lines > MAX_LINES) throw IOException("an endless answer")
@@ -292,12 +344,19 @@ class FtpsPrinterFiles(
       if (answer.code != code) throw refused(answer)
     }
 
-    private fun refused(answer: Answer) = when (answer.code) {
-      421 -> PrinterFilesException(Kind.REFUSED, "The printer's file service is busy: \"${answer.text}\".")
-      452, 552 -> PrinterFilesException(Kind.STORAGE, "The printer's storage is full.")
-      553, 550 -> PrinterFilesException(Kind.STORAGE, "The printer could not write the file. Its storage may be missing, full or write-protected.")
-      522 -> PrinterFilesException(Kind.REFUSED, "The printer's file service did not take the connection for the file, as it did not see the same TLS session.")
-      else -> PrinterFilesException(Kind.REFUSED, "The printer's file service refused: ${answer.code} \"${answer.text}\".")
+    /** Each cause in its own words, with the printer's answer, so that one is not taken for another. */
+    private fun refused(answer: Answer): PrinterFilesException {
+      val shown = answer.shown
+      return when (answer.code) {
+        421 -> failed(Kind.REFUSED, "The printer's file service takes no more connections right now ($shown). Try again in a few minutes. If it stays like this, restart the printer.", answer)
+        452, 552 -> failed(Kind.STORAGE, "The printer's storage is full ($shown).", answer)
+        // Measured by others: a P1S without its card says 550, and an H2D without a drive 553.
+        550, 553 -> failed(Kind.STORAGE, "The printer could not write the file ($shown). Check that an SD card or USB drive is in it, and that it is not write-protected.", answer)
+        425 -> failed(Kind.REFUSED, "The printer saw no connection for the file ($shown). A firewall between the server and the printer may be in the way.", answer)
+        426, 451 -> failed(Kind.DROPPED, "The printer broke off the upload ($shown).", answer)
+        522 -> failed(Kind.REFUSED, "The printer's file service did not take the connection for the file, as it did not see the same TLS session ($shown).", answer)
+        else -> failed(Kind.REFUSED, "The printer's file service refused at ${step.logged}: $shown.", answer)
+      }
     }
 
     private fun goodbye() = try {
@@ -319,13 +378,26 @@ class FtpsPrinterFiles(
 
     private fun problem(e: IOException): PrinterFilesException = when {
       trust.isPinBroken || trust.presented?.isForSerial == false ->
-        PrinterFilesException(Kind.NOT_TRUSTED, "The file service shows another certificate than the printer that was added. The access code was not sent.")
-      trust.isIssuerRefused -> PrinterFilesException(Kind.NOT_TRUSTED, "No known authority issued the file service's certificate. The access code was not sent.")
-      hasSignedIn -> PrinterFilesException(Kind.DROPPED, if (isAborted || e is SocketTimeoutException) "The printer stopped taking the file." else "The connection to the printer broke while the file was being sent.")
+        failed(Kind.NOT_TRUSTED, if (hasSignedIn) "The connection for the file shows another certificate than the printer that was added. The file was not sent." else "The file service shows another certificate than the printer that was added. The access code was not sent.")
+      trust.isIssuerRefused -> failed(Kind.NOT_TRUSTED, "No known authority issued the file service's certificate. The access code was not sent.")
+      hasSignedIn -> failed(Kind.DROPPED, broken(e))
       e is ConnectException || e is NoRouteToHostException ->
-        PrinterFilesException(Kind.UNREACHABLE, "The printer's file service (port ${target.port}) cannot be reached. It is closed unless the printer is in LAN-only mode with Developer Mode, or a firewall is in the way.")
-      e is SSLException -> PrinterFilesException(Kind.UNREACHABLE, "The printer's file service did not make a secure connection.")
-      else -> PrinterFilesException(Kind.UNREACHABLE, "The printer's file service (port ${target.port}) does not answer.")
+        failed(Kind.UNREACHABLE, "The printer's file service (port ${target.port}) cannot be reached. It is closed unless the printer is in LAN-only mode with Developer Mode, or a firewall is in the way.")
+      e is SSLException -> failed(Kind.UNREACHABLE, "The printer's file service did not make a secure connection.")
+      else -> failed(Kind.UNREACHABLE, "The printer's file service (port ${target.port}) does not answer.")
+    }
+
+    /** What went wrong once the access code was taken, when the printer said nothing about it. */
+    private fun broken(e: IOException): String {
+      val isLate = isAborted || e is SocketTimeoutException
+      return when (step) {
+        Step.DATA_CONNECT ->
+          "The printer took the access code, but the second connection, for the file itself, could not be opened. A firewall is probably in the way: the server must reach the printer on the high TCP ports (1024 to 65535) too, not only on ${target.port}."
+        Step.DATA_TLS -> "The printer did not make a secure connection for the file."
+        Step.DATA -> if (isLate) "The printer stopped taking the file." else "The connection to the printer broke while the file was being sent."
+        Step.CONFIRM -> if (isLate) "The printer was sent all of the file, but did not say that it has it." else "The connection to the printer broke while the file was being sent."
+        else -> if (isLate) "The printer's file service stopped answering at ${step.logged}." else "The connection to the printer's file service broke at ${step.logged}."
+      }
     }
 
     fun abort() {
@@ -364,6 +436,8 @@ class FtpsPrinterFiles(
     private val WATCH_EVERY = 1.seconds
     private val DONE = setOf(226, 250)
     private val PASSIVE = Regex("\\d{1,3},\\d{1,3},\\d{1,3},\\d{1,3},(\\d{1,3}),(\\d{1,3})")
+    /** An IP address, also as FTP writes one: with commas, and the port behind it. */
+    private val ADDRESS = Regex("\\b\\d{1,3}(?:[.,]\\d{1,3}){3,5}\\b|(?<![\\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\\w:])")
     private val EXTENDED = Regex("\\|\\|\\|(\\d{1,5})\\|")
 
     /** Without a folder, and with nothing that could end the command it is put in. */
@@ -372,3 +446,5 @@ class FtpsPrinterFiles(
 }
 
 private typealias Kind = PrinterFilesException.Kind
+
+private typealias Step = PrinterFilesException.Step

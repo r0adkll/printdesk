@@ -2,7 +2,7 @@
 
 smoke.py <server> <slicer>=<release>=<its profiles/BBL folder> ...      with an API token in PRINTDESK_TOKEN
 """
-import hashlib, io, json, os, pathlib, sys, time, urllib.error, urllib.request, zipfile, zlib
+import hashlib, io, json, os, pathlib, re, sys, time, urllib.error, urllib.request, zipfile, zlib
 
 SERVER, TOKEN = sys.argv[1].rstrip("/"), os.environ["PRINTDESK_TOKEN"]
 PRESETS = {"MACHINE": ("machine", "Bambu Lab P1S 0.4 nozzle"), "PROCESS": ("process", "0.20mm Standard @BBL X1C"), "FILAMENT": ("filament", "Bambu PLA Basic @BBL P1S 0.4 nozzle")}
@@ -33,7 +33,7 @@ def flatten(folder, kind, name):
 
 
 def model():
-    """Two boxes of one color on one plate, as a slicer's project."""
+    """Two boxes on one plate, each of one part and in a color of its own, as a slicer's project."""
     def box(w, h):
         v = [(x, y, z) for z in (0, h) for y in (-w, w) for x in (-w, w)]
         return v, [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5)]
@@ -41,13 +41,13 @@ def model():
     for n, ((v, t), x, y) in enumerate([(box(15, 20), 128, 110), (box(7, 10), 128, 160)], 1):
         objects += f'<object id="{n + 10}" type="model"><mesh><vertices>' + "".join('<vertex x="%g" y="%g" z="%g"/>' % p for p in v) + "</vertices><triangles>" + "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % p for p in t) + "</triangles></mesh></object>" + f'<object id="{n}" type="model"><components><component objectid="{n + 10}"/></components></object>'
         items += f'<item objectid="{n}" transform="1 0 0 0 1 0 0 0 1 {x} {y} 0" printable="1"/>'
-        settings += f'<object id="{n}"><metadata key="name" value="Box {n}"/><metadata key="extruder" value="1"/><part id="{n + 10}" subtype="normal_part"><metadata key="name" value="Box {n}"/></part></object>'
+        settings += f'<object id="{n}"><metadata key="name" value="Box {n}"/><metadata key="extruder" value="{n}"/><part id="{n + 10}" subtype="normal_part"><metadata key="name" value="Box {n}"/></part></object>'
         on_plate += f'<model_instance><metadata key="object_id" value="{n}"/><metadata key="instance_id" value="0"/></model_instance>'
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
         z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
-        z.writestr("Metadata/project_settings.config", json.dumps({"filament_settings_id": ["PLA"], "filament_colour": ["#00AE42"]}))
+        z.writestr("Metadata/project_settings.config", json.dumps({"filament_settings_id": ["PLA", "PLA"], "filament_colour": ["#00AE42", "#FFFFFF"]}))
         z.writestr("3D/3dmodel.model", '<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-02.09.02.65</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><resources>' + objects + "</resources><build>" + items + "</build></model>")
         z.writestr("Metadata/model_settings.config", '<?xml version="1.0" encoding="UTF-8"?><config>' + settings + '<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Boxes"/><metadata key="locked" value="false"/>' + on_plate + "</plate></config>")
     return out.getvalue()
@@ -76,11 +76,11 @@ def slice_with(engine, release, folder):
     at = lambda preset: {"presets": {printer["id"]: preset}} if engine == "bambu" else {"enginePresets": {engine: {printer["id"]: preset}}}
     printer = ask("POST", "/printers", {"name": f"P1S {engine}", "model": "Bambu Lab P1S", **({"machinePreset": ids["MACHINE"]} if engine == "bambu" else {"enginePresets": {engine: ids["MACHINE"]}})})
     material = ask("POST", "/materials", {"name": f"PLA {engine}", "type": "PLA", **at(ids["FILAMENT"])})
-    color = ask("POST", "/colors", {"name": f"Green {engine}", "hex": "#00AE42", "materialId": material["id"]})
+    colors = {slot: ask("POST", "/colors", {"name": f"{name} {engine}", "hex": code, "materialId": material["id"]})["id"] for slot, name, code in (("Body", "Green", "#00AE42"), ("Lid", "White", "#FFFFFF"))}
     recipe = ask("POST", "/recipes", {"name": f"Standard {engine}", "engine": engine, **at(ids["PROCESS"])})
     draft = ask("POST", "/imports?name=boxes.3mf", model())
-    project = ask("POST", f"/imports/{draft['id']}/confirm", {"projectName": f"Boxes {engine}", "slots": [{"filamentSlot": 1, "name": "Body"}], "jobs": [{"plateIndex": 1, "name": "Boxes"}]})["id"]
-    ask("PUT", f"/projects/{project}/options", {"options": [{"name": "Color", "kind": "COLOR", "slot": "Body", "allowedColors": [color["id"]], "defaultColor": color["id"]}]})
+    project = ask("POST", f"/imports/{draft['id']}/confirm", {"projectName": f"Boxes {engine}", "slots": [{"filamentSlot": 1, "name": "Body"}, {"filamentSlot": 2, "name": "Lid"}], "jobs": [{"plateIndex": 1, "name": "Boxes"}]})["id"]
+    ask("PUT", f"/projects/{project}/options", {"options": [{"name": f"{slot} color", "kind": "COLOR", "slot": slot, "allowedColors": [color], "defaultColor": color} for slot, color in colors.items()]})
     ask("PUT", f"/projects/{project}/recipes", {"jobs": {"Boxes": recipe["id"]}})
     began = time.time()
     job = ask("POST", "/jobs", {"projectId": project, "name": "Smoke", "quantity": 2, "sliceOn": "SERVER", "plates": [{"plate": "Boxes", "copies": [{"count": 2, "printerId": printer["id"]}]}]})
@@ -95,6 +95,8 @@ def slice_with(engine, release, folder):
     with zipfile.ZipFile(io.BytesIO(file)) as z:
         gcode = z.read("Metadata/plate_1.gcode").decode(errors="replace")
         check(gcode.count("\nG1 ") > 500, f"its G-code has {gcode.count(chr(10) + 'G1 ')} moves")
+        used = re.findall(r'<filament id="(\d+)"', z.read("Metadata/slice_info.config").decode())
+        check(used == ["1", "2"] and {"T0", "T1"} <= set(re.findall(r"^T\d+", gcode, re.M)), f"it prints each box in its own color (filaments {used})")
         check("Metadata/plate_1.png" in z.namelist(), "it has a picture of the plate")
         width, height, rows = picture(z.read("Metadata/plate_1.png"))
         check(width >= 128 and height >= 128 and rows > 20, f"which is {width} x {height} and not blank ({rows} different rows)")
