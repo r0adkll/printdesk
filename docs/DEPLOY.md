@@ -150,6 +150,10 @@ each printer's, such as `192.0.2.10`; nothing needs to be opened the other
 way. Give the printers fixed addresses, since a machine is kept by its
 address.
 
+Only for a machine where sending prints over the local network is switched on
+(D116), the server also needs TCP port 990 and the high ports the printer opens
+for each file. See `docs/LAN-SENDING.md`, also for what that asks of the printer.
+
 While it runs, the server keeps one connection open to every machine, all the
 time (D108). It makes it again when it breaks, so a printer that is switched
 off shows up in the firewall's log as an attempt about once a minute. A rule

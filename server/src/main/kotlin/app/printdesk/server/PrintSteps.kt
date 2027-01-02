@@ -73,7 +73,20 @@ class PrintTarget(val printerId: String, val printerName: String, val machineId:
 private fun JobPrint.toSlice() =
   withoutTimes().copy(status = PrintStatus.SLICING, statusSource = StatusSource.DESKTOP, progress = null, message = null, slice = null, tooLight = false)
 
-private fun JobPrint.withoutTimes() = copy(sentAtEpochMillis = null, startedAtEpochMillis = null, finishedAtEpochMillis = null)
+/**
+ * The server sent it to its machine, which took it (D116). By then it can have been seen printing
+ * already. Null when it is past that, by someone's word.
+ */
+fun JobPrint.sentOverLan(now: Long): JobPrint? = when {
+  status == PrintStatus.READY -> sent(now).copy(sentOverLan = true)
+  statusSource == StatusSource.MACHINE && !sentOverLan -> copy(sentAtEpochMillis = now, sentOverLan = true)
+  else -> null
+}
+
+/** Why it was not sent, for a print that is still there to be sent. */
+fun JobPrint.notSent(reason: String?): JobPrint? = if (status == PrintStatus.READY && message != reason) copy(message = reason) else null
+
+private fun JobPrint.withoutTimes() = copy(sentOverLan = false, sentAtEpochMillis = null, startedAtEpochMillis = null, finishedAtEpochMillis = null)
 
 private fun JobPrint.requireStatus(otherwise: String, vararg allowed: PrintStatus) {
   if (status !in allowed) throw PrintNotReadyException("print $code $otherwise: its status is ${status.name.lowercase()}")

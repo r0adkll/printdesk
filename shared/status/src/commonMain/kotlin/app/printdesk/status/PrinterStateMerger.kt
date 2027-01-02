@@ -38,17 +38,30 @@ class PrinterStateMerger {
   var state: PrinterState? = null
     private set
 
+  /** As of the same reports as [state]. */
+  var control = PrinterControl()
+    private set
+
+  /** The answer in the last message, when that is what it was. */
+  var answer: CommandAnswer? = null
+    private set
+
   fun accept(message: String, receivedAtEpochMillis: Long): ReportKind {
+    answer = null
     val root = try {
       Json.parseToJsonElement(message) as? JsonObject
     } catch (_: SerializationException) {
       null
     } ?: return ReportKind.UNREADABLE
     val report = root["print"] as? JsonObject ?: return ReportKind.NOT_STATUS
-    if (report.isCommandResult()) return ReportKind.NOT_STATUS
+    if (report.isCommandResult()) {
+      answer = readAnswer(report)
+      return ReportKind.NOT_STATUS
+    }
 
     merged = mergeObject(merged, report)
     state = readState(merged, receivedAtEpochMillis)
+    control = readControl(merged)
     return if (report.looksFull()) ReportKind.FULL else ReportKind.PARTIAL
   }
 }

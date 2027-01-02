@@ -42,8 +42,11 @@ import app.printdesk.model.SliceOn
 import app.printdesk.model.SliceRecord
 import app.printdesk.model.SlicerId
 import app.printdesk.server.db.PrintdeskDb
+import app.printdesk.status.LanSending
 import app.printdesk.status.MachineNotRead
+import app.printdesk.status.SaveLanSending
 import app.printdesk.status.SaveMachine
+import app.printdesk.status.SendOverLan
 import app.printdesk.status.TestMachine
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -175,6 +178,9 @@ class ServerGraph(
   val live: LiveHub = LiveHub(clock),
   /** What slices (D115); tests pass fakes. Left out, it is the slicers found on this computer. */
   slicers: SlicerEngines? = null,
+  /** Puts files on printers (D116); tests pass one that leads to a fake printer. */
+  printerFiles: PrinterFiles = FtpsPrinterFiles(),
+  lanTiming: LanTiming = LanTiming(),
 ) {
   private val driver = run {
     File(config.dataDir, "db").mkdirs()
@@ -212,9 +218,12 @@ class ServerGraph(
     reported = PrintFollower(printJobs, clock)::reported,
   ).also { live.machineStatuses = it::statuses }
   val machines = Machines(db, clock, printerStatus, config.secrets, watch)
+  val lanSends = LanSends(background, db, printJobs, slicedFiles, watch, config.secrets, printerFiles, clock, lanTiming) { job, project -> live.publish(LiveMessage.JobChanged(job, project)) }
+    .also { printJobs.sending = it::progressOf }
 
   private fun jobChanged(before: PrintJob?, after: PrintJob?) {
     live.jobChanged(before, after)
+    lanSends.jobChanged(before, after)
     if (after == null) slicedFiles.deleteUnused(before?.prints.orEmpty().mapNotNull { it.slice?.fingerprint }.distinct())
     slicing.look()
   }
@@ -232,6 +241,7 @@ class ServerGraph(
   fun startSchedules() {
     config.snapshotAt?.let { snapshots.schedule(background, it) }
     catalog.schedule(background)
+    lanSends.afterRestart()
     machines.startWatching()
     slicing.start(background)
   }
@@ -590,6 +600,9 @@ fun Application.printdesk(graph: ServerGraph) {
           call.respond(status)
         }
 
+        get("/machines/{id}/lan-send") { call.respondLanSending(graph.lanSends.sending(call.parameters["id"].orEmpty())) }
+        put("/machines/{id}/lan-send") { call.respondLanSending(graph.lanSends.switch(call.parameters["id"].orEmpty(), call.receive<SaveLanSending>().enabled)) }
+
         get("/materials") { call.respond(graph.settings.materials()) }
         post("/materials") { call.respond(HttpStatusCode.Created, graph.settings.saveMaterial(null, call.receive<SaveMaterial>())!!) }
         put("/materials/{id}") {
@@ -763,6 +776,18 @@ fun Application.printdesk(graph: ServerGraph) {
             graph.slicedFiles.receive(fingerprint, call.receiveChannel())
             call.changePrint { id, _ -> graph.printJobs.get(id)?.also { graph.live.publish(LiveMessage.JobChanged(it.id, it.projectId)) } }
           }
+          // Straight to the machine (D116). It goes on after this is answered; the job says how far it is.
+          post("/send-lan") {
+            val job = graph.lanSends.send(call.parameters["id"].orEmpty(), call.parameters["print"].orEmpty(), call.receive<SendOverLan>())
+              ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such print"))
+            call.respond(HttpStatusCode.Accepted, job)
+          }
+          // What that would do, without doing it.
+          post("/send-lan/check") {
+            val plan = graph.lanSends.plan(call.parameters["id"].orEmpty(), call.parameters["print"].orEmpty(), call.receive<SendOverLan>())
+              ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("no such print"))
+            call.respond(plan)
+          }
           post("/sent") { call.changePrint { id, print -> graph.printJobs.markSent(id, print) } }
           put("/status") { call.changePrint { id, print -> graph.printJobs.saveStatus(id, print, receive<SavePrintStatus>()) } }
         }
@@ -794,6 +819,10 @@ private suspend fun ApplicationCall.print(graph: ServerGraph): Pair<PrintJob, Jo
     respond(HttpStatusCode.NotFound, ApiError("no such print"))
     null
   }
+}
+
+private suspend fun ApplicationCall.respondLanSending(sending: LanSending?) {
+  if (sending == null) respond(HttpStatusCode.NotFound, ApiError("no such machine")) else respond(sending)
 }
 
 /** Answers the job, or not-found when there was no such [what]. */

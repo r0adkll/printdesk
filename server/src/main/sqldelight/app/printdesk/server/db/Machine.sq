@@ -12,7 +12,9 @@ CREATE TABLE machine (
   created_at INTEGER NOT NULL,
   -- 1 when a known authority issued the certificate, 0 when a person accepted it without (D101).
   -- Null for a machine from before that was checked.
-  issuer_verified INTEGER
+  issuer_verified INTEGER,
+  -- Whether the server may send prints straight to it (D116).
+  lan_send INTEGER NOT NULL DEFAULT 0
 );
 
 machines:
@@ -33,8 +35,15 @@ SELECT * FROM machine WHERE serial = ?;
 insertMachine:
 INSERT INTO machine (id, name, printer_id, host, serial, fingerprint, sealed_code, created_at, issuer_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
+-- Another printer, or one with another certificate, is not the one that sending was switched on for.
 updateMachine:
-UPDATE machine SET name = ?, printer_id = ?, host = ?, serial = ?, fingerprint = ?, sealed_code = ?, issuer_verified = ? WHERE id = ?;
+UPDATE machine SET
+  name = :name, printer_id = :printer_id, host = :host, serial = :serial, fingerprint = :fingerprint, sealed_code = :sealed_code,
+  issuer_verified = :issuer_verified, lan_send = CASE WHEN serial = :serial AND fingerprint = :fingerprint THEN lan_send ELSE 0 END
+WHERE id = :id;
+
+setLanSend:
+UPDATE machine SET lan_send = ? WHERE id = ?;
 
 deleteMachine:
 DELETE FROM machine WHERE id = ?;

@@ -48,8 +48,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Reads status over the printer's own MQTT service on the local network.
  *
- * The one message ever published asks the printer to send its full state, at most once per
+ * The one message published by itself asks the printer to send its full state, at most once per
  * reading, or per [follow]. If the printer closes the connection over it, a second connection only listens.
+ * The only other one is the [StartCommand] of a print sent over the local network (D116).
  */
 class MqttPrinterStatus(
   /** Applies to each step on its own: the socket, the TLS handshake, the sign-in, the subscription. */
@@ -79,11 +80,11 @@ class MqttPrinterStatus(
   override suspend fun follow(target: PrinterTarget, fullWithin: Duration, heard: suspend (Heard) -> Unit): StatusProblem {
     val address = addressOf(target) ?: return unknownHost(target)
     val first = Session(target)
-    val problem = first.run(address, askForFullState = true) { first.followReports(fullWithin, heard) }
+    val problem = first.run(address, askForFullState = true) { first.followReports(it, fullWithin, heard) }
     if (!first.wasClosedAfterAsking || first.hasFullReport) return checkNotNull(problem)
 
     val second = Session(target)
-    val secondProblem = checkNotNull(second.run(address, askForFullState = false) { second.followReports(fullWithin, heard) })
+    val secondProblem = checkNotNull(second.run(address, askForFullState = false) { second.followReports(it, fullWithin, heard) })
     return if (first.state == null && second.state == null) requestRefused(secondProblem) else secondProblem
   }
 
@@ -123,7 +124,7 @@ class MqttPrinterStatus(
       StatusReading(trust.presented, tlsVersion, isSignedIn, request, reports.toList(), merger.state, problem)
 
     /** Signs in and then does [listening], unless it gets no further than a problem. */
-    suspend fun run(address: InetAddress, askForFullState: Boolean, listening: suspend () -> StatusProblem?): StatusProblem? {
+    suspend fun run(address: InetAddress, askForFullState: Boolean, listening: suspend (Mqtt3AsyncClient) -> StatusProblem?): StatusProblem? {
       val client = client(address)
       try {
         try {
@@ -142,7 +143,7 @@ class MqttPrinterStatus(
 
         subscribe(client)?.let { return it }
         if (askForFullState) ask(client)
-        return listening()
+        return listening(client)
       } finally {
         withContext(NonCancellable) { close(client) }
       }
@@ -198,20 +199,24 @@ class MqttPrinterStatus(
 
     private suspend fun ask(client: Mqtt3AsyncClient) {
       hasAsked = true
-      try {
-        withTimeoutOrNull(stepTimeout) {
-          client.publishWith()
-            .topic("device/${target.serial}/request")
-            .qos(MqttQos.AT_MOST_ONCE)
-            .payload(FULL_STATE_REQUEST.encodeToByteArray())
-            .send()
-            .await()
-        }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (_: Exception) {
-        // The connection is gone, which listening finds out next.
-      }
+      // Should the connection be gone, listening finds that out next.
+      publish(client, FULL_STATE_REQUEST)
+    }
+
+    /** Sent once, without asking for a receipt, so that it can never arrive twice. */
+    private suspend fun publish(client: Mqtt3AsyncClient, payload: String): Boolean = try {
+      withTimeoutOrNull(stepTimeout) {
+        client.publishWith()
+          .topic("device/${target.serial}/request")
+          .qos(MqttQos.AT_MOST_ONCE)
+          .payload(payload.encodeToByteArray())
+          .send()
+          .await()
+      } != null
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      false
     }
 
     private fun accept(message: Event.Message): ReportKind =
@@ -248,7 +253,8 @@ class MqttPrinterStatus(
     }
 
     /** Passes on each state until the connection ends. Keeps no reports, as this can go on for weeks. */
-    suspend fun followReports(fullWithin: Duration, heard: suspend (Heard) -> Unit): StatusProblem = coroutineScope {
+    suspend fun followReports(client: Mqtt3AsyncClient, fullWithin: Duration, heard: suspend (Heard) -> Unit): StatusProblem = coroutineScope {
+      heard(Heard.Connected { command -> publish(client, command.json()) })
       // An event like the others, as a timeout around receiving could lose one that arrived just then.
       val timer = launch {
         delay(fullWithin)
@@ -259,13 +265,14 @@ class MqttPrinterStatus(
       var isFirst = true
       suspend fun pass() {
         val state = merger.state ?: return
-        heard(Heard.State(state, isFirst))
+        heard(Heard.State(state, isFirst, merger.control))
         isFirst = false
       }
       for (event in events) {
         when (event) {
           is Event.Message -> {
             val kind = accept(event)
+            merger.answer?.let { heard(Heard.Answered(it)) }
             val isStatus = kind == ReportKind.FULL || kind == ReportKind.PARTIAL
             if (isStatus && (hasFullReport || hasWaited)) pass()
           }
@@ -389,7 +396,7 @@ private fun String.capitalized() = replaceFirstChar(Char::uppercase)
  * Refusing here ends the TLS handshake, and the sign-in that carries the access code is only sent
  * over a finished one.
  */
-private class PrinterTrustManager(private val target: PrinterTarget, private val authorities: PrinterAuthorities) : X509ExtendedTrustManager() {
+internal class PrinterTrustManager(private val target: PrinterTarget, private val authorities: PrinterAuthorities) : X509ExtendedTrustManager() {
   @Volatile var presented: PresentedCertificate? = null
     private set
   val isPinBroken get() = target.pinnedSha256 != null && presented?.let { it.sha256 != target.pinnedSha256 } == true

@@ -8,6 +8,7 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.request.bearerAuth
 import io.ktor.server.testing.testApplication
+import java.io.File
 import java.nio.file.Files
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -26,6 +27,12 @@ class TestServer(val graph: ServerGraph, val client: HttpClient, val anonymous: 
 object NoPrinters : PrinterStatusSource {
   override suspend fun read(target: PrinterTarget, listenFor: Duration, untilFull: Boolean) = error("this test has no printers")
   override suspend fun follow(target: PrinterTarget, fullWithin: Duration, heard: suspend (Heard) -> Unit) = error("this test has no printers")
+}
+
+/** Fails whoever sends. */
+object NoPrinterFiles : PrinterFiles {
+  override suspend fun upload(target: PrinterTarget, name: String, file: File, sent: (Long) -> Unit) = error("this test has no printers")
+  override suspend fun delete(target: PrinterTarget, name: String) = error("this test has no printers")
 }
 
 /** A watch in a hurry. */
@@ -50,10 +57,13 @@ fun withServer(
   live: LiveHub = LiveHub(clock),
   /** Given, the server slices with these from the start (D115). */
   slicers: SlicerEngines? = null,
+  /** Left out, sending a file to a printer fails the test. */
+  printerFiles: PrinterFiles = NoPrinterFiles,
+  lanTiming: LanTiming = LanTiming(),
   block: suspend TestServer.() -> Unit,
 ) {
   val dir = Files.createTempDirectory("printdesk-test").toFile()
-  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers, watch ?: WatchTiming(), live, slicers)
+  val graph = ServerGraph(Config(dir, 0, publicUrl = "http://localhost", oidc = oidc, secrets = secrets), clock, providerHttp, catalog, printers, watch ?: WatchTiming(), live, slicers, printerFiles, lanTiming)
   val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   try {
     if (watch != null) graph.machines.startWatching()

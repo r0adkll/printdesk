@@ -24,6 +24,8 @@ data class Machine(
    * that, null for one added before it was checked (D101).
    */
   val issuerVerified: Boolean? = null,
+  /** Whether the server may send prints straight to it over the local network (D116). Off unless switched on. */
+  val lanSend: Boolean = false,
 )
 
 @Serializable

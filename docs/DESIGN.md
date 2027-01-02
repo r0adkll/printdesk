@@ -1019,6 +1019,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     art changes.
 - **D95. The server reads printer status over the local network, and never
   writes** (2026-12-31, owner's choices). Builds the first step of D23.
+  Superseded by D116 for machines where sending is switched on.
   - Status is read by the server from the printer's own MQTT service (TCP
     8883), signed in with the printer's LAN access code. The only message ever
     published asks for the full state, at most once per reading. If the
@@ -1739,6 +1740,90 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     print, and stays on the computer otherwise. The web app can re-slice,
     download a sliced file, and set how the server slices. Slicing there is on
     unless switched off.
+- **D116. The server can send a print straight to a machine, where that is
+  switched on** (2027-01-01). Builds the direct driver of D12. For machines with
+  the switch on it supersedes D95's "never writes"; for all others D95 stands.
+  D21 stands too: no printer is moved by this, and it has met no real one yet.
+  - Off for every machine until a person switches it on (`lanSend`), and off
+    again when the machine gets another serial or certificate. It works only with
+    a printer in LAN-only mode with Developer Mode on, which costs the printer
+    Bambu's cloud, the Handy app and Bambu Connect. `docs/LAN-SENDING.md` is the
+    explanation for the owner.
+  - What the server may write, to such a machine only: one file per print in the
+    top folder of its storage; the size of that file is asked; the file is
+    deleted again if the print was not started; and the one command that starts
+    it (`project_file`). In code, the connection a print is started over takes a
+    `StartCommand` and nothing else.
+  - What it still never does, anywhere: use Bambu's cloud or network plugin,
+    change a setting, calibrate or update firmware by a command of its own, list
+    or read the printer's files, or delete one it did not just put there. **Pause
+    and stop are out**: the person who stops a print should be looking at it, and
+    the printer's own screen does that. They would be a decision of their own.
+    Files of prints that began stay on the printer.
+  - Before anything is sent: the print is ready and its file is on the server;
+    the machine is connected and idle; it does not say that it refuses commands;
+    the file holds one plate, is for the machine's model, which the serial must
+    bear out, and for its nozzle; a P1S has its card. Only the P1S and P2S are
+    taken, as only for those enough is publicly known. All of it is looked at
+    again after the upload, just before the start.
+  - Trays are chosen by stricter rules than the pre-print check's (D97), as
+    nobody may look again: the same plastic and a color within 10 (CIE76); the
+    same filament id goes first; spools that are alike are interchangeable;
+    between spools that are not, one that is the very color wins, and otherwise
+    the send is refused and a person says which. Two different filaments never
+    share a tray. The external spool is used by itself only for a print with one
+    filament that no AMS tray fits. A spool the printer does not know is never
+    chosen. By hand, another color or an unknown spool can be chosen, but never a
+    plastic that is known to be another.
+  - A print is never started twice. That it is being started is stored before the
+    printer is told, in the same step that checks the print is still ready, and
+    the command goes out once, without MQTT's redelivery. If no answer comes
+    within 90 s, the file stays, the print stays ready and says to look at the
+    machine, and nothing is sent to that machine until 3 minutes after the
+    start. The same after a restart in the middle. A print that begins after all
+    is recognized by its code.
+  - It counts as sent once the machine shows the print as under way, by its code
+    or the id it was given. Then it is `SENT` with `sentOverLan`, and D108's
+    follower has it from there, often before. An accepting answer alone is not
+    enough: printers are reported to accept and then sit idle.
+    The status source stays `DESKTOP`, for D115's reason. Every failure leaves it
+    `READY` with the reason in its message.
+  - Whether a printer would take a print is read from what it reports anyway:
+    bit 29 of `fun`, or bits 4 and 16 of `flag3`, or the HMS notice 0500-0500-0001-0007 after
+    it has refused one. Older firmware of the P1S may say none of these, and then
+    the API says it is not known. Others find out by sending a harmless setting;
+    that is a write, so it is not done.
+  - **Files** go by FTP inside TLS on port 990. The printers' server wants the TLS
+    session of the control connection used again for the file. Java finds a
+    session by host and port, and the ports differ, so the socket for the file
+    gives the control connection's port as its own. Session tickets are switched
+    off with the JDK's documented property, since with them Java did not use the
+    session again in our test, and endpoint identification is set, without which
+    it will not with a server that lacks the extended master secret. No
+    reflection and no JVM flags. No library: Commons Net needs reflection or a
+    similar trick for the same (NET-744), and seven commands are little code.
+    Tested against vsftpd 3.0.5 with `require_ssl_reuse`, which the printers are
+    reported to run, here and in CI. The certificate is held to the machine's
+    remembered one, as for status (D96, D101).
+  - `bed_leveling` and the like are sent as true or false, with the numbers
+    `auto_bed_leveling` and `extrude_cali_flag` beside them: newer firmware goes
+    by the numbers. The file's address is `ftp://<name>` on both models.
+    `ams_mapping` lists the trays in the order of the file's filaments, as Bambu
+    Studio does. OpenBambuAPI describes it as reversed and of five; no program
+    looked at does that.
+  - The API: `GET` and `PUT /machines/{id}/lan-send`, `POST
+    …/prints/{print}/send-lan` (answers at once and goes on; the print's
+    `lanSend` says how far), and `POST …/send-lan/check`, which only says what
+    would happen. No buttons yet. Schema 11 (`10.sqm`).
+  - Facts are from public sources, and no code was taken: OpenBambuAPI
+    (github.com/Doridian/OpenBambuAPI, `mqtt.md`, `ftp.md`), Bambuddy
+    (github.com/maziggy/bambuddy, AGPL-3.0), ha-bambulab
+    (github.com/greghesp/ha-bambulab, MIT; issue 2207 on the P2S), Bambu Studio
+    (`SelectMachine.cpp`, `PrintJob.cpp`, AGPL-3.0), Commons Net's NET-744, and
+    Bambu Lab's wiki on Developer Mode and third-party integration. The wiki does
+    not let programs read it, so it is known from search results only.
+  - Where these disagree or are silent, only a printer can tell.
+    `docs/LAN-SENDING.md` lists what to find out.
 - **D117. Machines show how they are now; setting them up is a press away**
   (2027-01-01). Builds on D96, D98, D107 and D109.
   - The Machines page opens on **Now**: a card for each machine, side by side,

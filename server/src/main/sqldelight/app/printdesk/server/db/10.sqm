@@ -1,0 +1,9 @@
+-- The server can send a print straight to a machine (D116), where that is switched on.
+ALTER TABLE machine ADD COLUMN lan_send INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE print_job_print ADD COLUMN sent_over_lan INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE lan_start (
+  print_id TEXT NOT NULL PRIMARY KEY,
+  machine_id TEXT NOT NULL,
+  at INTEGER NOT NULL
+);

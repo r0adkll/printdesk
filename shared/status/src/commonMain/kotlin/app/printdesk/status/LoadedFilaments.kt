@@ -71,7 +71,7 @@ private class Candidate(val tray: Tray, val distance: Double, val isSameFilament
  * sold as different ones, such as white and ivory or black and dark gray, but not every pair of
  * neighboring shades; the closest tray is the one given, and this only informs a person.
  */
-private const val CLOSE_COLOR = 10.0
+internal const val CLOSE_COLOR = 10.0
 
 private val WORD_BREAK = Regex("[^A-Z0-9+-]+")
 private val FIBERS = setOf("CF", "GF")
@@ -81,7 +81,7 @@ private val FIBERS = setOf("CF", "GF")
  * hyphenated type is a plastic of its own, and so is one filled with fiber however it is
  * written: `PLA-CF` and `PLA CF` are not `PLA`. Null when nothing is named.
  */
-private fun materialKey(type: String): String? {
+internal fun materialKey(type: String): String? {
   val words = type.uppercase().split(WORD_BREAK).filter { it.isNotEmpty() }
   val plastic = words.firstOrNull()?.trimEnd('+')?.ifEmpty { null } ?: return null
   val fiber = words.drop(1).firstOrNull { it in FIBERS } ?: return plastic
@@ -89,7 +89,7 @@ private fun materialKey(type: String): String? {
 }
 
 /** Infinite when either is missing or unreadable. */
-private fun colorDistance(a: String?, b: String?): Double {
+internal fun colorDistance(a: String?, b: String?): Double {
   val first = a?.let(::rgbOf) ?: return Double.POSITIVE_INFINITY
   val second = b?.let(::rgbOf) ?: return Double.POSITIVE_INFINITY
   return sqrt(labOf(first).zip(labOf(second)) { x, y -> (x - y).pow(2) }.sum())

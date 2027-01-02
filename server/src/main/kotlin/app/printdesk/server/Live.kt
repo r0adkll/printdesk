@@ -200,6 +200,7 @@ object Notices {
     Rule("(?:PUT|DELETE) /projects/*/colorways/*") { (id) -> listOf(LiveMessage.ProjectChanged(id)) },
     Rule("POST /machines") { listOf(LiveMessage.MachinesChanged) },
     Rule("(?:PUT|DELETE) /machines/*") { listOf(LiveMessage.MachinesChanged) },
+    Rule("PUT /machines/*/lan-send") { listOf(LiveMessage.MachinesChanged) },
     settings("POST /(?:printers|materials|colors|recipes|presets)"),
     settings("(?:PUT|DELETE) /(?:printers|materials|colors|recipes)/*"),
     settings("POST /catalog/lines/*/colors"),

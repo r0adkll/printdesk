@@ -17,12 +17,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -98,6 +101,9 @@ class MachineWatch(
     )
   }
 
+  /** The connection there is to a machine right now, for sending it a print (D116); null without one, or before its full state is in. */
+  fun link(machineId: String): MachineLink? = watched[machineId]?.link()
+
   /** Does [read], which connects to the printer with that serial itself, while the watch lets go of it. */
   suspend fun <T> steppingAside(serial: String, read: suspend () -> T): T =
     withoutWatching(serial) { connection(serial).withLock { read() } }
@@ -126,6 +132,10 @@ class MachineWatch(
     val askedToStepAside = MutableStateFlow(0)
     private val latest = MutableStateFlow<MachineStatus?>(null)
     @Volatile private var isConnected = false
+    @Volatile private var starter: PrintStarter? = null
+    @Volatile private var lastReport: Heard.State? = null
+    /** Everything heard, for whoever waits for something. It goes on over a break in the connection. */
+    private val heardNow = MutableSharedFlow<Heard>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val moved = Channel<Unit>(Channel.CONFLATED)
     private val hurry = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var lastTried = TimeSource.Monotonic.markNow()
@@ -140,6 +150,8 @@ class MachineWatch(
     }
 
     fun stop() = job.cancel()
+
+    fun link(): MachineLink? = MachineLink(lastReport ?: return null, starter ?: return null, heardNow)
 
     fun renamed(row: Row) {
       this.row = row
@@ -187,12 +199,18 @@ class MachineWatch(
               hasState = true
               isConnected = true
               know(heard.state, null)
+              lastReport = heard
               report(heard)
             }
             is Heard.Silence -> if (!hasState) know(null, heard.problem)
+            is Heard.Connected -> starter = heard.starter
+            is Heard.Answered -> Unit
           }
+          heardNow.emit(heard)
         }
         isConnected = false
+        starter = null
+        lastReport = null
         if (ended == null) continue // stepped aside, and nothing is wrong
         // After a break the last state stands until connecting again has failed, as most breaks are short.
         if (!hasState) know(null, ended)
@@ -281,6 +299,9 @@ class MachineWatch(
       }
     }
   }
+
+  /** See [link]. */
+  class MachineLink(val last: Heard.State, val starter: PrintStarter, val heard: SharedFlow<Heard>)
 
   private companion object {
     /** How long a connection must have lasted for its end to be no sign of trouble. */

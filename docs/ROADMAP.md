@@ -249,9 +249,12 @@ printer, shipped disabled.
   what is next for it and what it did last [D117]. The owner tried it on three real machines,
   a P2S and two P1S (2026-12-31): all were read in their normal
   cloud-connected mode.
-- Next: the direct LAN driver against a simulated printer.
+- Done: the direct LAN driver, on the server, against a simulated printer, and
+  off for every machine [D116].
 - **TODO when the owner is ready:** move one printer to LAN-only Developer
-  Mode and verify the LAN driver on hardware [D21].
+  Mode and verify the LAN driver on hardware [D21], by the steps in
+  `docs/LAN-SENDING.md`.
+- Next: the switch and a "Send from server" button in the web and desktop apps.
 
 ## Slicers
 
@@ -261,7 +264,8 @@ printer, shipped disabled.
 - Done: the server can slice with the same engines and keeps the sliced files
   for a while [D115]. Its image has both slicers, and CI has them slice in it.
   The apps leave slicing to it.
-- Next: direct LAN sending from the server, from the files it keeps.
+- Done: direct LAN sending from the server, from the files it keeps, without
+  buttons yet and not tried on a real printer [D116].
 
 ## Later, unscheduled
 

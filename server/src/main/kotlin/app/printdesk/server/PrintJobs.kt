@@ -5,6 +5,7 @@ import app.printdesk.model.Adjustments
 import app.printdesk.model.CopiesOn
 import app.printdesk.model.CreatePrintJob
 import app.printdesk.model.JobPrint
+import app.printdesk.model.LanSendProgress
 import app.printdesk.model.MachinePrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintJobSlot
@@ -48,6 +49,9 @@ class PrintJobs(
   /** Told of every job made, changed or deleted, as it was and as it is now, once that is saved. */
   private val changed: (before: PrintJob?, after: PrintJob?) -> Unit = { _, _ -> },
 ) {
+  /** How far the server is with sending a print to its machine, by the print's id (D116). */
+  internal var sending: (String) -> LanSendProgress? = { null }
+
   private val q get() = db.printJobQueries
   private val stringMap = MapSerializer(String.serializer(), String.serializer())
   private val adjustmentMap = MapSerializer(String.serializer(), AdjustmentValue.serializer())
@@ -190,7 +194,7 @@ class PrintJobs(
   // Each of these changes one print, and answers its whole job, or null when there is no such print.
 
   fun saveMachine(id: String, printId: String, request: SavePrintMachine): PrintJob? =
-    change(id, printId) { it.movedTo(target(request.machineId, request.printerId, "print ${it.code}")) }
+    change(id, printId) { it.unlessSending().movedTo(target(request.machineId, request.printerId, "print ${it.code}")) }
 
   fun reportSlice(id: String, printId: String, request: ReportSlice): PrintJob? {
     val result = clean(request.slice)
@@ -207,13 +211,15 @@ class PrintJobs(
    * there is of the same will do. [anyWeight] is a person's word that it may be far lighter than before.
    */
   fun sliceAgain(id: String, printId: String, on: SliceOn, anyWeight: Boolean = false): PrintJob? = change(id, printId) { print ->
-    print.sliceAgain(on).also { if (print.status != PrintStatus.SLICING) q.sliceAfresh(clock(), if (anyWeight) 1 else 0, printId) }
+    print.unlessSending().sliceAgain(on).also { if (print.status != PrintStatus.SLICING) q.sliceAfresh(clock(), if (anyWeight) 1 else 0, printId) }
   }
 
-  fun markSent(id: String, printId: String): PrintJob? = change(id, printId) { it.sent(clock()) }
+  fun markSent(id: String, printId: String): PrintJob? = change(id, printId) { it.unlessSending().sent(clock()) }
 
   fun saveStatus(id: String, printId: String, request: SavePrintStatus): PrintJob? =
     change(id, printId) { it.setByHand(request.status, request.message.orNull(), clock()) }
+
+  private fun JobPrint.unlessSending() = also { if (lanSend != null) throw PrintNotReadyException("print $code is being sent to ${machineName ?: "its machine"} right now") }
 
   // These are for the server's own slicing (D115). Each answers null too when the print is no longer the server's to slice.
 
@@ -288,6 +294,7 @@ class PrintJobs(
       finished_at = after.finishedAtEpochMillis,
       slice_on = after.sliceOn.name,
       too_light = if (after.tooLight) 1 else 0,
+      sent_over_lan = if (after.sentOverLan) 1 else 0,
       id = printId,
     )
     q.touchPrintJob(clock(), id)
@@ -370,6 +377,8 @@ class PrintJobs(
     engine = engine,
     sliceOn = SliceOn.valueOf(row.slice_on),
     tooLight = row.too_light != 0L,
+    sentOverLan = row.sent_over_lan != 0L,
+    lanSend = sending(row.id),
   )
 
   companion object {

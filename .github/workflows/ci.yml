@@ -20,7 +20,11 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon --console=plain jvmTest :shared:engine:test :server:test :cli:test :desktop:core:test :desktop:app:test
+      # The file server that printers are reported to run, to test uploads against (D116). The tests start their own.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq vsftpd
+      - env:
+          PRINTDESK_VSFTPD: /usr/sbin/vsftpd
+        run: ./gradlew --no-daemon --console=plain jvmTest :shared:engine:test :server:test :cli:test :desktop:core:test :desktop:app:test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
