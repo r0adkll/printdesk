@@ -392,7 +392,7 @@ class Cameras(
       StatusProblem.Kind.WRONG_PRINTER, StatusProblem.Kind.CERTIFICATE_CHANGED ->
         CameraProblem(CameraProblem.Kind.NOT_TRUSTED, "Another device than the printer that was added answers at its address, so the camera was not tried.")
       else -> if (insists || kinds != listOf(CameraKind.VIDEO) || watch.control(row.id)?.offersVideo != false) null
-      else CameraProblem(CameraProblem.Kind.OFF_ON_PRINTER, "The printer says that its LAN Mode Liveview is off. Switch it on under Settings on the printer's screen.")
+      else CameraProblem(CameraProblem.Kind.OFF_ON_PRINTER, "The printer says that its LAN Mode Liveview is off.")
     }
 
     private fun show(part: CameraPart) {
