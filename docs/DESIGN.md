@@ -1983,7 +1983,9 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     camera. The server tells them apart by the status, which is read with the
     same code: while that works the camera is taken to be busy and is tried
     again every half minute, and otherwise the code is taken to be refused and
-    waits for a person. Where the status itself was refused, the camera is not
+    waits for a person. A status that is just connecting again says nothing of
+    the code, so it is waited for; and where it could not be told, the camera is
+    tried again once the status shows that the code is fine. Where the status itself was refused, the camera is not
     tried at all.
   - **Video is passed on as it is, never decoded or encoded.** The server takes
     the H.264 out of RTP and puts each picture in a piece of fragmented MP4, which
