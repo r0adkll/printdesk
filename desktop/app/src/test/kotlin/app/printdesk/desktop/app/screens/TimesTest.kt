@@ -34,7 +34,7 @@ class TimesTest {
     TimeZone.setDefault(zone)
   }
 
-  private fun at(day: Int, hour: Int, minute: Int, month: Int = 6, year: Int = 2026) = LocalDateTime.of(year, month, day, hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+  private fun at(day: Int, hour: Int, minute: Int, month: Int = 6, year: Int = 2026) = LocalDateTime.of(year, month, day, hour, minute).atZone(ZoneId.of("America/New_York")).toInstant().toEpochMilli()
   private val now = at(10, 14, 28)
 
   private fun machine(activity: PrinterActivity, left: Int?, percent: Int = 42, readAt: Long = now) =
