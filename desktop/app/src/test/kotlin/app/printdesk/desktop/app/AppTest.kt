@@ -14,15 +14,14 @@ import app.printdesk.status.LanReadiness
 import app.printdesk.status.LanSendPlan
 import app.printdesk.status.LanSending
 import app.printdesk.status.NeededFilament
-import app.printdesk.status.PlannedFilament
 import app.printdesk.status.PrintFilament
 import app.printdesk.status.SendOverLan
 import app.printdesk.status.TrayChoice
 import app.printdesk.status.TrayPlace
 import app.printdesk.status.chooseTrays
-import app.printdesk.status.label
+import app.printdesk.status.loadedUnits
+import app.printdesk.status.planFilaments
 import app.printdesk.status.place
-import app.printdesk.status.trayOptions
 import kotlin.test.assertTrue
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -533,16 +532,13 @@ class AppTest {
     val checks = CopyOnWriteArrayList<SendOverLan>()
     val sends = CopyOnWriteArrayList<Pair<String, SendOverLan>>()
     var refuseSend: String? = null
+    private fun named(hex: String) = mapOf("#161616" to "Black", "#C9A24A" to "Gold", "#FFFFFF" to "White", "#B3261E" to "Red", "#1B6CA8" to "Blue")[hex]
     override fun checkSendOverLan(jobId: String, printId: String, how: SendOverLan): LanSendPlan {
       checks += how
       val state = loaded()
       val choices = chooseTrays(needed, state, how.trays.associate { it.filament to TrayPlace(it.unit, it.position) })
       val problems = speaksAgainst + choices.filterIsInstance<TrayChoice.Refused>().map { it.reason }
-      val filaments = needed.zip(choices) { each, choice ->
-        val tray = (choice as? TrayChoice.Chosen)?.tray?.place
-        PlannedFilament(each.number, each.needs.materialType, each.needs.colorHex, tray, tray?.label, trayOptions(each, needed.size, state))
-      }
-      return LanSendPlan(problems.isEmpty(), problems, choices.mapNotNull { (it as? TrayChoice.Chosen)?.warning }, "x.gcode.3mf", 5, filaments)
+      return LanSendPlan(problems.isEmpty(), problems, choices.mapNotNull { (it as? TrayChoice.Chosen)?.warning }, "x.gcode.3mf", 5, planFilaments(needed, choices, state, ::named), loadedUnits(state, ::named))
     }
     override fun sendOverLan(jobId: String, printId: String, how: SendOverLan): PrintJob {
       sends += printId to how
@@ -3900,16 +3896,131 @@ class AppTest {
     waitForIdle()
     onNodeWithText("Send to Magpie").assertIsNotEnabled()
     shot("57-send-check-refused")
-    press("Tray for Gold")
-    shot("57-send-trays")
-    onNode(androidx.compose.ui.test.hasText("A3") and hasClickAction()).assertIsNotEnabled()
-    onNode(androidx.compose.ui.test.hasText("A2") and hasClickAction()).performClick()
+    // It is open by itself, as there is something to choose.
+    onNodeWithText("Choose the tray for Gold (filament 2, PLA)").assertExists()
+    onNodeWithContentDescription("A3: PETG", substring = true).assertIsNotEnabled()
+    onNodeWithText("A3 holds PETG, not PLA.").assertExists()
+    onNodeWithText("A1 is taken by filament 1.").assertExists()
+    onNodeWithContentDescription("A2: PLA Matte, White", substring = true).performClick()
     waitForIdle()
+    onNodeWithText("Another color").assertExists()
     onAllNodesWithTextCompat("A2 is another color: #FFFFFF.").assertCountEquals(1)
     shot("57-send-check-picked")
     onNodeWithText("Send to Magpie").performClick()
     waitForIdle()
     assertEquals(listOf("job2-1" to SendOverLan(listOf(FilamentTray(2, 0, 1)))), server.sends.toList())
+  }
+
+  private val red = PrintFilament(3, NeededFilament("PLA", "#B3261E", "GFA00"), 4.2)
+  private val twoUnits = listOf(
+    AmsUnit(0, null, null, held), AmsUnit(1, null, null, listOf(spool(0, "PLA Basic", "#FFFFFF", 97, 1), spool(1, "PLA Basic", "#B3261E", 12, 1), tray(2, null, null, 1), Tray(1, 3, isEmpty = true))),
+  )
+
+  /** What was sent along with the last check. */
+  private fun FakeServer.picked() = checks.last().trays.map { Triple(it.filament, it.unit, it.position) }.toSet()
+
+  @Test
+  fun `a tray is changed in the drawing of the AMS, two can be swapped, and it goes back to automatic`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    server.needed = listOf(server.needed[0].copy(grams = 50.0), server.needed[1].copy(grams = 12.4), red)
+    server.loaded = { resting.copy(amsUnits = twoUnits, externalSpools = listOf(tray(254, "PLA", "#1B6CA8", null))) }
+    openMarketStock(server, live)
+    press("Send Inserts from the server")
+    onNodeWithContentDescription("Tray for Black").assertTextContains("Matched automatically")
+    onNodeWithContentDescription("Tray for Red").assertTextContains("B2")
+    onNodeWithContentDescription("Tray for Red").assertTextContains("PLA Basic · 12% left")
+    onNodeWithText("LOADED IN MAGPIE").assertExists()
+    onNodeWithText("Reset to automatic").assertDoesNotExist()
+    shot("59-trays-automatic")
+
+    press("Tray for Gold")
+    onNodeWithText("The external spool can only be used by a print with one filament.").assertExists()
+    onNodeWithText("B2 is taken by filament 3. Choosing it swaps the two.").assertExists()
+    onNodeWithContentDescription("A4: Empty", substring = true).assertIsNotEnabled()
+    shot("59-trays-open")
+    // Escape closes the trays and not the dialog.
+    onNodeWithContentDescription("A2: PLA Matte", substring = true).performKeyInput { pressKey(Key.Escape) }
+    waitForIdle()
+    onNodeWithText("LOADED IN MAGPIE").assertExists()
+    press("Tray for Gold")
+    onNodeWithContentDescription("B1: PLA Basic, White", substring = true).performClick()
+    waitForIdle()
+    assertEquals(setOf(Triple(2, 1, 0)), server.picked())
+    onNodeWithContentDescription("Tray for Gold").assertTextContains("Another color")
+    onNodeWithContentDescription("Tray for Black").assertTextContains("Matched automatically")
+    shot("59-trays-another-color")
+
+    press("Tray for Gold")
+    onNodeWithContentDescription("B2: PLA Basic, Red", substring = true).performClick()
+    waitForIdle()
+    assertEquals(setOf(Triple(2, 1, 1), Triple(3, 1, 0)), server.picked())
+    onNodeWithContentDescription("Tray for Red").assertTextContains("B1")
+    onNodeWithText("Reset to automatic").performClick()
+    waitForIdle()
+    assertEquals(emptySet(), server.picked())
+    onNodeWithContentDescription("Tray for Gold").assertTextContains("A2")
+  }
+
+  @Test
+  fun `what is put in or taken out while choosing is seen, and a pick stays as long as it can`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    fun load(vararg trays: Tray) {
+      val state = resting.copy(amsUnits = listOf(AmsUnit(0, null, null, trays.toList())))
+      server.loaded = { state }
+      hear(live) { say(told("m2", state)) }
+    }
+    openMarketStock(server, live)
+    press("Send Inserts from the server")
+    press("Tray for Gold")
+    val (coal, gold) = held
+    load(coal, gold, spool(2, "PLA Basic", "#FFFFFF", 90), Tray(0, 3, isEmpty = true))
+    onNodeWithContentDescription("A3: PLA Basic, White", substring = true).performClick()
+    waitForIdle()
+    assertEquals(setOf(Triple(2, 0, 2)), server.picked())
+    // Something else changes, and the pick stays.
+    load(coal, gold, spool(2, "PLA Basic", "#FFFFFF", 90), spool(3, "PLA Basic", "#B3261E", 40))
+    assertEquals(setOf(Triple(2, 0, 2)), server.picked())
+    onNodeWithContentDescription("A4: PLA Basic, Red", substring = true).assertExists()
+    // Its own spool is taken out.
+    load(coal, gold, Tray(0, 2, isEmpty = true), spool(3, "PLA Basic", "#B3261E", 40))
+    onNodeWithText("A3 is empty. Gold was matched automatically again.").assertExists()
+    assertEquals(emptySet(), server.picked())
+    onNodeWithContentDescription("Tray for Gold").assertTextContains("A2")
+    shot("59-trays-pick-lost")
+  }
+
+  @Test
+  fun `a print with more filaments than trays says what to load`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    server.needed = server.needed + red + PrintFilament(4, NeededFilament("PLA", "#FFFFFF"))
+    val state = resting.copy(amsUnits = listOf(AmsUnit(0, null, null, held)))
+    server.loaded = { state }
+    openMarketStock(server, live)
+    press("Send Inserts from the server")
+    onNodeWithText("The print needs 4 filaments, and Magpie has trays for 2 of them.").assertExists()
+    onNodeWithText("Load PLA in Red and PLA in White, then Check again.").assertExists()
+    onNodeWithContentDescription("Tray for Red").assertTextContains("Load PLA")
+    onNodeWithText("The plate on Magpie is clear.", substring = true).performClick()
+    waitForIdle()
+    onNodeWithText("Send to Magpie").assertIsNotEnabled()
+    shot("59-trays-too-few")
+  }
+
+  @Test
+  fun `a print with one filament can come from the external spool`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    server.needed = server.needed.drop(1)
+    server.loaded = { resting.copy(amsUnits = listOf(AmsUnit(0, null, null, held.take(1) + listOf(Tray(0, 1, isEmpty = true)) + held.drop(2))), externalSpools = listOf(tray(254, "PLA", "#C9A24A", null))) }
+    openMarketStock(server, live)
+    press("Send Inserts from the server")
+    onNodeWithContentDescription("Tray for Gold").assertTextContains("External")
+    press("Tray for Gold")
+    onNodeWithContentDescription("External spool: PLA, Gold", substring = true).assertIsEnabled()
+    shot("59-trays-external")
   }
 
   @Test

@@ -58,9 +58,14 @@ The steps are the same in the web app and the desktop app.
 6. Make a job of something small in one color, for that machine, sliced on the
    server. On the job's page press **Send from server**. This opens a check, and
    sends nothing yet.
-7. Compare the tray beside each filament with what is really in the printer.
-   Another can be chosen there. Where Printdesk will not guess, it says why and
-   asks for one. A tray with another plastic cannot be chosen.
+7. Each filament of the print has a card with the tray it comes from, and below
+   them the printer's AMS is drawn as it is loaded. **Compare the drawing with what
+   is really in the printer.** To take another tray, press the filament's card and
+   then the tray. Trays that cannot be used are dimmed and say why: another
+   plastic, empty, or taken by another filament of the print. Another color can be
+   chosen and is marked. Where Printdesk will not guess, it says why and asks for
+   a tray; where there is none, it says what to load. **Reset to automatic** undoes
+   your choices.
 8. **Stand at the printer.** Tick that the plate is clear, and press **Send to**
    with the machine's name. The print's row says how far it is. Be ready to stop
    the print at the printer's screen: Printdesk cannot.
