@@ -44,6 +44,12 @@ export type SaveMachine = Schemas["SaveMachine"];
 export type TestMachine = Schemas["TestMachine"];
 export type MachineTest = Schemas["MachineTest"];
 export type MachineStatus = Schemas["MachineStatus"];
+export type LanSending = Schemas["LanSending"];
+export type LanSendPlan = Schemas["LanSendPlan"];
+export type PlannedFilament = Schemas["PlannedFilament"];
+export type TrayOption = Schemas["TrayOption"];
+export type FilamentTray = Schemas["FilamentTray"];
+export type SendOverLan = Schemas["SendOverLan"];
 export type PrinterState = Schemas["PrinterState"];
 export type MachinePrint = Schemas["MachinePrint"];
 export type Tray = Schemas["Tray"];
@@ -143,6 +149,10 @@ export const api = {
   },
   slicing: () => json<Slicing>("GET", `${v1}/slicing`),
   saveSlicing: (slicing: SaveSlicing) => json<Slicing>("PUT", `${v1}/slicing`, slicing),
+  /** What sending a print straight to its machine would do now (D116). Does nothing. */
+  checkSend: (jobId: string, printId: string, how: Partial<SendOverLan>) => json<LanSendPlan>("POST", `${v1}/jobs/${jobId}/prints/${printId}/send-lan/check`, how),
+  /** Has the server begin to send it. How far that is comes with the print, as `lanSend`. */
+  sendPrint: (jobId: string, printId: string, how: Partial<SendOverLan>) => json<PrintJob>("POST", `${v1}/jobs/${jobId}/prints/${printId}/send-lan`, how),
   deletePrintJob: (id: string) => json<void>("DELETE", `${v1}/jobs/${id}`),
 
   tokens: () => json<ApiToken[]>("GET", `${v1}/tokens`),
@@ -180,6 +190,9 @@ export const api = {
   /** The last prints that were done or stopped on each machine, newest first. */
   endedPrints: () => json<MachinePrint[]>("GET", `${v1}/machines/ended-prints`),
   machineStatus: (id: string) => json<MachineStatus>("GET", `${v1}/machines/${id}/status`),
+  /** Whether the server sends prints straight to a machine, and whether the machine would take them. */
+  lanSending: (id: string) => json<LanSending>("GET", `${v1}/machines/${id}/lan-send`),
+  switchLanSending: (id: string, enabled: boolean) => json<LanSending>("PUT", `${v1}/machines/${id}/lan-send`, { enabled }),
   presets: () => json<Preset[]>("GET", `${v1}/presets`),
   saveJobRecipes: (projectId: string, jobs: Record<string, string>) => json<Project>("PUT", `${v1}/projects/${projectId}/recipes`, { jobs }),
   addVersion: (projectId: string, draftId: string, slots: SlotChoice[], jobs: JobChoice[]) =>

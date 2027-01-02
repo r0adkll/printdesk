@@ -725,6 +725,8 @@ test("machines: what each has loaded, grouped under its printer", async ({ page,
     if (path === "") return route.fulfill({ json: { machines, statusUnavailable } });
     if (path === "/test") return route.fulfill({ json: read });
     if (path === "/ended-prints") return route.fulfill({ json: [] });
+    // As a server from before it could send prints (D116).
+    if (path.endsWith("/lan-send")) return route.fulfill({ status: 404, json: { error: "not found" } });
     if (path.endsWith("/status")) {
       const key = path.split("/")[1];
       if (key === "a") reads++;
@@ -827,6 +829,8 @@ test("machines: a certificate from an unknown issuer is accepted only by saying 
   await page.route(/\/api\/v1\/machines(\/|$)/, async (route) => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1/machines", "");
     if (path === "/ended-prints") return route.fulfill({ json: [] });
+    // As a server from before it could send prints (D116).
+    if (path.endsWith("/lan-send")) return route.fulfill({ status: 404, json: { error: "not found" } });
     if (path.endsWith("/status")) return route.fulfill({ json: { machineId: "n", machineName: "New one", readAtEpochMillis: Date.now(), state, problem: null } });
     if (route.request().method() === "GET") return route.fulfill({ json: { machines, statusUnavailable: null } });
     const body = route.request().postDataJSON();

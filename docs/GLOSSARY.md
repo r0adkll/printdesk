@@ -22,7 +22,8 @@ Use these terms in code, docs and UI. Adopted in grilling round 1 (2026-12-29).
   changed, as it happens (`docs/LIVE.md`).
 - **Sending over the local network** (`send-lan`, `lanSend`): the server puts a
   print's file on its machine and starts it, without Bambu Connect (D116). Off
-  for each machine until switched on.
+  for each machine until switched on. In the apps: "Send from server" (D118).
+- **Sends from server**: on a machine's card, that this is switched on for it.
 - **Developer Mode**: a printer's own setting, within its LAN-only mode, that has
   it take prints from software other than Bambu Lab's. It costs the printer the
   cloud and the Handy app (`docs/LAN-SENDING.md`).

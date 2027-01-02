@@ -51,7 +51,11 @@ fun JobPrint.sent(now: Long): JobPrint {
 /** Moved to another machine, or to a printer with none. For another printer it has to be sliced again. */
 fun JobPrint.movedTo(target: PrintTarget): JobPrint {
   requireStatus("cannot be moved", PrintStatus.SLICING, PrintStatus.READY, PrintStatus.FAILED)
-  val moved = copy(printerId = target.printerId, printerName = target.printerName, machineId = target.machineId, machineName = target.machineName)
+  val moved = copy(
+    printerId = target.printerId, printerName = target.printerName, machineId = target.machineId, machineName = target.machineName,
+    // Why it was not sent to the one before (D116) says nothing about this one.
+    message = message.takeIf { status != PrintStatus.READY || target.machineId == machineId },
+  )
   return if (target.printerId == printerId) moved else moved.toSlice()
 }
 

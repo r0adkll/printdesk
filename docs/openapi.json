@@ -6651,13 +6651,17 @@
           },
           "explanation": {
             "type": "string"
+          },
+          "offSinceMachineChanged": {
+            "type": "boolean"
           }
         },
         "required": [
           "machineId",
           "enabled",
           "readiness",
-          "explanation"
+          "explanation",
+          "offSinceMachineChanged"
         ]
       },
       "LiveMessage": {
@@ -7413,6 +7417,12 @@
                 "type": "null"
               }
             ]
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrayOption"
+            }
           }
         },
         "required": [
@@ -7420,7 +7430,8 @@
           "materialType",
           "colorHex",
           "tray",
-          "trayName"
+          "trayName",
+          "options"
         ]
       },
       "PlateCopies": {
@@ -9316,6 +9327,62 @@
           "filamentId",
           "subBrand",
           "remainingPercent"
+        ]
+      },
+      "TrayOption": {
+        "type": "object",
+        "properties": {
+          "tray": {
+            "$ref": "#/components/schemas/TrayPlace"
+          },
+          "name": {
+            "type": "string"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorHex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isEmpty": {
+            "type": "boolean"
+          },
+          "canUse": {
+            "type": "boolean"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tray",
+          "name",
+          "material",
+          "colorHex",
+          "isEmpty",
+          "canUse",
+          "warning"
         ]
       },
       "TrayPlace": {

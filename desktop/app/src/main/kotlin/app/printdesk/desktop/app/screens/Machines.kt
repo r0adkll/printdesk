@@ -63,6 +63,7 @@ import app.printdesk.model.MachinePrint
 import app.printdesk.model.PrintJob
 import app.printdesk.model.PrintStatus
 import app.printdesk.model.Printer
+import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.MachineTest
@@ -106,6 +107,10 @@ data object MachinesScreen : Screen {
     val work: Map<String, Work> = emptyMap(),
     /** True once the jobs have been read, so that none is none. */
     val workKnown: Boolean = false,
+    /** Whether the server sends prints to each machine, by its id. Without one the server is too old to, or has not said yet. */
+    val sending: Map<String, LanSending> = emptyMap(),
+    /** The machine for which that is being switched. */
+    val switching: String? = null,
     val eventSink: (Event) -> Unit,
   ) : CircuitUiState
 
@@ -149,6 +154,8 @@ data object MachinesScreen : Screen {
     data object OpenPresets : Event
     data class Show(val view: View) : Event
     data class OpenJob(val id: String) : Event
+    /** Has the server send prints to a machine, or stop that. */
+    data class SwitchSending(val machine: Machine, val on: Boolean) : Event
 
     // Neither is a data class, so that the access code cannot end up in a log through toString.
     class Test(val machine: TestMachine) : Event
@@ -175,6 +182,8 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
     var view by remember { mutableStateOf(MachinesScreen.View.Live) }
     var ended by remember { mutableStateOf<List<MachinePrint>?>(null) }
     var testing by remember { mutableStateOf<Job?>(null) }
+    var sending by remember { mutableStateOf(emptyMap<String, LanSending>()) }
+    var switching by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     suspend fun list() {
@@ -247,6 +256,23 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
       }
     }
 
+    // What a machine says of itself can change while someone stands at it with Setup open. The server answers from what it has heard.
+    LaunchedEffect(view, load, found) {
+      while (view == MachinesScreen.View.Setup) {
+        for (machine in found?.machines?.takeIf { it.statusUnavailable == null }?.machines.orEmpty()) {
+          try {
+            val now = withContext(services.io) { session.machines.lanSending(machine.id) } ?: continue
+            if (switching != machine.id) sending = sending + (machine.id to now)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Exception) {
+            // What was known stands.
+          }
+        }
+        delay(POLL)
+      }
+    }
+
     LaunchedEffect(Unit) {
       services.commands.collect { command ->
         when (command) {
@@ -300,6 +326,8 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
       view = view,
       work = machines?.machines.orEmpty().associate { it.id to workOf(it, shown[it.id]?.status, active, ended.orEmpty()) },
       workKnown = services.jobs.loaded,
+      sending = sending,
+      switching = switching,
     ) { event ->
       when (event) {
         is MachinesScreen.Event.Refresh -> read(event.id)
@@ -314,6 +342,25 @@ class MachinesPresenter(private val navigator: Navigator, private val services: 
         MachinesScreen.Event.OpenPresets -> navigator.resetRoot(PresetsScreen)
         is MachinesScreen.Event.Show -> view = event.view
         is MachinesScreen.Event.OpenJob -> navigator.goTo(JobScreen(event.id, from = "Machines"))
+        is MachinesScreen.Event.SwitchSending -> if (switching == null) {
+          switching = event.machine.id
+          error = null
+          result = null
+          scope.launch {
+            try {
+              sending = sending + (event.machine.id to withContext(services.io) { session.machines.switchLanSending(event.machine.id, event.on) })
+              list()
+              // The jobs' pages go by this one.
+              services.watch.list()
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Exception) {
+              error = "Sending from the server was not switched for ${event.machine.name}: ${e.message ?: "the server did not answer"}"
+            } finally {
+              switching = null
+            }
+          }
+        }
         is MachinesScreen.Event.Test -> start(MachinesScreen.Doing.Test)?.let { mine ->
           testing = scope.launch {
             try {
@@ -471,6 +518,7 @@ private fun MachineRow(machine: Machine, state: MachinesScreen.State) {
     }
     if (confirming) Text("Its access code is forgotten with it.", style = Type.muted)
     if (!readable) return@Column
+    state.sending[machine.id]?.let { SendSwitch(machine, it, state.switching != null) { on -> state.eventSink(MachinesScreen.Event.SwitchSending(machine, on)) } }
     val problem = reading?.failure ?: status?.problem?.message
     when {
       problem != null -> Notice(listOf(problem), Tone.Warning)

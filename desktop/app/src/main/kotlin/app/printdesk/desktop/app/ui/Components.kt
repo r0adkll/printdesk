@@ -258,12 +258,12 @@ fun Labelled(label: String, content: @Composable () -> Unit) {
  * list, which says by itself what it is; [shown] draws the one in hand.
  */
 @Composable
-fun <T> PickBox(label: String, options: List<T>, chosen: T?, onChoose: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, item: @Composable (T) -> Unit, shown: @Composable () -> Unit) {
+fun <T> PickBox(label: String, options: List<T>, chosen: T?, onChoose: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, allowed: (T) -> Boolean = { true }, item: @Composable (T) -> Unit, shown: @Composable () -> Unit) {
   var open by remember { mutableStateOf(false) }
   val shape = RoundedCornerShape(Space.radius)
   androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
     val width = maxWidth
-    PickMenu(open, { open = it }, options, chosen, onChoose, width, item) {
+    PickMenu(open, { open = it }, options, chosen, onChoose, width, allowed, item) {
       val interaction = remember { MutableInteractionSource() }
       val hovered by interaction.collectIsHoveredAsState()
       Row(
@@ -279,9 +279,9 @@ fun <T> PickBox(label: String, options: List<T>, chosen: T?, onChoose: (T) -> Un
   }
 }
 
-/** A list that opens under [anchor], with the one in hand ticked. */
+/** A list that opens under [anchor], with the one in hand ticked. One that is not [allowed] is shown and cannot be chosen. */
 @Composable
-fun <T> PickMenu(open: Boolean, onOpen: (Boolean) -> Unit, options: List<T>, chosen: T?, onChoose: (T) -> Unit, width: Dp, item: @Composable (T) -> Unit, anchor: @Composable () -> Unit) {
+fun <T> PickMenu(open: Boolean, onOpen: (Boolean) -> Unit, options: List<T>, chosen: T?, onChoose: (T) -> Unit, width: Dp, allowed: (T) -> Boolean = { true }, item: @Composable (T) -> Unit, anchor: @Composable () -> Unit) {
   val shape = RoundedCornerShape(Space.radius)
   UnstyledDropdownMenu(
     expanded = open,
@@ -293,8 +293,9 @@ fun <T> PickMenu(open: Boolean, onOpen: (Boolean) -> Unit, options: List<T>, cho
           val hovered by interaction.collectIsHoveredAsState()
           UnstyledDropdownMenuItem(
             onClick = { onOpen(false); onChoose(option) },
+            enabled = allowed(option),
             interactionSource = interaction,
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else Color.Transparent).hoverable(interaction).padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.fillMaxWidth().alpha(if (allowed(option)) 1f else 0.45f).clip(RoundedCornerShape(6.dp)).background(if (hovered) Ink.hover else Color.Transparent).hoverable(interaction).padding(horizontal = 10.dp, vertical = 7.dp),
           ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
               Box(Modifier.weight(1f)) { item(option) }

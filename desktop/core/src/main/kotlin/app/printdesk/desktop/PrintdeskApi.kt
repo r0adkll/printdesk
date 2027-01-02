@@ -49,12 +49,16 @@ import app.printdesk.model.PreviewRequest
 import app.printdesk.model.Project
 import app.printdesk.model.Resolution
 import app.printdesk.model.ResolveRequest
+import app.printdesk.status.LanSendPlan
+import app.printdesk.status.LanSending
 import app.printdesk.status.Machine
 import app.printdesk.status.MachineNotRead
 import app.printdesk.status.MachineStatus
 import app.printdesk.status.MachineTest
 import app.printdesk.status.Machines
+import app.printdesk.status.SaveLanSending
 import app.printdesk.status.SaveMachine
+import app.printdesk.status.SendOverLan
 import app.printdesk.status.TestMachine
 import java.io.File
 import java.net.URI
@@ -139,6 +143,12 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   }
 
   override fun deleteMachine(id: String) = delete("/machines/$id")
+  override fun lanSending(id: String): LanSending? = try {
+    get("/machines/$id/lan-send", LanSending.serializer())
+  } catch (e: ServerRefusal) {
+    if (e.status == 404) null else throw e
+  }
+  override fun switchLanSending(id: String, on: Boolean) = send("/machines/$id/lan-send", SaveLanSending.serializer(), SaveLanSending(on), LanSending.serializer(), put = true)
 
   /** Null when the 502 is not the server's own, such as one from a proxy in front of it. */
   private fun notRead(refusal: ServerRefusal): MachineUnread? = try {
@@ -190,6 +200,11 @@ class HttpPrintdeskApi(server: String, private val token: String) : PrintdeskApi
   override fun markPrintSent(jobId: String, printId: String) = postNothing("/jobs/$jobId/prints/$printId/sent")
   override fun savePrintStatus(jobId: String, printId: String, status: PrintStatus) =
     send("/jobs/$jobId/prints/$printId/status", SavePrintStatus.serializer(), SavePrintStatus(status), PrintJob.serializer(), put = true)
+
+  override fun checkSendOverLan(jobId: String, printId: String, how: SendOverLan) =
+    send("/jobs/$jobId/prints/$printId/send-lan/check", SendOverLan.serializer(), how, LanSendPlan.serializer())
+  override fun sendOverLan(jobId: String, printId: String, how: SendOverLan) =
+    send("/jobs/$jobId/prints/$printId/send-lan", SendOverLan.serializer(), how, PrintJob.serializer())
 
   private fun postNothing(path: String): PrintJob =
     json.decodeFromString(PrintJob.serializer(), send(request(path).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()))

@@ -116,8 +116,9 @@ Preset: slicer flavor, system base version, document, version history [D4, D29]
 5. The desktop fetches the file from the server if it is not there yet, and the
    dispatch driver for that printer sends it: today, Bambu Connect
    opens with it, and the printer and slots are chosen there [D12]. The desktop
-   then tells the server that the print was sent. Or, asked to, the server sends
-   its file to the machine itself and starts it [D116].
+   then tells the server that the print was sent. Or, where that is
+   switched on, "Send from server" in either app has the server send its file to
+   the machine itself and start it, after a check of its own [D116, D118].
 6. The server finds the print by its code in what the machine says it prints,
    and follows it from there [D108]. A person can set any status by hand.
    Each change reaches the desktop app over the live connection, and the end

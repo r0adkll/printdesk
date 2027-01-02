@@ -1,5 +1,22 @@
 package app.printdesk.desktop.app
 
+import androidx.compose.ui.test.hasClickAction
+import app.printdesk.model.LanSendProgress
+import app.printdesk.model.LanSendStage
+import app.printdesk.status.FilamentTray
+import app.printdesk.status.LanReadiness
+import app.printdesk.status.LanSendPlan
+import app.printdesk.status.LanSending
+import app.printdesk.status.NeededFilament
+import app.printdesk.status.PlannedFilament
+import app.printdesk.status.PrintFilament
+import app.printdesk.status.SendOverLan
+import app.printdesk.status.TrayChoice
+import app.printdesk.status.TrayPlace
+import app.printdesk.status.chooseTrays
+import app.printdesk.status.label
+import app.printdesk.status.place
+import app.printdesk.status.trayOptions
 import kotlin.test.assertTrue
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -454,6 +471,52 @@ class AppTest {
       return saved
     }
     override fun deleteMachine(id: String) { kept?.removeAll { it.id == id } }
+
+    // Sending from the server (D118). The trays are chosen as the real one does.
+    /** Whether this server can send prints at all. */
+    var sendsPrints = true
+    var readiness = LanReadiness.ACCEPTS
+    /** Machines it was switched off for by the server itself. */
+    val endedFor = mutableSetOf<String>()
+    val switched = CopyOnWriteArrayList<Pair<String, Boolean>>()
+    override fun lanSending(id: String): LanSending? {
+      if (!sendsPrints) return null
+      val why = when (readiness) {
+        LanReadiness.ACCEPTS -> "The machine says that it takes prints from other software: Developer Mode is on."
+        LanReadiness.REFUSES -> "The machine only takes prints from Bambu Lab's own software. Printdesk can send to it when it is in LAN-only mode with Developer Mode switched on."
+        LanReadiness.UNKNOWN -> "This machine does not say whether Developer Mode is on. Sending a print will tell."
+      }
+      return LanSending(id, kept.orEmpty().first { it.id == id }.lanSend, readiness, why, id in endedFor)
+    }
+    override fun switchLanSending(id: String, on: Boolean): LanSending {
+      switched += id to on
+      endedFor -= id
+      kept = kept.orEmpty().map { if (it.id == id) it.copy(lanSend = on) else it }.toMutableList()
+      return lanSending(id)!!
+    }
+    /** What the sliced file of a print says it needs, and what the machine it is for has loaded. */
+    var needed = listOf(PrintFilament(1, NeededFilament("PLA", "#161616")), PrintFilament(2, NeededFilament("PLA", "#C9A24A")))
+    var loaded: () -> PrinterState = { resting }
+    var speaksAgainst = emptyList<String>()
+    val checks = CopyOnWriteArrayList<SendOverLan>()
+    val sends = CopyOnWriteArrayList<Pair<String, SendOverLan>>()
+    var refuseSend: String? = null
+    override fun checkSendOverLan(jobId: String, printId: String, how: SendOverLan): LanSendPlan {
+      checks += how
+      val state = loaded()
+      val choices = chooseTrays(needed, state, how.trays.associate { it.filament to TrayPlace(it.unit, it.position) })
+      val problems = speaksAgainst + choices.filterIsInstance<TrayChoice.Refused>().map { it.reason }
+      val filaments = needed.zip(choices) { each, choice ->
+        val tray = (choice as? TrayChoice.Chosen)?.tray?.place
+        PlannedFilament(each.number, each.needs.materialType, each.needs.colorHex, tray, tray?.label, trayOptions(each, needed.size, state))
+      }
+      return LanSendPlan(problems.isEmpty(), problems, choices.mapNotNull { (it as? TrayChoice.Chosen)?.warning }, "x.gcode.3mf", 5, filaments)
+    }
+    override fun sendOverLan(jobId: String, printId: String, how: SendOverLan): PrintJob {
+      sends += printId to how
+      refuseSend?.let { throw ServerRefusal(409, it) }
+      return change(jobId, printId) { it.copy(message = null, lanSend = LanSendProgress(LanSendStage.UPLOADING, 0)) }
+    }
 
     override fun file(hash: String) = ByteArray(0)
     /** A slab in the Body slot with a small block of the Logo slot on it; asked for per job. */
@@ -1582,6 +1645,16 @@ class AppTest {
       press("Show the prints of Pocket Case · Black, Gold")
       whole("Send Case and lid 1 of 2", width)
       shot("12-jobs-$width")
+    }
+    for ((width, height) in listOf(1120 to 640, 1280 to 820)) runDesktopComposeUiTest(width, height) {
+      openMarketStock(sendingShop(), FakeLive())
+      fun whole(right: Int) = onNodeWithContentDescription("Send Inserts from the server").fetchSemanticsNode().boundsInRoot.let { assertTrue(it.width >= 120 && it.right <= right, "it is cut at $width") }
+      whole(width - 281)
+      shot("12-send-job-$width")
+      press("Jobs")
+      press("Show the prints of Market stock")
+      whole(width)
+      shot("12-send-jobs-$width")
     }
   }
 
@@ -3604,6 +3677,236 @@ class AppTest {
     onNodeWithText("Takes about 2h 05m").assertExists()
     onAllNodesWithTextCompat("Ends about").assertCountEquals(0)
     shot("44-job-timing")
+  }
+
+  // Sending from the server (D118)
+
+  /** The shop, where the server sends to Magpie and to no other. */
+  private fun sendingShop() = shop().apply { kept = kept.orEmpty().map { if (it.id == "m2") it.copy(lanSend = true) else it }.toMutableList() }
+
+  private fun ComposeUiTest.openMarketStock(server: FakeServer, live: FakeLive, sent: Sent = Sent()) {
+    val services = services(server, sent, presets = printers(), live = live)
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    hear(live) { connect(); for (id in listOf("m1", "m2", "m3")) say(told(id, resting)) }
+    press("Jobs")
+    press("Open job Market stock")
+  }
+
+  private fun ComposeUiTest.server(live: FakeLive, server: FakeServer, change: (JobPrint) -> JobPrint) {
+    server.change("job2", "job2-1", change)
+    hear(live) { say(LiveMessage.JobChanged("job2", "p1")) }
+  }
+
+  @Test
+  fun `sending from the server is switched on under Setup after saying what it takes, and a machine says whether it would`() = runDesktopComposeUiTest(1280, 860) {
+    val server = shop()
+    val live = FakeLive()
+    openShop(server, live)
+    hear(live) { for (id in listOf("m1", "m2", "m3")) say(told(id, resting)) }
+    onNodeWithText("Sends from server").assertDoesNotExist()
+    openSetup()
+    onAllNodesWithTextCompat("Off. Prints for it are sent from the desktop app.").assertCountEquals(3)
+    onNodeWithContentDescription("Send from the server to Magpie").assertIsOff()
+    shot("50-send-switch-off")
+    press("Send from the server to Magpie")
+    onNodeWithText("Send prints to Magpie from the server?").assertExists()
+    onNodeWithText("switch on LAN Only Mode and then Developer Mode", substring = true).assertExists()
+    onNodeWithText("Pause or stop a print", substring = true).assertExists()
+    shot("50-send-switch-explained")
+    onNodeWithText("Cancel").performClick()
+    waitForIdle()
+    assertEquals(emptyList(), server.switched)
+    press("Send from the server to Magpie")
+    onNodeWithText("Switch on").performClick()
+    waitForIdle()
+    assertEquals(listOf("m2" to true), server.switched)
+    onNodeWithContentDescription("Send from the server to Magpie").assertIsOn()
+    onNodeWithText("Accepts prints").assertExists()
+    shot("51-send-switch-accepts")
+    // Someone at the printer switches Developer Mode off while this is open.
+    server.readiness = LanReadiness.REFUSES
+    mainClock.advanceTimeBy(15_000)
+    waitForIdle()
+    onNodeWithText("Refuses prints").assertExists()
+    shot("51-send-switch-refuses")
+    server.readiness = LanReadiness.UNKNOWN
+    mainClock.advanceTimeBy(15_000)
+    waitForIdle()
+    onNodeWithText("Can't tell whether it accepts prints").assertExists()
+    shot("51-send-switch-unknown")
+    onNodeWithText("Now").performClick()
+    waitForIdle()
+    onAllNodesWithTextCompat("Sends from server").assertCountEquals(1)
+    shot("52-send-badge")
+
+    // Another printer behind the same name.
+    server.kept = server.kept!!.map { it.copy(lanSend = false) }.toMutableList()
+    server.endedFor += "m2"
+    hear(live) { say(LiveMessage.MachinesChanged) }
+    openSetup()
+    onNodeWithText("The server switched this off", substring = true).assertExists()
+    shot("51-send-switch-ended")
+    press("Send from the server to Magpie")
+    onNodeWithText("Switch on").performClick()
+    waitForIdle()
+    // Off again takes no explaining.
+    press("Send from the server to Magpie")
+    assertEquals(listOf("m2" to true, "m2" to true, "m2" to false), server.switched)
+    onNodeWithText("The server switched this off", substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a server from before it could send offers no switch`() = runDesktopComposeUiTest(1280, 860) {
+    val live = FakeLive()
+    openShop(shop().apply { sendsPrints = false }, live)
+    openSetup()
+    onNodeWithText("Send from the server").assertDoesNotExist()
+  }
+
+  @Test
+  fun `the server sends a print after a check, once, and its row says how far it is`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    val sent = Sent()
+    openMarketStock(server, live, sent)
+    // The other machine's print goes as it always did.
+    onNodeWithContentDescription("Send Case and lid").assertExists()
+    onNodeWithContentDescription("Send Inserts").assertDoesNotExist()
+    shot("53-send-job-before")
+    press("Send Inserts from the server")
+    onNodeWithText("Before you send Inserts").assertExists()
+    onNodeWithText("Idle · live").assertExists()
+    onNodeWithContentDescription("Tray for Black").assertTextContains("A1", substring = true)
+    onNodeWithContentDescription("Tray for Gold").assertTextContains("A2", substring = true)
+    onNodeWithText("Send to Magpie").assertIsNotEnabled()
+    shot("54-send-check")
+    onNodeWithText("Record a timelapse").performClick()
+    onNodeWithText("The plate on Magpie is clear.", substring = true).performClick()
+    waitForIdle()
+    shot("54-send-check-ready")
+    onNodeWithText("Send to Magpie").performClick()
+    waitForIdle()
+    assertEquals(listOf("job2-1" to SendOverLan(timelapse = true)), server.sends.toList())
+    onNodeWithText("Before you send Inserts").assertDoesNotExist()
+    onNodeWithContentDescription("Sending Inserts from the server").assertIsNotEnabled()
+    onNodeWithContentDescription("Machine for Inserts").assertDoesNotExist()
+
+    server(live, server) { it.copy(lanSend = LanSendProgress(LanSendStage.UPLOADING, 42)) }
+    onNodeWithText("Uploading to Magpie · 42%").assertExists()
+    shot("55-send-uploading")
+    server(live, server) { it.copy(lanSend = LanSendProgress(LanSendStage.STARTING, 100)) }
+    onNodeWithText("Starting · waiting for Magpie to begin").assertExists()
+    shot("55-send-starting")
+    val at = System.currentTimeMillis()
+    server(live, server) { it.copy(lanSend = null, status = PrintStatus.SENT, sentOverLan = true, sentAtEpochMillis = at) }
+    onNodeWithText("Sent from the server at", substring = true).assertTextContains("takes about 45m", substring = true)
+    // It has begun there, so a second one would be another print.
+    onNodeWithContentDescription("Send Inserts again").assertDoesNotExist()
+    server(live, server) { it.copy(status = PrintStatus.PRINTING, statusSource = StatusSource.MACHINE, startedAtEpochMillis = at) }
+    hear(live) { say(told("m2", atPrint, code = "PD-TEST2-1")) }
+    onNodeWithText("Finishes ", substring = true).assertExists()
+    onNodeWithText("Sent from the server at ${timeOf(at)}").assertExists()
+    shot("56-send-printing")
+    assertEquals(1, server.sends.size)
+    assertEquals(emptyList(), sent.jobs)
+  }
+
+  @Test
+  fun `where the server will not guess a person picks the tray, but never another plastic`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    server.loaded = { resting.copy(amsUnits = listOf(AmsUnit(0, null, null, listOf(spool(0, "PLA Basic", "#161616", null), spool(1, "PLA Matte", "#FFFFFF", null), tray(2, "PETG", "#C9A24A"), tray(3, null, null))))) }
+    openMarketStock(server, live)
+    press("Send Inserts from the server")
+    onNodeWithText("Filament 2 (PLA #C9A24A) is in another color: #161616 in A1, #FFFFFF in A2.").assertExists()
+    onNodeWithContentDescription("Tray for Gold").assertTextContains("Choose a tray")
+    onNodeWithText("The plate on Magpie is clear.", substring = true).performClick()
+    waitForIdle()
+    onNodeWithText("Send to Magpie").assertIsNotEnabled()
+    shot("57-send-check-refused")
+    press("Tray for Gold")
+    shot("57-send-trays")
+    onNode(androidx.compose.ui.test.hasText("A3") and hasClickAction()).assertIsNotEnabled()
+    onNode(androidx.compose.ui.test.hasText("A2") and hasClickAction()).performClick()
+    waitForIdle()
+    onAllNodesWithTextCompat("A2 is another color: #FFFFFF.").assertCountEquals(1)
+    shot("57-send-check-picked")
+    onNodeWithText("Send to Magpie").performClick()
+    waitForIdle()
+    assertEquals(listOf("job2-1" to SendOverLan(listOf(FilamentTray(2, 0, 1)))), server.sends.toList())
+  }
+
+  @Test
+  fun `a print that was not sent says why on its row, and can be tried again`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    openMarketStock(server, live)
+    press("Send Inserts from the server")
+    onNodeWithText("The plate on Magpie is clear.", substring = true).performClick()
+    waitForIdle()
+    // It got busy between the check and the press.
+    server.refuseSend = "Magpie is busy with another print."
+    onNodeWithText("Send to Magpie").performClick()
+    waitForIdle()
+    onNodeWithText("Before you send Inserts").assertExists()
+    assertTrue(onAllNodesWithTextCompat("Magpie is busy with another print.").fetchSemanticsNodes().isNotEmpty())
+    shot("58-send-refused")
+    onNodeWithText("Cancel").performClick()
+    waitForIdle()
+    onNodeWithText("Magpie is busy with another print.").assertExists()
+    onNodeWithContentDescription("Send Inserts from the server").assertTextContains("Try again")
+
+    server.refuseSend = null
+    press("Send Inserts from the server")
+    onNodeWithText("The plate on Magpie is clear.", substring = true).performClick()
+    waitForIdle()
+    onNodeWithText("Send to Magpie").performClick()
+    waitForIdle()
+    val why = "Magpie has the file, but did not show within 90 seconds that it began to print. Look at the machine before sending again: it may still start. If it does nothing at all, Developer Mode is probably off."
+    server(live, server) { it.copy(lanSend = null, message = why) }
+    onNodeWithText(why).assertExists()
+    onNodeWithContentDescription("Status of Inserts").assertTextContains("Ready")
+    onNodeWithContentDescription("Send Inserts from the server").assertTextContains("Try again")
+    shot("58-send-failed")
+  }
+
+  @Test
+  fun `Bambu Connect is still a choice where the server sends`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val print = server.made.first { it.id == "job2" }.prints.first()
+    val hash = java.security.MessageDigest.getInstance("SHA-256").digest("gcode".encodeToByteArray()).joinToString("") { "%02x".format(it) }
+    server.sliced[print.id] = "gcode"
+    server.change("job2", print.id) { it.copy(slice = it.slice!!.copy(fingerprint = hash)) }
+    val live = FakeLive()
+    val sent = Sent()
+    openMarketStock(server, live, sent)
+    press("Send Inserts from the server")
+    onNodeWithText("Use Bambu Connect instead").performClick()
+    waitForIdle()
+    onNodeWithText("Tick all").performClick()
+    waitForIdle()
+    onNodeWithText("Open in Bambu Connect").performClick()
+    waitForIdle()
+    assertEquals(listOf("Inserts"), sent.jobs.toList())
+    assertEquals(emptyList(), server.sends.toList())
+    onNodeWithText("not started", substring = true).assertExists()
+  }
+
+  @Test
+  fun `without a live connection a send is asked about every other second until it is over`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    server.change("job2", "job2-1") { it.copy(lanSend = LanSendProgress(LanSendStage.UPLOADING, 7)) }
+    val services = services(server, presets = printers())
+    services.store.save(Connection("https://printdesk.test", "pd_good"))
+    start(services)
+    press("Jobs")
+    press("Open job Market stock")
+    onNodeWithText("Uploading to Magpie · 7%").assertExists()
+    server.change("job2", "job2-1") { it.copy(lanSend = LanSendProgress(LanSendStage.UPLOADING, 61)) }
+    mainClock.advanceTimeBy(2_100)
+    waitForIdle()
+    onNodeWithText("Uploading to Magpie · 61%").assertExists()
   }
 
   // The live connection (D110)

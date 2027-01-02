@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import { api } from "@/lib/api";
 import type { Machine, MachineStatus, Printer, PrinterState, Tray } from "@/lib/api";
 import { Button, Card, Notice, Swatch } from "@/components/ui";
+import { SendsBadge } from "@/components/serverSend";
 import { StatusPill, pillShape } from "@/components/jobs";
 import { age, jobKeys, statusWords, useActiveJobs, useRefreshInterval } from "@/lib/jobs";
 import { useLive } from "@/lib/live";
@@ -29,7 +30,7 @@ const standLook: Record<Stand, { words: string; icon: typeof Check; tone: string
   unknown: { words: "Not known", icon: CircleDashed, tone: "border-border bg-bg text-muted" },
 };
 
-function StandPill({ stand, percent }: { stand: Stand; percent?: number | null }) {
+export function StandPill({ stand, percent }: { stand: Stand; percent?: number | null }) {
   const { words, icon: Icon, tone } = standLook[stand];
   return <span className={clsx(pillShape, tone)}><Icon aria-hidden className="size-3" />{words}{(stand === "printing" || stand === "paused") && percent != null && ` ${percent}%`}</span>;
 }
@@ -149,7 +150,7 @@ function MachineCard({ machine, kind, query, work, known, now, live, onSetup }: 
         <div className="flex items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             <h3 className="truncate font-medium">{machine.name}</h3>
-            <p className="truncate text-xs text-muted">{kind}</p>
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted"><span className="truncate">{kind}</span>{machine.lanSend && <SendsBadge />}</p>
           </div>
           <StandPill stand={stand} percent={state?.progressPercent} />
         </div>
@@ -177,7 +178,7 @@ function MachineCard({ machine, kind, query, work, known, now, live, onSetup }: 
           {known && (
             <Section title="Up next">
               {work.next.length === 0 && <p className="text-sm text-muted">No prints waiting for it.</p>}
-              {work.next.length > 0 && <ul className="flex flex-col gap-2">{work.next.slice(0, SHOWN).map((each) => <PrintLine key={each.print.id} work={each}><StatusPill status={each.print.status} label={statusWords[each.print.status]} /></PrintLine>)}</ul>}
+              {work.next.length > 0 && <ul className="flex flex-col gap-2">{work.next.slice(0, SHOWN).map((each) => <PrintLine key={each.print.id} work={each}><StatusPill status={each.print.status} label={each.print.lanSend ? "Sending" : statusWords[each.print.status]} /></PrintLine>)}</ul>}
               {work.next.length > SHOWN && <p className="text-xs text-muted">and {work.next.length - SHOWN} more</p>}
             </Section>
           )}

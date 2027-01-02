@@ -154,7 +154,9 @@ class LanSendTest {
     assertTrue(sending().enabled)
     val row = graph.db.machineQueries.machineById(machine.id).executeAsOne()
     graph.db.machineQueries.updateMachine(row.name, row.printer_id, row.host, row.serial, "another", row.sealed_code, row.issuer_verified, row.id)
-    assertFalse(sending().enabled)
+    assertEquals(false to true, sending().let { it.enabled to it.offSinceMachineChanged })
+    // Which is said until a person has switched it, either way.
+    assertEquals(false to false, switch(false).let { it.enabled to it.offSinceMachineChanged })
     assertEquals(emptyList(), printer.commands)
     assertEquals(emptyList(), printer.ftp.commands)
     assertEquals(HttpStatusCode.NotFound, server.client.get("/api/v1/machines/none/lan-send").status)
@@ -202,6 +204,7 @@ class LanSendTest {
     assertEquals(true to emptyList<String>(), plan.canSend to plan.problems)
     assertEquals(listOf(2 to "A1"), plan.filaments.map { it.number to it.trayName })
     assertEquals(slicedFile().size.toLong(), plan.sizeBytes)
+    assertEquals(listOf("A1" to true, "A2" to false), plan.filaments.single().options.map { it.name to it.canUse }.take(2))
     val other = job.check(SendOverLan(listOf(FilamentTray(2, 0, 1))))
     assertEquals(listOf("Filament 2 (PLA #101010) is to come from A2, which holds PETG."), other.problems)
     assertEquals(listOf("A tray was chosen for filament 1, which the print does not use."), job.check(SendOverLan(listOf(FilamentTray(1, 0, 0)))).problems)
@@ -391,6 +394,8 @@ class LanSendTest {
     switch(false)
     printer.ftp.hold!!.countDown()
     assertTrue("switched off" in job.once { it.message != null }.message!!)
+    // For a printer without a machine that says nothing any more.
+    assertNull(graph.printJobs.saveMachine(job.id, job.prints[0].id, SavePrintMachine(printerId = machine.printerId))!!.prints[0].message)
     assertEquals(emptyList(), printer.commands)
   }
 

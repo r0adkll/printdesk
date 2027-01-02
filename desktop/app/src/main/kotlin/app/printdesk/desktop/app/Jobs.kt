@@ -32,6 +32,8 @@ import app.printdesk.model.SliceOn
 import app.printdesk.model.Slicing
 import app.printdesk.model.isActive
 import app.printdesk.model.machineSettings
+import app.printdesk.status.LanSendPlan
+import app.printdesk.status.SendOverLan
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -72,6 +74,13 @@ class Jobs(private val services: Services) {
   var sending: String? by mutableStateOf(null)
     private set
   private var working: String? by mutableStateOf(null)
+  /** The print the server is being asked to send to its machine, until it has answered. From then on the print itself says so. */
+  var askingToSend: String? by mutableStateOf(null)
+    private set
+  /** Why the server would not begin to send a print, by [attempt]. What went wrong after that is in the print's own message. */
+  private val notBegun = mutableStateMapOf<Pair<String, String?>, String>()
+  /** On another machine it is another matter. */
+  private val JobPrint.attempt get() = id to machineId
 
   /** What can be set on top of the presets when slicing, as the server has it (D112). Null until it could be read. */
   var adjustments: List<Adjustment>? by mutableStateOf(null)
@@ -118,6 +127,8 @@ class Jobs(private val services: Services) {
     adjustments = null
     slicing = null
     fetching = null
+    askingToSend = null
+    notBegun.clear()
   }
 
   // What there is
@@ -412,6 +423,51 @@ class Jobs(private val services: Services) {
     }
   }
 
+  // Sending from the server (D118)
+
+  /** Whether the server can send this print to its machine: that is switched on there, and the server has the file. */
+  fun serverSends(print: JobPrint): Boolean = print.slice?.file != null && services.watch.takesFromServer(print.machineId)
+
+  /** True from the press until the machine prints it or the server says why not. Meanwhile nothing else may send it. */
+  fun isServerSending(print: JobPrint): Boolean = askingToSend == print.id || print.lanSend != null
+
+  val isServerSending: Boolean get() = known.values.any { job -> job.prints.any { it.lanSend != null } }
+
+  /** Why a print that is ready was not sent the last time. */
+  fun whyNotSent(print: JobPrint): String? = if (print.status == PrintStatus.READY && !isServerSending(print)) notBegun(print) ?: print.message else null
+
+  fun forgetNotBegun(print: JobPrint) { notBegun.remove(print.attempt) }
+  fun notBegun(print: JobPrint): String? = notBegun[print.attempt]
+
+  /** What the server would do with a print now. Throws what it answers. */
+  suspend fun checkSend(job: PrintJob, print: JobPrint, how: SendOverLan): LanSendPlan {
+    val session = services.session ?: throw IllegalStateException("Not connected.")
+    return withContext(services.io) { session.jobs.checkSendOverLan(job.id, print.id, how) }
+  }
+
+  /** Has the server send a print to its machine and start it. Does nothing while that is already going on. */
+  fun sendFromServer(job: PrintJob, print: JobPrint, how: SendOverLan) {
+    val session = services.session ?: return
+    val now = known[job.id]?.prints?.firstOrNull { it.id == print.id } ?: return
+    if (askingToSend != null || sending == print.id || now.status != PrintStatus.READY || now.lanSend != null) return
+    askingToSend = print.id
+    notBegun.remove(print.attempt)
+    services.scope.launch {
+      try {
+        ask { session.jobs.sendOverLan(job.id, print.id, how) }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (services.session !== session) return@launch
+        // It can have begun all the same, when only the answer was lost. Then the print says so.
+        reading { changed(job.id) }
+        notBegun[print.attempt] = (e.message ?: "The server did not answer.").replaceFirstChar { it.uppercase() }
+      } finally {
+        if (services.session === session) askingToSend = null
+      }
+    }
+  }
+
   // Old files
 
   /** Earlier slices, and the files of jobs that are over. Nothing until it is known which those are. */
@@ -574,13 +630,15 @@ internal val POLL = 15.seconds
 @Composable
 internal fun KeepJobsFresh(services: Services, asked: Int, projectId: String? = null, jobId: String? = null, finished: Boolean = false) {
   val live = services.live
-  LaunchedEffect(services.session, asked, projectId, jobId, finished, live.rounds, live.isUp) {
+  // A send is soon over, so without the connection it is asked about more often.
+  val hurried = !live.isUp && services.jobs.isServerSending
+  LaunchedEffect(services.session, asked, projectId, jobId, finished, live.rounds, live.isUp, hurried) {
     while (true) {
       services.jobs.refresh(projectId, finished)
       // A job that is over is not among the active ones.
       if (jobId != null) services.jobs.refreshJob(jobId)
       if (live.isUp && services.jobs.unread == null) awaitCancellation()
-      delay(POLL)
+      delay(if (hurried) 2.seconds else POLL)
     }
   }
 }

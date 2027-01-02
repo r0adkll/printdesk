@@ -12,6 +12,8 @@ import app.printdesk.model.SavePrintMachine
 import app.printdesk.model.SliceOn
 import app.printdesk.model.SliceRecord
 import app.printdesk.model.Slicing
+import app.printdesk.status.LanSendPlan
+import app.printdesk.status.SendOverLan
 import java.io.File
 
 /**
@@ -51,4 +53,9 @@ interface JobServer {
   fun reslicePrint(jobId: String, printId: String, on: SliceOn = SliceOn.DESKTOP, anyWeight: Boolean = false): PrintJob
   fun markPrintSent(jobId: String, printId: String): PrintJob
   fun savePrintStatus(jobId: String, printId: String, status: PrintStatus): PrintJob
+
+  /** What [sendOverLan] would do now. It does nothing, and asks the machine nothing (D116). */
+  fun checkSendOverLan(jobId: String, printId: String, how: SendOverLan): LanSendPlan = throw ServerRefusal(404, "this server cannot send prints")
+  /** Has the server begin to send a print to its machine, which then goes on by itself: see [app.printdesk.model.JobPrint.lanSend]. */
+  fun sendOverLan(jobId: String, printId: String, how: SendOverLan): PrintJob = throw ServerRefusal(404, "this server cannot send prints")
 }

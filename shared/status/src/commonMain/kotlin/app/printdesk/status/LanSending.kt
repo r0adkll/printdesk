@@ -11,6 +11,8 @@ data class LanSending(
   val readiness: LanReadiness,
   /** What [readiness] rests on, in a sentence to show. */
   val explanation: String,
+  /** It was on, and the server switched it off by itself, as the machine got another serial or certificate. Until a person switches it again. */
+  val offSinceMachineChanged: Boolean = false,
 )
 
 /** As far as the machine says by itself. Nothing is sent to it to find out. */
@@ -72,4 +74,22 @@ data class PlannedFilament(
   val tray: TrayPlace?,
   /** Such as `A1`. */
   val trayName: String?,
+  /** Every tray the machine has, and what choosing it by hand would mean. */
+  val options: List<TrayOption> = emptyList(),
+)
+
+/** A tray as a choice for one filament. */
+@Serializable
+data class TrayOption(
+  val tray: TrayPlace,
+  /** Such as `A1`. */
+  val name: String,
+  /** What is in it, as its maker calls it or failing that the kind of plastic. Null when it is empty or the machine does not know. */
+  val material: String?,
+  val colorHex: String?,
+  val isEmpty: Boolean,
+  /** False for an empty tray and for a plastic that is known to be another. */
+  val canUse: Boolean,
+  /** What a person should know before choosing it. */
+  val warning: String?,
 )
