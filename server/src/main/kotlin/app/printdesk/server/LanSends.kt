@@ -231,7 +231,11 @@ class LanSends(
     if (progressOf(printId) != null) return jobs.get(jobId)
     val (job, print) = find(jobId, printId) ?: return null
     val checked = check(job, print, request)
-    if (!checked.plan.canSend) throw PrintNotReadyException(checked.plan.problems.joinToString(" "))
+    if (!checked.plan.canSend) {
+      // Someone else asked for the same in the meantime, and that is then what speaks against it.
+      if (progressOf(printId) != null) return jobs.get(jobId)
+      throw PrintNotReadyException(checked.plan.problems.joinToString(" "))
+    }
     val machineId = checked.row!!.id
     val sending = Sending(jobId, job.projectId, printId, print.code)
     sending.work = scope.launch(start = CoroutineStart.LAZY) { work(sending, machineId, request) }
