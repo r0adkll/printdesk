@@ -66,7 +66,7 @@ import app.printdesk.status.PlannedFilament
 import app.printdesk.status.TrayOption
 import app.printdesk.status.TrayPlace
 
-// Which tray each filament of a print comes from (D123): a card for each, and the machine's AMS drawn
+// Which tray each filament of a print comes from (D124): a card for each, and the machine's AMS drawn
 // once below, which becomes the picker. `web/src/components/trayMatching.tsx` is the same.
 // What can be used for what is the server's to say; nothing here works it out.
 

@@ -2030,7 +2030,7 @@ number. Evidence from the 2026-12-29 spike is summarised at the end.
     or a file being sent.
   - Only simulated cameras have been watched. `docs/CAMERAS.md` has what to
     switch on and what to find out with the real printers.
-- **D123. Filaments are matched to trays on a drawing of the AMS** (2027-01-02).
+- **D124. Filaments are matched to trays on a drawing of the AMS** (2027-01-02).
   Changes how D118's check shows the trays; D116's rules for choosing one stand.
   The owner asked for what Bambu Studio and Bambu Connect have when sending.
   Nothing of their artwork or code was used. The same in the web and desktop app.

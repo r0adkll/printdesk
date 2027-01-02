@@ -253,11 +253,11 @@ internal fun ServerSendDialog(services: Services, job: PrintJob, print: JobPrint
     problem?.let { Notice(listOf(it), Tone.Bad) }
     // Those about one filament are said with it.
     plan?.problems?.filter { said -> plan.filaments.none { it.problem == said } }?.ifEmpty { null }?.let { Notice(it, Tone.Warning) }
+    plan?.warnings?.filter { said -> plan.filaments.none { it.chosen?.warning == said } }?.forEach { Text(it, style = Type.body.copy(color = Ink.warn)) }
     if (plan == null && problem == null) Text("Asking the server which trays it would use…", style = Type.muted)
     if (plan != null && plan.filaments.isNotEmpty()) {
       TrayMatching(plan, machine, picked.keys, lost, enabled = !asking, onPick = { picked = picked + it; lost = null }, onReset = { picked = emptyMap(); lost = null })
     }
-    plan?.warnings?.filter { said -> plan.filaments.none { it.chosen?.warning == said } }?.forEach { Text(it, style = Type.body.copy(color = Ink.warn)) }
     Column {
       Choice("Level the bed first", levelBed, !asking) { levelBed = it }
       Choice("Record a timelapse", timelapse, !asking) { timelapse = it }

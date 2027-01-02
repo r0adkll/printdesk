@@ -91,7 +91,7 @@ async function withHeron(page: Page) {
     on: true, readiness: "ACCEPTS", explanation: "The machine says that it takes prints from other software: Developer Mode is on.", ended: false,
     print: {} as Record<string, unknown>,
     spools: [spool(0, "PLA Basic", "#161616", 82), spool(1, "PLA Matte", "#C9A24A", 54), spool(2, "PETG", "#C9A24A"), empty(3)],
-    needs: [{ number: 1, colorHex: "#161616", grams: 50 }, { number: 2, colorHex: "#C9A24A", grams: 12.4 }] as Need[], refuse: null as string | null, checks: [] as How[], sends: [] as How[], switches: [] as boolean[],
+    needs: [{ number: 1, colorHex: "#161616", grams: 50 }, { number: 2, colorHex: "#C9A24A", grams: 12.4 }] as Need[], against: [] as string[], warns: [] as string[], refuse: null as string | null, checks: [] as How[], sends: [] as How[], switches: [] as boolean[],
   };
   const machine = (id: string, name: string, lanSend: boolean) => ({ id, name, printerId, host: "192.0.2.10", serial: "01P00A000000000", fingerprint: "00".repeat(32), hasCode: true, issuerVerified: true, lanSend });
   const sending = (id: string) => ({ machineId: id, enabled: id === "heron" && world.on, readiness: world.readiness, explanation: world.explanation, offSinceMachineChanged: id === "heron" && world.ended });
@@ -122,7 +122,8 @@ async function withHeron(page: Page) {
     const how = route.request().method() === "POST" ? route.request().postDataJSON() as How : null;
     if (url.endsWith("/send-lan/check")) {
       world.checks.push(how!);
-      return route.fulfill({ json: planFor(world.needs, world.spools, how!) });
+      const plan = planFor(world.needs, world.spools, how!);
+      return route.fulfill({ json: { ...plan, canSend: plan.canSend && !world.against.length, problems: [...world.against, ...plan.problems], warnings: [...world.warns, ...plan.warnings] } });
     }
     if (url.endsWith("/send-lan")) {
       world.sends.push(how!);
@@ -383,6 +384,29 @@ test("send: more filaments than trays, and one from the external spool", async (
   await brass.click();
   await expect(dialog.getByRole("button", { name: /^External spool: PLA, Brass/ })).toBeFocused();
   await shot(page, "trays-external");
+});
+
+test("send: what is said of the machine and of the slice stands above the trays", async ({ page }) => {
+  await page.setViewportSize(desktop);
+  const world = await withHeron(page);
+  world.warns = ["Heron says that no USB drive is plugged in. It needs one to receive files over the network."];
+  await signedIn(page, `/jobs/${job.id}`);
+  await page.getByRole("button", { name: "Send Clip 1 of 1 from the server" }).click();
+  const dialog = page.getByRole("dialog");
+  const above = async (text: string) => expect((await dialog.getByText(text).boundingBox())!.y).toBeLessThan((await dialog.getByRole("heading", { name: "Filaments and their trays" }).boundingBox())!.y);
+  await expect(dialog.getByText(world.warns[0])).toBeVisible();
+  await above(world.warns[0]);
+  // A warning holds nothing back, and the wrong number of colors does.
+  await dialog.getByLabel(/^The plate on Heron is clear/).check();
+  const go = dialog.getByRole("button", { name: "Send to Heron" });
+  await expect(go).toBeEnabled();
+  world.needs = world.needs.slice(0, 1);
+  world.against = ["This slice uses 1 filament, but the plate has parts in 4, so some would come out in the wrong color. Slice it again before sending it."];
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await expect(dialog.getByText(world.against[0])).toBeVisible();
+  await above(world.against[0]);
+  await expect(go).toBeDisabled();
+  await shot(page, "trays-wrong-colors");
 });
 
 test("send: a print that was not sent says why, and can be tried again", async ({ page }) => {

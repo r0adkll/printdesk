@@ -530,6 +530,7 @@ class AppTest {
     var needed = listOf(PrintFilament(1, NeededFilament("PLA", "#161616")), PrintFilament(2, NeededFilament("PLA", "#C9A24A")))
     var loaded: () -> PrinterState = { resting }
     var speaksAgainst = emptyList<String>()
+    var warns = emptyList<String>()
     val checks = CopyOnWriteArrayList<SendOverLan>()
     val sends = CopyOnWriteArrayList<Pair<String, SendOverLan>>()
     var refuseSend: String? = null
@@ -539,7 +540,7 @@ class AppTest {
       val state = loaded()
       val choices = chooseTrays(needed, state, how.trays.associate { it.filament to TrayPlace(it.unit, it.position) })
       val problems = speaksAgainst + choices.filterIsInstance<TrayChoice.Refused>().map { it.reason }
-      return LanSendPlan(problems.isEmpty(), problems, choices.mapNotNull { (it as? TrayChoice.Chosen)?.warning }, "x.gcode.3mf", 5, planFilaments(needed, choices, state, ::named), loadedUnits(state, ::named))
+      return LanSendPlan(problems.isEmpty(), problems, warns + choices.mapNotNull { (it as? TrayChoice.Chosen)?.warning }, "x.gcode.3mf", 5, planFilaments(needed, choices, state, ::named), loadedUnits(state, ::named))
     }
     override fun sendOverLan(jobId: String, printId: String, how: SendOverLan): PrintJob {
       sends += printId to how
@@ -4023,6 +4024,30 @@ class AppTest {
     waitForIdle()
     onNodeWithText("Send to Magpie").assertIsNotEnabled()
     shot("59-trays-too-few")
+  }
+
+  @Test
+  fun `what is said of the machine and of the slice stands above the trays`() = runDesktopComposeUiTest(1440, 900) {
+    val server = sendingShop()
+    val live = FakeLive()
+    val drive = "Magpie says that no USB drive is plugged in. It needs one to receive files over the network."
+    val colors = "This slice uses 1 filament, but the plate has parts in 4, so some would come out in the wrong color. Slice it again before sending it."
+    server.warns = listOf(drive)
+    openMarketStock(server, live)
+    press("Send Inserts from the server")
+    fun top(text: String) = onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
+    assertTrue(top(drive) < top("FILAMENTS AND THEIR TRAYS"))
+    // A warning holds nothing back, and the wrong number of colors does.
+    onNodeWithText("The plate on Magpie is clear.", substring = true).performClick()
+    waitForIdle()
+    onNodeWithText("Send to Magpie").assertIsEnabled()
+    server.needed = server.needed.take(1)
+    server.speaksAgainst = listOf(colors)
+    onNodeWithText("Check again").performClick()
+    waitForIdle()
+    assertTrue(top(colors) < top("FILAMENTS AND THEIR TRAYS"))
+    onNodeWithText("Send to Magpie").assertIsNotEnabled()
+    shot("59-trays-wrong-colors")
   }
 
   @Test

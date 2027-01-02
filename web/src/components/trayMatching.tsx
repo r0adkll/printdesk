@@ -1,4 +1,4 @@
-// Which tray each filament of a print comes from (D123): a card for each, and the machine's AMS drawn
+// Which tray each filament of a print comes from (D124): a card for each, and the machine's AMS drawn
 // once below, which becomes the picker. The desktop app's `TrayMatching.kt` is the same.
 // What can be used for what is the server's to say; nothing here works it out.
 import { useEffect, useId, useRef, useState } from "react";

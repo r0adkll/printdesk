@@ -215,6 +215,7 @@ export function ServerSendDialog({ job, print, name, asking, refusal, onSend, on
       {refusal && refusal !== plan?.problems.join(" ") && <Notice tone="danger">{refusal}</Notice>}
       {check.error && <Notice tone="danger">The server could not check this print: {check.error.message}</Notice>}
       {problems.length > 0 && <Notice tone="warn">{problems.map((problem) => <p key={problem}>{problem}</p>)}</Notice>}
+      {shownWarnings.map((warning) => <p key={warning} className="text-warn">{warning}</p>)}
       {check.isPending && <p className="text-muted">Asking the server which trays it would use…</p>}
       {plan && plan.filaments.length > 0 && (
         <TrayMatching
@@ -222,7 +223,6 @@ export function ServerSendDialog({ job, print, name, asking, refusal, onSend, on
           onPick={(trays) => { setLost(null); setPicked({ ...picked, ...trays }); }} onReset={() => { setLost(null); setPicked({}); }}
         />
       )}
-      {shownWarnings.map((warning) => <p key={warning} className="text-warn">{warning}</p>)}
       <div className="flex flex-col gap-2">
         {option("Level the bed first", levelBed, setLevelBed)}
         {option("Record a timelapse", timelapse, setTimelapse)}
